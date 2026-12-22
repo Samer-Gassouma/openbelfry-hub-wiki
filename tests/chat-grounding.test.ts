@@ -225,6 +225,24 @@ describe("buildGroundedSystemPrompt", () => {
     expect(prompt).toContain("citedWebsite");
     expect(prompt).toContain("citedSlugs");
     expect(prompt).toContain("grounded");
+    expect(prompt).not.toContain("VOICE MODE INSTRUCTIONS");
+  });
+
+  it("adds natural spoken-English instructions in voice mode while keeping strict grounding", () => {
+    const prompt = buildGroundedSystemPrompt(websiteText, [espressoPage], "voice");
+    expect(prompt).toContain("VOICE MODE INSTRUCTIONS");
+    expect(prompt).toContain("1-3 crisp");
+    expect(prompt).toContain("markdown bullets");
+    expect(prompt).toContain("bold asterisks");
+    expect(prompt).toContain("raw URLs");
+    // Strict grounding, refusal text, schema, and sources remain identical.
+    expect(prompt).toContain(REFUSAL_MESSAGE);
+    expect(prompt).toContain("strict JSON");
+    expect(prompt).toContain("citedWebsite");
+    expect(prompt).toContain("citedSlugs");
+    expect(prompt).toContain("espresso-machine-coffee-bar");
+    expect(prompt).toContain(WEBSITE_SOURCE.url);
+    expect(prompt).toContain("4 July – 5 September 2027");
   });
 });
 
@@ -506,6 +524,7 @@ describe("POST /api/chat fallback integration", () => {
     vi.stubEnv("NODE_ENV", "test");
     vi.stubEnv("SESSION_SECRET", "chat-test-secret-0123456789abcdef0123456789abcdef");
     vi.stubEnv("QDRANT_URL", "http://127.0.0.1:1");
+    vi.stubEnv("GROQ_API_KEY", "");
     vi.stubEnv("GEMINI_API_KEY", "");
     vi.stubEnv(
       "DATA_DIR",
@@ -559,5 +578,210 @@ describe("POST /api/chat fallback integration", () => {
     expect(body.grounded).toBe(false);
     expect(body.answer).toBe(REFUSAL_MESSAGE);
     expect(body.sources).toEqual([]);
+  });
+});
+
+describe("POST /api/chat Groq primary and fallback", () => {
+  let dataDir = "";
+
+  function groundedGroqResponse(answer: string, slug: string): Response {
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                answer,
+                grounded: true,
+                citedSlugs: [slug],
+                citedWebsite: false,
+              }),
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }
+
+  function groundedGeminiResponse(answer: string, slug: string): Response {
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    answer,
+                    grounded: true,
+                    citedSlugs: [slug],
+                    citedWebsite: false,
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }
+
+  beforeEach(() => {
+    vi.stubEnv("NODE_ENV", "test");
+    vi.stubEnv("SESSION_SECRET", "chat-test-secret-0123456789abcdef0123456789abcdef");
+    vi.stubEnv("QDRANT_URL", "http://127.0.0.1:1");
+    vi.stubEnv("GROQ_API_KEY", "");
+    vi.stubEnv("GEMINI_API_KEY", "");
+    vi.stubEnv("GROQ_CHAT_MODEL", "");
+    vi.stubEnv("GEMINI_MODEL", "");
+    vi.stubEnv(
+      "DATA_DIR",
+      (dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-wiki-chat-groq-test-"))),
+    );
+    closeDb();
+  });
+
+  afterEach(() => {
+    closeDb();
+    if (dataDir) fs.rmSync(dataDir, { recursive: true, force: true });
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it("uses Groq Chat Completions first when GROQ_API_KEY is configured", async () => {
+    vi.stubEnv("GROQ_API_KEY", "test-groq-chat-key");
+    let groqInit: RequestInit | undefined;
+    let groqUrl = "";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith("https://api.groq.com/openai/v1/chat/completions")) {
+          groqUrl = url;
+          groqInit = init;
+          return groundedGroqResponse(
+            "Keep voices low and take calls in a call booth.",
+            "quiet-coworking-call-booths",
+          );
+        }
+        throw new Error("qdrant offline");
+      }),
+    );
+
+    const request = new NextRequest(new URL("/api/chat", "http://localhost:3000"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        message: "What are the quiet coworking rules?",
+        mode: "voice",
+      }),
+    });
+    const response = await chatPost(request);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const body = await response.json();
+    expect(body.mode).toBe("groq");
+    expect(body.grounded).toBe(true);
+    expect(body.answer).toContain("Keep voices low");
+    expect(body.sources).toContainEqual(
+      expect.objectContaining({ slug: "quiet-coworking-call-booths", kind: "wiki" }),
+    );
+    expect(JSON.stringify(body)).not.toContain("test-groq-chat-key");
+
+    expect(groqUrl).toBe("https://api.groq.com/openai/v1/chat/completions");
+    expect(groqInit?.method).toBe("POST");
+    const headers = new Headers(groqInit?.headers);
+    expect(headers.get("authorization")).toBe("Bearer test-groq-chat-key");
+    const payload = JSON.parse(String(groqInit?.body)) as {
+      model: string;
+      temperature: number;
+      response_format: { type: string };
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(payload.model).toBe("openai/gpt-oss-20b");
+    expect(payload.temperature).toBe(0.1);
+    expect(payload.response_format).toEqual({ type: "json_object" });
+    expect(payload.messages[0]).toMatchObject({ role: "system" });
+    expect(payload.messages[0]?.content).toContain("VOICE MODE INSTRUCTIONS");
+    expect(payload.messages[payload.messages.length - 1]).toEqual({
+      role: "user",
+      content: "What are the quiet coworking rules?",
+    });
+  });
+
+  it("falls back to Gemini when Groq is rate-limited", async () => {
+    vi.stubEnv("GROQ_API_KEY", "test-groq-chat-key");
+    vi.stubEnv("GEMINI_API_KEY", "test-gemini-key");
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        if (url.startsWith("https://api.groq.com/")) {
+          return new Response(JSON.stringify({ error: { message: "rate limited" } }), {
+            status: 429,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.startsWith("https://generativelanguage.googleapis.com/")) {
+          expect(new Headers(init?.headers).get("x-goog-api-key")).toBe("test-gemini-key");
+          return groundedGeminiResponse(
+            "Keep voices low and use a call booth for calls.",
+            "quiet-coworking-call-booths",
+          );
+        }
+        throw new Error("qdrant offline");
+      }),
+    );
+
+    const request = new NextRequest(new URL("/api/chat", "http://localhost:3000"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "What are the quiet coworking rules?" }),
+    });
+    const response = await chatPost(request);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.mode).toBe("gemini");
+    expect(body.grounded).toBe(true);
+    expect(body.answer).toContain("call booth");
+    expect(JSON.stringify(body)).not.toContain("test-gemini-key");
+    const groqIndex = requestedUrls.findIndex((url) => url.startsWith("https://api.groq.com/"));
+    const geminiIndex = requestedUrls.findIndex((url) =>
+      url.startsWith("https://generativelanguage.googleapis.com/"),
+    );
+    expect(groqIndex).toBeGreaterThanOrEqual(0);
+    expect(geminiIndex).toBeGreaterThan(groqIndex);
+  });
+
+  it("falls back to the keyword answer when Groq fails and Gemini is unset", async () => {
+    vi.stubEnv("GROQ_API_KEY", "test-groq-chat-key");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).startsWith("https://api.groq.com/")) {
+          return new Response(JSON.stringify({ error: { message: "rate limited" } }), {
+            status: 429,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        throw new Error("qdrant offline");
+      }),
+    );
+
+    const request = new NextRequest(new URL("/api/chat", "http://localhost:3000"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "What are the quiet coworking rules?" }),
+    });
+    const response = await chatPost(request);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.mode).toBe("fallback");
+    expect(body.grounded).toBe(true);
+    expect(body.answer).toContain("Quiet Coworking");
   });
 });

@@ -10,7 +10,8 @@ const VOICE_ENGINE_TIMEOUT_MS = 25_000;
 
 /**
  * POST /api/voice/tts — accepts JSON `{ text }`, cleans markdown for speech,
- * and proxies synthesis to the local Piper voice engine, returning audio/wav.
+ * and proxies synthesis to the voice engine (Edge-TTS MP3 primary, local
+ * Piper WAV fallback), passing through Content-Type and X-TTS-Provider.
  */
 export async function POST(request: NextRequest) {
   const body = await readJsonObject(request);
@@ -37,16 +38,22 @@ export async function POST(request: NextRequest) {
     if (!response.ok) {
       throw new Error(`voice-engine TTS failed: HTTP ${response.status}`);
     }
-    const wav = await response.arrayBuffer();
-    if (wav.byteLength === 0) {
+    const audio = await response.arrayBuffer();
+    if (audio.byteLength === 0) {
       throw new Error("voice-engine TTS returned empty audio");
     }
-    return new Response(wav, {
+    const contentType = response.headers.get("content-type")?.trim() || "audio/wav";
+    const provider = response.headers.get("x-tts-provider")?.trim();
+    const headers: Record<string, string> = {
+      "Content-Type": contentType,
+      "Cache-Control": "no-store",
+    };
+    if (provider) {
+      headers["X-TTS-Provider"] = provider;
+    }
+    return new Response(audio, {
       status: 200,
-      headers: {
-        "Content-Type": "audio/wav",
-        "Cache-Control": "no-store",
-      },
+      headers,
     });
   } catch {
     return errorJson(

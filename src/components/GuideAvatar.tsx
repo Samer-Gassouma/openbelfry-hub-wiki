@@ -31,7 +31,7 @@ const SIZE_CLASSES: Record<GuideAvatarSize, string> = {
   sm: "size-9",
   md: "size-14",
   lg: "size-24",
-  call: "size-[236px]",
+  call: "size-[156px] sm:size-[224px]",
 };
 
 const BREATHING_LEVELS = [0.12, 0.28, 0.18, 0.34, 0.1, 0.26];

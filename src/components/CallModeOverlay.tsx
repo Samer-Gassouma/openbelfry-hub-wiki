@@ -7,6 +7,7 @@ import {
   FileText,
   MessageSquare,
   Mic,
+  MicOff,
   PhoneOff,
   Square,
   Volume2,
@@ -33,16 +34,19 @@ interface CallModeOverlayProps {
   loading: boolean;
   listening: boolean;
   muted: boolean;
+  micPaused: boolean;
   notice: string | null;
   error: string | null;
   onToggleMic: () => void;
   onToggleMute: () => void;
+  onToggleMicPause: () => void;
   onSwitchToText: () => void;
   onEndCall: () => void;
 }
 
-const CALL_AVATAR_SIZE = 236;
 const RING_OFFSETS = [16, 58, 100, 142];
+const RING_BASE_AVATAR_SIZE = 236;
+const RING_STAGE_PADDING = 40;
 const EQ_BAR_WEIGHTS = [
   0.3, 0.5, 0.72, 0.9, 1, 0.82, 0.62, 0.45, 0.34, 0.52, 0.76, 0.92, 1, 0.86, 0.66, 0.48,
   0.36, 0.56, 0.78, 0.9, 0.7, 0.5, 0.34, 0.26,
@@ -54,18 +58,37 @@ function formatClock(totalSeconds: number): string {
   return `${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
 }
 
-function statusTextFor(state: GuideAvatarState): string {
+function statusTextFor(state: GuideAvatarState, micPaused: boolean): string {
+  if (state === "idle" && micPaused) return "Mic paused";
   switch (state) {
     case "listening":
-      return "Listening...";
+      return "Listening…";
     case "thinking":
-      return "Thinking...";
+      return "Thinking…";
     case "speaking":
-      return "Speaking...";
+      return "Speaking…";
     case "idle":
     default:
       return "Ready — Tap mic to talk";
   }
+}
+
+/** Tracks the 640px breakpoint so the avatar and rings resize together. */
+function useIsMobile(): boolean {
+  const [isMobile, setIsMobile] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(max-width: 639px)");
+    const update = () => setIsMobile(query.matches);
+    update();
+    if (typeof query.addEventListener === "function") {
+      query.addEventListener("change", update);
+      return () => query.removeEventListener("change", update);
+    }
+    query.addListener(update);
+    return () => query.removeListener(update);
+  }, []);
+  return isMobile;
 }
 
 /**
@@ -81,14 +104,17 @@ export function CallModeOverlay({
   loading,
   listening,
   muted,
+  micPaused,
   notice,
   error,
   onToggleMic,
   onToggleMute,
+  onToggleMicPause,
   onSwitchToText,
   onEndCall,
 }: CallModeOverlayProps) {
   const [seconds, setSeconds] = useState(0);
+  const isMobile = useIsMobile();
   const endCallRef = useRef(onEndCall);
   endCallRef.current = onEndCall;
   const transcriptRef = useRef<HTMLDivElement | null>(null);
@@ -136,7 +162,19 @@ export function CallModeOverlay({
   const level = Number.isFinite(audioLevel) ? Math.max(0, Math.min(1, audioLevel)) : 0;
   const active = avatarState === "listening" || avatarState === "speaking";
   const barLevel = active ? level : 0;
-  const statusLabel = statusTextFor(avatarState);
+  const statusLabel = statusTextFor(avatarState, micPaused);
+  const avatarSize = isMobile ? 156 : 224;
+  const ringScale = avatarSize / RING_BASE_AVATAR_SIZE;
+  const ringOffsets = RING_OFFSETS.map((offset) => Math.round(offset * ringScale));
+  const maxRingOffset = ringOffsets[ringOffsets.length - 1] ?? 0;
+  const stageSize = avatarSize + maxRingOffset + RING_STAGE_PADDING;
+  const micAriaLabel = listening
+    ? "Finish and send question"
+    : avatarState === "speaking"
+      ? "Interrupt the guide and start listening"
+      : micPaused
+        ? "Resume hands-free microphone"
+        : "Start speaking";
 
   return (
     <div
@@ -144,33 +182,41 @@ export function CallModeOverlay({
       aria-modal="true"
       aria-label="Valley of the Commons Guide voice call"
       data-avatar-state={avatarState}
-      className="call-mode-backdrop fixed inset-0 z-50 flex flex-col overflow-hidden text-foreground"
+      className="call-mode-backdrop fixed inset-0 z-50 flex h-[100dvh] w-full flex-col overflow-hidden pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] text-foreground"
     >
-      {/* Top bar */}
-      <header className="relative z-10 mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 pt-5 sm:px-6">
-        <div className="min-w-0">
-          <h2 className="truncate font-serif text-base font-semibold leading-tight text-heading sm:text-lg">
-            Valley of the Commons Guide
-          </h2>
-          <p className="text-[11px] text-muted-foreground">
-            Grounded in the website &amp; wiki
-          </p>
+      {/* Top bar — compact two-row layout on mobile, single row on sm+ */}
+      <header className="relative z-10 mx-auto flex w-full max-w-5xl flex-col gap-1.5 px-4 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-6">
+        <div className="flex min-w-0 items-center justify-between gap-2 sm:block">
+          <div className="min-w-0">
+            <h2 className="truncate font-serif text-sm font-semibold leading-tight text-heading sm:text-lg">
+              Valley of the Commons Guide
+            </h2>
+            <p className="truncate text-[10px] text-muted-foreground sm:text-[11px]">
+              Grounded in the website &amp; wiki
+            </p>
+          </div>
+          <span
+            className="inline-flex shrink-0 items-center rounded-full border border-border bg-card/75 px-2.5 py-1 text-[11px] font-medium tabular-nums text-muted-foreground shadow-sm backdrop-blur sm:hidden"
+            aria-label="Call duration"
+          >
+            {formatClock(seconds)}
+          </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 max-w-full items-center gap-2 sm:shrink-0">
           <span
             aria-live="polite"
-            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card/80 px-3 py-1 text-[11px] font-medium text-primary shadow-sm backdrop-blur"
+            className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border bg-card/80 px-2.5 py-1 text-[10px] font-medium text-primary shadow-sm backdrop-blur sm:px-3 sm:text-[11px]"
           >
             <span
               className={cn(
-                "size-1.5 rounded-full bg-primary",
+                "size-1.5 shrink-0 rounded-full bg-primary",
                 avatarState !== "idle" && "animate-pulse",
               )}
             />
-            {statusLabel}
+            <span className="truncate">{statusLabel}</span>
           </span>
           <span
-            className="inline-flex items-center rounded-full border border-border bg-card/75 px-3 py-1 text-xs font-medium tabular-nums text-muted-foreground shadow-sm backdrop-blur"
+            className="hidden shrink-0 items-center rounded-full border border-border bg-card/75 px-3 py-1 text-xs font-medium tabular-nums text-muted-foreground shadow-sm backdrop-blur sm:inline-flex"
             aria-label="Call duration"
           >
             {formatClock(seconds)}
@@ -179,10 +225,13 @@ export function CallModeOverlay({
       </header>
 
       {/* Main stage: avatar + reactive waves + equalizer + live transcript */}
-      <main className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-y-auto px-4 py-3 sm:gap-4 sm:px-6">
-        <div className="relative flex items-center justify-center py-2">
-          {RING_OFFSETS.map((offset, ring) => {
-            const diameter = CALL_AVATAR_SIZE + offset;
+      <main className="relative z-10 flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-3 overflow-x-hidden overflow-y-auto px-3 py-2 sm:gap-4 sm:px-6 sm:py-3">
+        <div
+          className="relative flex shrink-0 items-center justify-center overflow-hidden"
+          style={{ width: `${stageSize}px`, height: `${stageSize}px` }}
+        >
+          {ringOffsets.map((offset, ring) => {
+            const diameter = avatarSize + offset;
             const scale = 1 + level * (0.05 + ring * 0.018);
             const opacity = active
               ? Math.min(0.85, Math.max(0.08, 0.38 - ring * 0.075) * (0.6 + level * 0.8))
@@ -212,7 +261,7 @@ export function CallModeOverlay({
         </div>
 
         {/* Live reactive equalizer bars */}
-        <div aria-hidden="true" className="flex h-11 items-center justify-center gap-1">
+        <div aria-hidden="true" className="flex h-9 items-center justify-center gap-1 sm:h-11">
           {EQ_BAR_WEIGHTS.map((weight, index) => {
             const height = 4 + barLevel * weight * 38;
             return (
@@ -238,12 +287,12 @@ export function CallModeOverlay({
         {/* Live scrollable transcript card */}
         <section
           aria-label="Live transcript"
-          className="w-full max-w-2xl rounded-2xl border border-border bg-card/85 px-4 py-3.5 shadow-xl backdrop-blur-md sm:px-5"
+          className="w-full max-w-xl rounded-2xl border border-border bg-card/85 px-3.5 py-3 shadow-xl backdrop-blur-md sm:px-5 sm:py-3.5"
         >
           <div
             ref={transcriptRef}
             data-testid="call-transcript"
-            className="max-h-[210px] space-y-3 overflow-y-auto pr-1 sm:max-h-[240px]"
+            className="max-h-[30dvh] min-h-[110px] w-full flex-1 space-y-3 overflow-y-auto pr-1 sm:max-h-[240px]"
           >
             {messages.length === 0 && !loading ? (
               <div className="space-y-1 py-1">
@@ -369,16 +418,16 @@ export function CallModeOverlay({
       </main>
 
       {/* Call controls */}
-      <footer className="relative z-10 mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-4 pb-6 pt-2 sm:gap-4 sm:px-6">
-        <div className="flex items-center justify-start gap-2 sm:gap-3">
+      <footer className="relative z-10 mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5 px-3 pt-1.5 sm:gap-4 sm:px-6 sm:pt-2">
+        <div className="flex items-center justify-start gap-1.5 sm:gap-3">
           <button
             type="button"
             onClick={onToggleMute}
             aria-pressed={muted}
             aria-label={muted ? "Unmute guide audio" : "Mute guide audio"}
-            title={muted ? "Unmute audio" : "Mute audio"}
+            title={muted ? "Unmute guide audio" : "Mute guide audio"}
             className={cn(
-              "inline-flex size-12 shrink-0 items-center justify-center rounded-full border shadow-md backdrop-blur transition-colors focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+              "inline-flex size-12 min-h-[48px] shrink-0 items-center justify-center rounded-full border shadow-md backdrop-blur transition-colors focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
               muted
                 ? "border-terracotta/50 bg-terracotta/15 text-terracotta"
                 : "border-border bg-card/90 text-foreground hover:bg-secondary",
@@ -388,13 +437,22 @@ export function CallModeOverlay({
           </button>
           <button
             type="button"
-            onClick={onSwitchToText}
-            aria-label="Switch to text chat"
-            title="Switch to text chat"
-            className="inline-flex h-12 items-center justify-center gap-2 rounded-full border border-border bg-card/90 px-3 text-sm font-medium text-foreground no-underline shadow-md backdrop-blur transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:px-4"
+            onClick={onToggleMicPause}
+            aria-pressed={micPaused}
+            aria-label={
+              micPaused ? "Resume hands-free microphone" : "Pause hands-free microphone"
+            }
+            title={
+              micPaused ? "Resume hands-free microphone" : "Pause hands-free microphone"
+            }
+            className={cn(
+              "inline-flex size-12 min-h-[48px] shrink-0 items-center justify-center rounded-full border shadow-md backdrop-blur transition-colors focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+              micPaused
+                ? "border-terracotta/50 bg-terracotta/15 text-terracotta"
+                : "border-border bg-card/90 text-foreground hover:bg-secondary",
+            )}
           >
-            <MessageSquare className="size-4 shrink-0" />
-            <span className="hidden sm:inline">Text chat</span>
+            {micPaused ? <MicOff className="size-5" /> : <Mic className="size-5" />}
           </button>
         </div>
 
@@ -403,10 +461,10 @@ export function CallModeOverlay({
             type="button"
             onClick={onToggleMic}
             disabled={loading}
-            aria-label={listening ? "Stop speaking and send question" : "Start speaking"}
-            title={listening ? "Stop and send" : "Start speaking"}
+            aria-label={micAriaLabel}
+            title={micAriaLabel}
             className={cn(
-              "relative inline-flex size-16 items-center justify-center rounded-full shadow-xl transition-all duration-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring/40 disabled:opacity-50",
+              "relative inline-flex size-16 min-h-[48px] items-center justify-center rounded-full shadow-xl transition-all duration-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring/40 disabled:opacity-50",
               listening
                 ? "bg-terracotta text-white ring-4 ring-terracotta/30"
                 : "bg-primary text-primary-foreground hover:bg-brand-hover",
@@ -426,13 +484,23 @@ export function CallModeOverlay({
           </button>
         </div>
 
-        <div className="flex items-center justify-end">
+        <div className="flex items-center justify-end gap-1.5 sm:gap-3">
+          <button
+            type="button"
+            onClick={onSwitchToText}
+            aria-label="Switch to text chat"
+            title="Switch to text chat"
+            className="inline-flex size-12 min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-full border border-border bg-card/90 px-0 text-sm font-medium text-foreground no-underline shadow-md backdrop-blur transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:w-auto sm:px-4"
+          >
+            <MessageSquare className="size-4 shrink-0" />
+            <span className="hidden sm:inline">Text chat</span>
+          </button>
           <button
             type="button"
             onClick={onEndCall}
             aria-label="End call"
             title="End call"
-            className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-red-600 px-3 text-sm font-semibold text-white shadow-md transition-colors hover:bg-red-700 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-red-400/50 sm:px-4"
+            className="inline-flex h-12 min-h-[48px] w-12 shrink-0 items-center justify-center gap-2 rounded-full bg-red-600 px-0 text-sm font-semibold text-white shadow-md transition-colors hover:bg-red-700 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-red-400/50 sm:w-auto sm:px-4"
           >
             <PhoneOff className="size-4 shrink-0" />
             <span className="hidden sm:inline">End call</span>

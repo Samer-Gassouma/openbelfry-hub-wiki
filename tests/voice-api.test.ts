@@ -122,6 +122,52 @@ describe("POST /api/voice/tts validation", () => {
     expect(call?.[0]).toBe("http://voice-engine:8001/tts");
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ text: "Hi there Wiki" });
   });
+
+  it("passes through Edge-TTS audio/mpeg and X-TTS-Provider header", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(new Uint8Array([73, 68, 51, 4, 0, 0, 0, 0]), {
+          status: 200,
+          headers: {
+            "Content-Type": "audio/mpeg",
+            "X-TTS-Provider": "edge-tts",
+          },
+        }),
+      ),
+    );
+    vi.stubEnv("VOICE_ENGINE_URL", "http://voice-engine:8001");
+
+    const response = await ttsPost(
+      makeJsonRequest("/api/voice/tts", { text: "Hello from the valley." }),
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("audio/mpeg");
+    expect(response.headers.get("x-tts-provider")).toBe("edge-tts");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect((await response.arrayBuffer()).byteLength).toBe(8);
+  });
+
+  it("defaults to audio/wav when upstream omits Content-Type", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(new Uint8Array([82, 73, 70, 70, 0, 0, 0, 0]), {
+          status: 200,
+          headers: { "X-TTS-Provider": "piper-local" },
+        }),
+      ),
+    );
+    vi.stubEnv("VOICE_ENGINE_URL", "http://voice-engine:8001");
+
+    const response = await ttsPost(
+      makeJsonRequest("/api/voice/tts", { text: "Local fallback voice." }),
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("audio/wav");
+    expect(response.headers.get("x-tts-provider")).toBe("piper-local");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
 });
 
 describe("POST /api/voice/stt validation", () => {

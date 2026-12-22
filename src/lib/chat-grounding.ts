@@ -23,12 +23,14 @@ export interface GeminiChatPayload {
   citedWebsite: boolean;
 }
 
+export type ChatMode = "text" | "voice";
+
 export interface ChatResponseBody {
   answer: string;
   grounded: boolean;
   sources: ChatSource[];
   transcript?: string;
-  mode: "gemini" | "fallback";
+  mode: "groq" | "gemini" | "fallback";
 }
 
 export interface GroundedChatResult {
@@ -129,8 +131,12 @@ function formatWikiPostContext(page: WikiPage, index: number): string {
   ].join("\n");
 }
 
-/** Builds the strict grounding system instruction for Gemini. */
-export function buildGroundedSystemPrompt(websiteText: string, wikiPages: WikiPage[]): string {
+/** Builds the strict grounding system instruction for the chat LLM. */
+export function buildGroundedSystemPrompt(
+  websiteText: string,
+  wikiPages: WikiPage[],
+  mode: ChatMode = "text",
+): string {
   const wikiContext =
     wikiPages.length > 0
       ? wikiPages.map((page, index) => formatWikiPostContext(page, index)).join("\n\n")
@@ -139,6 +145,21 @@ export function buildGroundedSystemPrompt(websiteText: string, wikiPages: WikiPa
     wikiPages.length > 0
       ? wikiPages.map((page) => `- ${page.slug}`).join("\n")
       : "(none)";
+
+  const answerGuidance =
+    mode === "voice"
+      ? "- When you answer, set grounded: true, write 1-3 crisp, natural, warm spoken English sentences, and cite only the sources you actually used."
+      : "- When you answer, set grounded: true, write a concise answer (2-5 sentences) in clear English, and cite only the sources you actually used.";
+  const voiceInstructions =
+    mode === "voice"
+      ? `
+VOICE MODE INSTRUCTIONS:
+- You are speaking out loud on a live voice call, so write natural, warm spoken English in 1-3 crisp sentences.
+- Do not use markdown bullets, dash lists, headings, or bold asterisks in the answer.
+- Never speak raw URLs aloud; refer to the website or wiki page by its plain name instead.
+- These style rules never relax grounding: stay strictly within the provided website facts and wiki posts, return the exact same strict JSON schema, and use the exact refusal message when out of scope.
+`
+      : "";
 
   return `You are the grounded guide for the Valley of the Commons Wiki. You answer questions in clear, natural English.
 
@@ -150,8 +171,8 @@ STRICT GROUNDING RULES:
 - Set citedWebsite to true only when the answer draws on the OFFICIAL WEBSITE FACTS. Set citedSlugs to the exact slugs of the wiki posts the answer draws on.
 - When you refuse, respond with grounded: false, citedSlugs: [], citedWebsite: false, and answer exactly equal to:
 "${REFUSAL_MESSAGE}"
-- When you answer, set grounded: true, write a concise answer (2-5 sentences) in clear English, and cite only the sources you actually used.
-
+${answerGuidance}
+${voiceInstructions}
 Respond with ONLY a strict JSON object (no markdown code fences, no commentary) with this exact shape:
 {
   "answer": string,

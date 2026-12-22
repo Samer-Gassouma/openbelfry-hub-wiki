@@ -399,3 +399,45 @@ Status: **complete** (`npm run typecheck`, `npm run lint`, `npm test` 139/139 ac
 - `src/app/api/chat/route.ts`: retrieval (`findRelatedPages` + `findKeywordMatchedPages`) and the keyword fallback now use `buildRetrievalQuery(question, sanitizedHistory)`, while Gemini still receives the sanitized history + current question for strictly grounded multi-turn answers.
 - `tests/chat-grounding.test.ts`: added 7 `buildRetrievalQuery` tests (standalone long query unchanged, no-history short query, pronoun follow-up, short follow-up enrichment, most-recent turn selection, 200-char assistant cap + user-only history, empty question).
 - `npm run typecheck` → exits 0; `npm run lint` → exits 0; `npm test` → 7 test files, 139 tests passing; `npm run build` → exits 0.
+
+## Pass 10 — Human Faster TTS, Groq-Primary Grounded Chat, Hands-Free VAD Call Mode & Mobile UI
+
+Status: **complete** (`npm run typecheck`, `npm run lint`, `npm test` 145/145 across 7 files, and `npm run build` all exit 0). Docker rebuild, live verification, and git commit left to the orchestrator.
+
+### More human & faster TTS (Edge-TTS primary, Piper fallback)
+
+- `voice-engine/requirements.txt`: added `edge-tts`.
+- `voice-engine/app.py`:
+  - `GET /health` now returns `{ ok: True, stt: 'faster-whisper', stt_model: 'tiny.en', tts: 'edge-tts', ttsPrimary: 'edge-tts', ttsFallback: 'piper', voice: EDGE_TTS_VOICE, fallbackVoice: 'en_US-amy-medium' }` (default `EDGE_TTS_VOICE=en-US-AvaMultilingualNeural`).
+  - `POST /tts` is now async: tries Edge-TTS (`EDGE_TTS_VOICE`, `EDGE_TTS_RATE` default `+12%`) streaming MP3 chunks into a bytearray under `asyncio.wait_for(..., timeout=8.0)` and returns `audio/mpeg` with `X-TTS-Provider: edge-tts`; on any exception, timeout, or empty output it falls back to local Piper (`en_US-amy-medium`) with `--length-scale 0.88` and returns `audio/wav` with `X-TTS-Provider: piper-local`.
+- `src/app/api/voice/tts/route.ts`: passes through upstream `Content-Type` (defaulting to `audio/wav`) and `X-TTS-Provider` alongside `Cache-Control: no-store`.
+- `src/components/WikiChatWidget.tsx`: HTMLAudioElement fallback now builds its Blob with the response `Content-Type` (default `audio/mpeg`); Web Audio `decodeAudioData` handles both MP3 and WAV.
+
+### Faster grounded LLM with Groq primary
+
+- `src/lib/chat-grounding.ts`: `ChatResponseBody["mode"]` adds `"groq"`; `ChatMode = "text" | "voice"`; `buildGroundedSystemPrompt(websiteText, wikiPages, mode = "text")` appends voice-mode instructions (natural warm spoken English, 1–3 crisp sentences, no markdown bullets / bold asterisks / raw URLs) while preserving strict grounding, exact JSON schema, and exact `REFUSAL_MESSAGE`.
+- `src/app/api/chat/route.ts`:
+  - Accepts optional `mode?: 'text' | 'voice'` in JSON and multipart FormData bodies.
+  - Retrieval wraps `findRelatedPages` in a `Promise.race` with a 3000ms timeout (timer cleared in `finally`) so SQLite/keyword retrieval kicks in immediately if Qdrant/embeddings lag.
+  - When `GROQ_API_KEY` is set, calls Groq Chat Completions first (`llama-3.3-70b-versatile` or `GROQ_CHAT_MODEL`, `temperature: 0.1`, `response_format: { type: 'json_object' }`, sanitized history, `AbortSignal.timeout(12_000)`), validates via `parseAndValidateChatResponse`, and returns `mode: 'groq'`; on 429/timeout/error automatically falls back to Gemini (`gemini-3.5-flash-lite`) and finally `buildFallbackChatResponse`. API keys are never logged or echoed.
+
+### Hands-free real-time Call Mode with VAD + auto-relisten
+
+- `src/components/WikiChatWidget.tsx`:
+  - Opening Call Mode synchronously calls `unlockAudio()` and starts one persistent `getUserMedia({ audio: { echoCancellation, noiseSuppression, autoGainControl } })` stream kept open for the entire call and stopped only when Call Mode ends.
+  - Continuous VAD loop on the live mic `AnalyserNode` (RMS threshold `0.045`, min speech `250ms`, silence `950ms`, max turn `20000ms`) records a `MediaRecorder` turn, marks speech detected, auto-stops on silence/max turn, sends to `/api/voice/stt`, appends the YOU message immediately, calls `/api/chat` with `mode: 'voice'`, synthesizes `/api/voice/tts`, and plays with avatar lip-sync; when playback ends it automatically starts the next VAD listening turn.
+  - Center mic taps interrupt Guide TTS and start listening immediately, or finish+send an in-progress speech turn without waiting for silence. Added separate Mic Pause/Resume control (`MicOff`/`Mic`) distinct from Guide audio mute.
+  - Missing/denied `getUserMedia` keeps Call Mode open with a subtle status notice instead of throwing or logging console errors.
+- `src/components/CallModeOverlay.tsx`: wired `micPaused` / `onToggleMicPause`, `Listening…` / `Mic paused` status text, and interrupt-aware mic button labels.
+
+### Mobile UI optimization (390×844)
+
+- `src/components/GuideAvatar.tsx`: `call` avatar size is responsive `156px` mobile / `224px` at `sm+`.
+- `src/components/CallModeOverlay.tsx`: root uses `h-[100dvh]` + safe-area `pt`/`pb`; concentric rings scale proportionally with a breakpoint hook and live inside a constrained `overflow-hidden` stage (no horizontal overflow on 390px); compact two-row mobile header (title+timer, status pill) without overlap; scrollable transcript card `min-h-[110px] max-h-[30dvh] sm:max-h-[240px]`; `min-h-[48px]` touch controls, icon-only mobile buttons (guide mute, mic pause, text chat, end call) fitting on one row.
+- `src/components/WikiChatWidget.tsx`: mobile chat panel uses `fixed inset-x-2 bottom-2 top-16 sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[560px] sm:w-[400px] max-w-full overflow-hidden` with safe-area bottom padding; floating launcher moved to `bottom-4 right-4` with compact mobile label and `max-w-[calc(100vw-2rem)]`.
+
+### Tests & verification
+
+- `tests/chat-grounding.test.ts`: added voice-mode prompt assertions plus Groq primary, Groq 429 → Gemini fallback, and Groq failure → keyword fallback route tests (verifying request payload, headers, model, and no key echo).
+- `tests/voice-api.test.ts`: added TTS `audio/mpeg` + `X-TTS-Provider: edge-tts` passthrough and default `audio/wav` tests.
+- `npm run typecheck` → exits 0; `npm run lint` → exits 0; `npm test` → 7 test files, 145 tests passing; `npm run build` → exits 0; `python3 -m py_compile voice-engine/app.py` → exits 0.

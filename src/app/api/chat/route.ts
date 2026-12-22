@@ -9,6 +9,7 @@ import {
   parseAndValidateChatResponse,
   sanitizeHistory,
   type ChatHistoryItem,
+  type ChatMode,
   type ChatResponseBody,
   type ChatSource,
   type GroundedChatResult,
@@ -24,6 +25,10 @@ export const runtime = "nodejs";
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com";
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 const GEMINI_TIMEOUT_MS = 30_000;
+const GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions";
+const DEFAULT_GROQ_CHAT_MODEL = "openai/gpt-oss-20b";
+const GROQ_CHAT_TIMEOUT_MS = 12_000;
+const RELATED_RETRIEVAL_TIMEOUT_MS = 3_000;
 const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
 const MAX_RETRIEVED_PAGES = 5;
 
@@ -35,9 +40,18 @@ function getGeminiModel(): string {
   return process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
 }
 
+function getGroqChatModel(): string {
+  return process.env.GROQ_CHAT_MODEL?.trim() || DEFAULT_GROQ_CHAT_MODEL;
+}
+
+function parseChatMode(raw: unknown): ChatMode {
+  return raw === "voice" ? "voice" : "text";
+}
+
 interface ChatRequestBody {
   message: string;
   history: ChatHistoryItem[];
+  mode: ChatMode;
   audio: File | null;
 }
 
@@ -64,7 +78,8 @@ async function parseRequestBody(request: NextRequest): Promise<ChatRequestBody |
     }
     const audioRaw = form.get("audio");
     const audio = audioRaw instanceof File ? audioRaw : null;
-    return { message, history, audio };
+    const mode = parseChatMode(form.get("mode"));
+    return { message, history, mode, audio };
   }
 
   const body = await readJsonObject(request);
@@ -73,7 +88,7 @@ async function parseRequestBody(request: NextRequest): Promise<ChatRequestBody |
   }
   const message = typeof body.message === "string" ? body.message.trim() : "";
   const history = sanitizeHistory(body.history);
-  return { message, history, audio: null };
+  return { message, history, mode: parseChatMode(body.mode), audio: null };
 }
 
 function validateAudio(audio: File): NextResponse | null {
@@ -134,6 +149,23 @@ async function transcribeAudio(audio: File, apiKey: string): Promise<string> {
   return text.replace(/^["'“”]+|["'“”]+$/g, "").trim();
 }
 
+async function findRelatedPagesWithTimeout(question: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      findRelatedPages({ title: question, content: question }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("related_retrieval_timeout")),
+          RELATED_RETRIEVAL_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 async function retrievePages(
   question: string,
   accessiblePages: WikiPage[],
@@ -148,12 +180,12 @@ async function retrievePages(
   };
 
   try {
-    const related = await findRelatedPages({ title: question, content: question });
+    const related = await findRelatedPagesWithTimeout(question);
     for (const match of related.matches) {
       add(bySlug.get(match.slug));
     }
   } catch {
-    // Direct keyword matches below still populate retrieval.
+    // Qdrant/embedding lags or fails: direct keyword retrieval kicks in below.
   }
 
   for (const page of findKeywordMatchedPages(question, accessiblePages)) {
@@ -163,13 +195,58 @@ async function retrievePages(
   return retrieved;
 }
 
+async function answerWithGroq(
+  apiKey: string,
+  systemPrompt: string,
+  question: string,
+  history: ChatHistoryItem[],
+  retrievedPages: WikiPage[],
+): Promise<GroundedChatResult> {
+  const messages = [
+    { role: "system", content: systemPrompt },
+    ...history.map((item) => ({ role: item.role, content: item.content })),
+    { role: "user", content: question },
+  ];
+  const response = await fetch(GROQ_CHAT_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: getGroqChatModel(),
+      temperature: 0.1,
+      response_format: { type: "json_object" },
+      messages,
+    }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(GROQ_CHAT_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(`Groq chat failed: HTTP ${response.status}`);
+  }
+  const payload = (await response.json()) as {
+    choices?: Array<{ message?: { content?: unknown } }>;
+  };
+  const rawText = payload.choices?.[0]?.message?.content;
+  if (typeof rawText !== "string" || !rawText.trim()) {
+    throw new Error("Groq chat returned no content.");
+  }
+  return parseAndValidateChatResponse(rawText, retrievedPages);
+}
+
 async function answerWithGemini(
   apiKey: string,
   question: string,
   history: ChatHistoryItem[],
   retrievedPages: WikiPage[],
+  mode: ChatMode,
 ): Promise<GroundedChatResult> {
-  const systemPrompt = buildGroundedSystemPrompt(getWebsiteKnowledgeText(), retrievedPages);
+  const systemPrompt = buildGroundedSystemPrompt(
+    getWebsiteKnowledgeText(),
+    retrievedPages,
+    mode,
+  );
   const historyContents = history.map((item) => ({
     role: item.role === "assistant" ? "model" : "user",
     parts: [{ text: item.content }],
@@ -235,7 +312,7 @@ function fallbackBody(
 export async function POST(request: NextRequest) {
   const parsedBody = await parseRequestBody(request);
   if (parsedBody instanceof NextResponse) return parsedBody;
-  const { message: initialMessage, history, audio } = parsedBody;
+  const { message: initialMessage, history, mode, audio } = parsedBody;
 
   let message = initialMessage;
   let transcript: string | undefined;
@@ -286,8 +363,30 @@ export async function POST(request: NextRequest) {
   const retrievedPages = await retrievePages(retrievalQuery, accessiblePages);
   const websiteText = getWebsiteKnowledgeText();
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (groqKey) {
+    try {
+      const systemPrompt = buildGroundedSystemPrompt(websiteText, retrievedPages, mode);
+      const result = await answerWithGroq(
+        groqKey,
+        systemPrompt,
+        question,
+        history,
+        retrievedPages,
+      );
+      const body: ChatResponseBody = {
+        ...result,
+        ...(transcript ? { transcript } : {}),
+        mode: "groq",
+      };
+      return NextResponse.json(body, { status: 200, headers: NO_STORE });
+    } catch {
+      // Rate-limited, timed out, or failed: fall through to Gemini.
+    }
+  }
+
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!geminiKey) {
     return NextResponse.json(
       fallbackBody(retrievalQuery, websiteText, accessiblePages, transcript),
       { status: 200, headers: NO_STORE },
@@ -295,7 +394,13 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const result = await answerWithGemini(apiKey, question, history, retrievedPages);
+    const result = await answerWithGemini(
+      geminiKey,
+      question,
+      history,
+      retrievedPages,
+      mode,
+    );
     const body: ChatResponseBody = {
       ...result,
       ...(transcript ? { transcript } : {}),

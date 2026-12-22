@@ -33,6 +33,12 @@ const STORAGE_KEY = "votc_wiki_chat_v1";
 const MAX_STORED_MESSAGES = 50;
 const STT_EMPTY_NOTE = "Didn't catch that — tap mic and try again";
 
+// Hands-free Call Mode voice activity detection tuning.
+const VAD_SPEECH_THRESHOLD = 0.045;
+const VAD_MIN_SPEECH_MS = 250;
+const VAD_SILENCE_MS = 950;
+const VAD_MAX_TURN_MS = 20_000;
+
 interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -149,6 +155,18 @@ function readRmsLevel(analyser: AnalyserNode): number {
   return Math.min(1, boosted);
 }
 
+/** Computes raw normalized RMS amplitude (0..1) for VAD thresholding. */
+function readRawRms(analyser: AnalyserNode): number {
+  const data = new Uint8Array(analyser.fftSize);
+  analyser.getByteTimeDomainData(data);
+  let sum = 0;
+  for (let index = 0; index < data.length; index += 1) {
+    const sample = ((data[index] ?? 128) - 128) / 128;
+    sum += sample * sample;
+  }
+  return Math.sqrt(sum / data.length);
+}
+
 function pickRecorderMimeType(): string | undefined {
   if (typeof MediaRecorder === "undefined") return undefined;
   if (typeof MediaRecorder.isTypeSupported !== "function") return undefined;
@@ -171,6 +189,7 @@ export function WikiChatWidget() {
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [ttsEnabled, setTtsEnabled] = useState(true);
   const [muted, setMuted] = useState(false);
+  const [micPaused, setMicPaused] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [listeningMode, setListeningMode] = useState<"idle" | "recording">("idle");
   const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -179,6 +198,7 @@ export function WikiChatWidget() {
   const messagesRef = useRef<ChatMessage[]>([]);
   const ttsEnabledRef = useRef(true);
   const mutedRef = useRef(false);
+  const micPausedRef = useRef(false);
   const callModeRef = useRef(false);
   const loadingRef = useRef(false);
   const speakingIdRef = useRef<string | null>(null);
@@ -200,6 +220,20 @@ export function WikiChatWidget() {
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
   const micRafRef = useRef<number | null>(null);
   const discardRecordingRef = useRef(false);
+
+  // Persistent hands-free Call Mode microphone session + VAD state.
+  const callStreamRef = useRef<MediaStream | null>(null);
+  const callMicSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const callAnalyserRef = useRef<AnalyserNode | null>(null);
+  const vadRafRef = useRef<number | null>(null);
+  const vadActiveRef = useRef(false);
+  const vadFinalizingRef = useRef(false);
+  const vadRecorderRef = useRef<MediaRecorder | null>(null);
+  const vadChunksRef = useRef<BlobPart[]>([]);
+  const vadSpeechDetectedRef = useRef(false);
+  const vadSpeechAccumMsRef = useRef(0);
+  const vadSilenceAccumMsRef = useRef(0);
+  const vadTurnIdRef = useRef(0);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -248,6 +282,10 @@ export function WikiChatWidget() {
   }, [muted]);
 
   useEffect(() => {
+    micPausedRef.current = micPaused;
+  }, [micPaused]);
+
+  useEffect(() => {
     callModeRef.current = callMode;
   }, [callMode]);
 
@@ -281,6 +319,39 @@ export function WikiChatWidget() {
       abortControllerRef.current?.abort();
       sttAbortRef.current?.abort();
       stopPlaybackNodes();
+      // Inline Call Mode cleanup to avoid state updates during unmount.
+      if (vadRafRef.current !== null) {
+        cancelAnimationFrame(vadRafRef.current);
+        vadRafRef.current = null;
+      }
+      vadActiveRef.current = false;
+      vadFinalizingRef.current = false;
+      vadTurnIdRef.current += 1;
+      const vadRecorder = vadRecorderRef.current;
+      vadRecorderRef.current = null;
+      if (vadRecorder) {
+        vadRecorder.ondataavailable = null;
+        vadRecorder.onstop = null;
+        vadRecorder.onerror = null;
+        if (vadRecorder.state !== "inactive") {
+          try {
+            vadRecorder.stop();
+          } catch {
+            // Ignore shutdown errors.
+          }
+        }
+      }
+      if (callMicSourceRef.current) {
+        try {
+          callMicSourceRef.current.disconnect();
+        } catch {
+          // Ignore disconnect errors during shutdown.
+        }
+        callMicSourceRef.current = null;
+      }
+      callAnalyserRef.current = null;
+      callStreamRef.current?.getTracks().forEach((track) => track.stop());
+      callStreamRef.current = null;
       if (micRafRef.current !== null) {
         cancelAnimationFrame(micRafRef.current);
         micRafRef.current = null;
@@ -419,12 +490,374 @@ export function WikiChatWidget() {
     }
   }
 
+  /** Starts the next hands-free VAD turn when Call Mode is idle and listening. */
+  function maybeStartCallListening() {
+    if (!callModeRef.current) return;
+    if (micPausedRef.current) return;
+    if (loadingRef.current) return;
+    if (speakingIdRef.current !== null) return;
+    if (vadActiveRef.current || vadFinalizingRef.current) return;
+    if (!callStreamRef.current || !callAnalyserRef.current) return;
+    startCallListeningTurn();
+  }
+
+  /** Cancels any in-flight VAD turn/recorder without closing the call mic stream. */
+  function cancelCallVad() {
+    if (vadRafRef.current !== null) {
+      cancelAnimationFrame(vadRafRef.current);
+      vadRafRef.current = null;
+    }
+    vadActiveRef.current = false;
+    vadFinalizingRef.current = false;
+    vadTurnIdRef.current += 1;
+    vadSpeechDetectedRef.current = false;
+    vadSpeechAccumMsRef.current = 0;
+    vadSilenceAccumMsRef.current = 0;
+    const recorder = vadRecorderRef.current;
+    vadRecorderRef.current = null;
+    vadChunksRef.current = [];
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      recorder.onerror = null;
+      if (recorder.state !== "inactive") {
+        try {
+          recorder.stop();
+        } catch {
+          // Ignore stop errors when discarding a VAD turn.
+        }
+      }
+    }
+    if (listeningModeRef.current !== "idle") updateListeningMode("idle");
+    if (speakingIdRef.current === null) setAudioLevel(0);
+  }
+
+  /** Closes the persistent Call Mode microphone stream and stops all VAD work. */
+  function stopCallSession() {
+    cancelCallVad();
+    if (callMicSourceRef.current) {
+      try {
+        callMicSourceRef.current.disconnect();
+      } catch {
+        // Ignore disconnect errors during shutdown.
+      }
+      callMicSourceRef.current = null;
+    }
+    callAnalyserRef.current = null;
+    const stream = callStreamRef.current;
+    callStreamRef.current = null;
+    if (stream) {
+      stream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // Ignore track stop errors.
+        }
+      });
+    }
+  }
+
+  /** Opens the persistent call microphone once and starts hands-free listening. */
+  async function startCallSession() {
+    if (!callModeRef.current) return;
+    if (callStreamRef.current) {
+      maybeStartCallListening();
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setVoiceNotice(
+        "Microphone is unavailable in this browser. Switch to Text chat to type your question.",
+      );
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      if (!callModeRef.current || callStreamRef.current) {
+        stream.getTracks().forEach((track) => {
+          try {
+            track.stop();
+          } catch {
+            // Ignore stop errors.
+          }
+        });
+        return;
+      }
+      callStreamRef.current = stream;
+      const ctx = ensureAudioContext();
+      if (ctx) {
+        try {
+          if (ctx.state === "suspended") await ctx.resume();
+        } catch {
+          // Ignore resume errors; MediaRecorder can still capture the stream.
+        }
+        try {
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 512;
+          analyser.smoothingTimeConstant = 0.4;
+          const source = ctx.createMediaStreamSource(stream);
+          source.connect(analyser);
+          callAnalyserRef.current = analyser;
+          callMicSourceRef.current = source;
+        } catch {
+          callAnalyserRef.current = null;
+        }
+      }
+      maybeStartCallListening();
+    } catch {
+      if (callModeRef.current) {
+        setVoiceNotice(
+          "Microphone access is unavailable. Allow microphone access or switch to Text chat.",
+        );
+      }
+    }
+  }
+
+  /** Starts one hands-free VAD turn on the live Call Mode mic stream. */
+  function startCallListeningTurn() {
+    if (!callModeRef.current) return;
+    if (micPausedRef.current) return;
+    if (loadingRef.current || speakingIdRef.current !== null) return;
+    if (vadActiveRef.current) return;
+    const stream = callStreamRef.current;
+    const analyser = callAnalyserRef.current;
+    if (!stream || !analyser) return;
+    if (typeof MediaRecorder === "undefined") {
+      setVoiceNotice("Hands-free recording is not supported in this browser.");
+      return;
+    }
+
+    let recorder: MediaRecorder;
+    try {
+      const mimeType = pickRecorderMimeType();
+      recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+    } catch {
+      setVoiceNotice("Hands-free listening could not start. Tap the mic to retry.");
+      return;
+    }
+
+    const chunks: BlobPart[] = [];
+    vadChunksRef.current = chunks;
+    vadRecorderRef.current = recorder;
+    vadSpeechDetectedRef.current = false;
+    vadSpeechAccumMsRef.current = 0;
+    vadSilenceAccumMsRef.current = 0;
+    vadFinalizingRef.current = false;
+    const turnStart = performance.now();
+    const turnId = vadTurnIdRef.current + 1;
+    vadTurnIdRef.current = turnId;
+    let lastTs = turnStart;
+    let lastLevelUpdate = 0;
+    let ended = false;
+    vadActiveRef.current = true;
+
+    const clearVadRaf = () => {
+      if (vadRafRef.current !== null) {
+        cancelAnimationFrame(vadRafRef.current);
+        vadRafRef.current = null;
+      }
+    };
+
+    recorder.ondataavailable = (event) => {
+      if (event.data && event.data.size > 0) chunks.push(event.data);
+    };
+    recorder.onerror = () => {
+      if (turnId !== vadTurnIdRef.current) return;
+      cancelCallVad();
+      maybeStartCallListening();
+    };
+    recorder.onstop = () => {
+      if (turnId !== vadTurnIdRef.current) return;
+      const speechDetected = vadSpeechDetectedRef.current;
+      vadFinalizingRef.current = false;
+      if (vadRecorderRef.current === recorder) vadRecorderRef.current = null;
+      vadChunksRef.current = [];
+      updateListeningMode("idle");
+      if (speakingIdRef.current === null) setAudioLevel(0);
+      if (!speechDetected) {
+        maybeStartCallListening();
+        return;
+      }
+      const mime = recorder.mimeType || pickRecorderMimeType() || "audio/webm";
+      const blob = new Blob(chunks, { type: mime });
+      if (blob.size === 0) {
+        maybeStartCallListening();
+        return;
+      }
+      void transcribeAndAsk(blob);
+    };
+
+    const finishTurn = (send: boolean) => {
+      if (ended || turnId !== vadTurnIdRef.current) return;
+      ended = true;
+      clearVadRaf();
+      if (!send) {
+        cancelCallVad();
+        maybeStartCallListening();
+        return;
+      }
+      vadActiveRef.current = false;
+      vadFinalizingRef.current = true;
+      if (recorder.state !== "inactive") {
+        try {
+          recorder.stop();
+        } catch {
+          vadFinalizingRef.current = false;
+          cancelCallVad();
+          maybeStartCallListening();
+        }
+      } else {
+        vadFinalizingRef.current = false;
+        cancelCallVad();
+        maybeStartCallListening();
+      }
+    };
+
+    try {
+      recorder.start(250);
+    } catch {
+      cancelCallVad();
+      setVoiceNotice("Hands-free listening could not start. Tap the mic to retry.");
+      return;
+    }
+    updateListeningMode("recording");
+
+    const loop = (now: number) => {
+      if (turnId !== vadTurnIdRef.current) return;
+      if (!callModeRef.current || micPausedRef.current) {
+        finishTurn(false);
+        return;
+      }
+      if (loadingRef.current || speakingIdRef.current !== null) {
+        finishTurn(false);
+        return;
+      }
+      const dt = Math.min(250, Math.max(0, now - lastTs));
+      lastTs = now;
+      const activeAnalyser = callAnalyserRef.current;
+      if (!activeAnalyser) {
+        finishTurn(false);
+        return;
+      }
+      const rms = readRawRms(activeAnalyser);
+      if (now - lastLevelUpdate >= 50) {
+        lastLevelUpdate = now;
+        setAudioLevel(readRmsLevel(activeAnalyser));
+      }
+      if (rms >= VAD_SPEECH_THRESHOLD) {
+        vadSpeechAccumMsRef.current += dt;
+        vadSilenceAccumMsRef.current = 0;
+        if (
+          !vadSpeechDetectedRef.current &&
+          vadSpeechAccumMsRef.current >= VAD_MIN_SPEECH_MS
+        ) {
+          vadSpeechDetectedRef.current = true;
+        }
+      } else {
+        vadSpeechAccumMsRef.current = 0;
+        if (vadSpeechDetectedRef.current) {
+          vadSilenceAccumMsRef.current += dt;
+          if (vadSilenceAccumMsRef.current >= VAD_SILENCE_MS) {
+            finishTurn(true);
+            return;
+          }
+        }
+      }
+      if (now - turnStart >= VAD_MAX_TURN_MS) {
+        finishTurn(vadSpeechDetectedRef.current);
+        return;
+      }
+      vadRafRef.current = requestAnimationFrame(loop);
+    };
+    vadRafRef.current = requestAnimationFrame(loop);
+  }
+
+  /** Immediately ends the current VAD turn and sends it when speech was heard. */
+  function stopCallVadTurnAndSend() {
+    if (vadFinalizingRef.current) return;
+    const recorder = vadRecorderRef.current;
+    if (!recorder || !vadActiveRef.current) return;
+    if (!vadSpeechDetectedRef.current) return;
+    vadActiveRef.current = false;
+    vadFinalizingRef.current = true;
+    if (vadRafRef.current !== null) {
+      cancelAnimationFrame(vadRafRef.current);
+      vadRafRef.current = null;
+    }
+    if (recorder.state !== "inactive") {
+      try {
+        recorder.stop();
+      } catch {
+        vadFinalizingRef.current = false;
+        cancelCallVad();
+        maybeStartCallListening();
+      }
+    } else {
+      vadFinalizingRef.current = false;
+      cancelCallVad();
+      maybeStartCallListening();
+    }
+  }
+
+  /** Center mic button in Call Mode: interrupt, finish speaking turn, or listen. */
+  function handleCallMicTap() {
+    unlockAudio();
+    if (speakingIdRef.current !== null) {
+      stopSpeaking();
+      maybeStartCallListening();
+      return;
+    }
+    if (loadingRef.current) return;
+    if (vadActiveRef.current) {
+      if (vadSpeechDetectedRef.current) {
+        stopCallVadTurnAndSend();
+      }
+      return;
+    }
+    if (micPausedRef.current) {
+      micPausedRef.current = false;
+      setMicPaused(false);
+      maybeStartCallListening();
+      return;
+    }
+    if (!callStreamRef.current) {
+      void startCallSession();
+      return;
+    }
+    maybeStartCallListening();
+  }
+
+  /** Pauses/resumes hands-free listening without ending the call or guide audio. */
+  function toggleCallMicPause() {
+    unlockAudio();
+    const next = !micPausedRef.current;
+    micPausedRef.current = next;
+    setMicPaused(next);
+    if (next) {
+      cancelCallVad();
+    } else {
+      if (!callStreamRef.current) {
+        void startCallSession();
+      } else {
+        maybeStartCallListening();
+      }
+    }
+  }
+
   /** Fallback playback without createMediaElementSource (never mutes on suspend). */
   async function playAudioElementFallback(
     arrayBuffer: ArrayBuffer,
     generation: number,
+    contentType = "audio/mpeg",
   ): Promise<void> {
-    const url = URL.createObjectURL(new Blob([arrayBuffer], { type: "audio/wav" }));
+    const url = URL.createObjectURL(new Blob([arrayBuffer], { type: contentType }));
     ttsUrlRef.current = url;
     const element = new Audio(url);
     element.preload = "auto";
@@ -442,6 +875,7 @@ export function WikiChatWidget() {
       if (speechGenerationRef.current === generation) {
         updateSpeakingId(null);
         if (listeningModeRef.current !== "recording") setAudioLevel(0);
+        maybeStartCallListening();
       }
     };
 
@@ -452,6 +886,7 @@ export function WikiChatWidget() {
         setVoiceNotice("Spoken audio could not be played. Please try again.");
         updateSpeakingId(null);
         if (listeningModeRef.current !== "recording") setAudioLevel(0);
+        maybeStartCallListening();
       }
     };
 
@@ -468,6 +903,7 @@ export function WikiChatWidget() {
       );
       updateSpeakingId(null);
       if (listeningModeRef.current !== "recording") setAudioLevel(0);
+      maybeStartCallListening();
     }
   }
 
@@ -493,6 +929,7 @@ export function WikiChatWidget() {
       });
       if (speechGenerationRef.current !== generation) return;
       if (!response.ok) throw new Error(`tts_http_${response.status}`);
+      const contentType = response.headers.get("content-type") || "audio/mpeg";
       const arrayBuffer = await response.arrayBuffer();
       if (speechGenerationRef.current !== generation) return;
       if (arrayBuffer.byteLength === 0) throw new Error("tts_empty_audio");
@@ -524,6 +961,7 @@ export function WikiChatWidget() {
             if (speechGenerationRef.current === generation) {
               updateSpeakingId(null);
               if (listeningModeRef.current !== "recording") setAudioLevel(0);
+              maybeStartCallListening();
             }
           };
 
@@ -546,13 +984,14 @@ export function WikiChatWidget() {
         }
       }
 
-      await playAudioElementFallback(arrayBuffer, generation);
+      await playAudioElementFallback(arrayBuffer, generation, contentType);
     } catch {
       if (speechGenerationRef.current !== generation) return;
       stopPlaybackNodes();
       setVoiceNotice("Spoken audio is unavailable right now. Please try again.");
       updateSpeakingId(null);
       if (listeningModeRef.current !== "recording") setAudioLevel(0);
+      maybeStartCallListening();
     }
   }
 
@@ -762,16 +1201,23 @@ export function WikiChatWidget() {
         sttAbortRef.current = null;
         loadingRef.current = false;
         setLoading(false);
+        if (callModeRef.current && !transcript) {
+          // Empty or failed STT: resume hands-free listening in Call Mode.
+          maybeStartCallListening();
+        }
       }
     }
 
     if (controller.signal.aborted) return;
     // Append the user's message and start /api/chat immediately so Call Mode
     // shows YOU: "<transcript>" + "Guide is thinking..." while the answer loads.
-    await submitQuestion(transcript);
+    await submitQuestion(transcript, { mode: callModeRef.current ? "voice" : "text" });
   }
 
-  async function submitQuestion(rawQuestion: string) {
+  async function submitQuestion(
+    rawQuestion: string,
+    options?: { mode?: "text" | "voice" },
+  ) {
     const question = rawQuestion.trim();
     if (!question || loadingRef.current) return;
     stopSpeaking();
@@ -783,6 +1229,7 @@ export function WikiChatWidget() {
     setInput("");
     loadingRef.current = true;
     setLoading(true);
+    const mode = options?.mode ?? (callModeRef.current ? "voice" : "text");
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -790,7 +1237,7 @@ export function WikiChatWidget() {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: question, history }),
+        body: JSON.stringify({ message: question, history, mode }),
         signal: controller.signal,
       });
       const data = (await response.json()) as Partial<ChatResponseBody> & {
@@ -828,6 +1275,7 @@ export function WikiChatWidget() {
         abortControllerRef.current = null;
         loadingRef.current = false;
         setLoading(false);
+        maybeStartCallListening();
       }
     }
   }
@@ -845,7 +1293,10 @@ export function WikiChatWidget() {
     const next = !mutedRef.current;
     mutedRef.current = next;
     setMuted(next);
-    if (next) stopSpeaking();
+    if (next) {
+      stopSpeaking();
+      maybeStartCallListening();
+    }
   }
 
   function startCall() {
@@ -854,15 +1305,22 @@ export function WikiChatWidget() {
     setVoiceNotice(null);
     stopSpeaking();
     if (listeningModeRef.current !== "idle") cancelRecording();
+    stopCallSession();
+    micPausedRef.current = false;
+    setMicPaused(false);
     callModeRef.current = true;
     setCallMode(true);
+    void startCallSession();
   }
 
   function endCall() {
     stopSpeaking();
     if (listeningModeRef.current !== "idle") cancelRecording();
+    stopCallSession();
     callModeRef.current = false;
     setCallMode(false);
+    micPausedRef.current = false;
+    setMicPaused(false);
     setVoiceNotice(null);
   }
 
@@ -870,8 +1328,11 @@ export function WikiChatWidget() {
     unlockAudio();
     stopSpeaking();
     if (listeningModeRef.current !== "idle") cancelRecording();
+    stopCallSession();
     callModeRef.current = false;
     setCallMode(false);
+    micPausedRef.current = false;
+    setMicPaused(false);
     setVoiceNotice(null);
     setOpen(true);
   }
@@ -883,6 +1344,9 @@ export function WikiChatWidget() {
     sttAbortRef.current = null;
     stopSpeaking();
     if (listeningModeRef.current !== "idle") cancelRecording();
+    stopCallSession();
+    micPausedRef.current = false;
+    setMicPaused(false);
     messagesRef.current = [];
     setMessages([]);
     setInput("");
@@ -900,6 +1364,7 @@ export function WikiChatWidget() {
   function handleClose() {
     stopSpeaking();
     if (listeningModeRef.current !== "idle") cancelRecording();
+    stopCallSession();
     setOpen(false);
   }
 
@@ -921,6 +1386,7 @@ export function WikiChatWidget() {
           : "Ready";
   const micLabel =
     listeningMode === "idle" ? "Start voice input" : "Stop recording and send";
+  const callListening = listeningMode !== "idle" && !micPaused;
 
   if (callMode) {
     return (
@@ -929,12 +1395,14 @@ export function WikiChatWidget() {
         audioLevel={audioLevel}
         messages={messages}
         loading={loading}
-        listening={listeningMode !== "idle"}
+        listening={callListening}
         muted={muted}
+        micPaused={micPaused}
         notice={voiceNotice}
         error={error}
-        onToggleMic={toggleListening}
+        onToggleMic={handleCallMicTap}
         onToggleMute={toggleMute}
+        onToggleMicPause={toggleCallMicPause}
         onSwitchToText={switchToText}
         onEndCall={endCall}
       />
@@ -945,7 +1413,7 @@ export function WikiChatWidget() {
     return (
       <div
         data-avatar-state={avatarState}
-        className="fixed bottom-5 right-5 z-40 flex items-center gap-2"
+        className="fixed bottom-4 right-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-2"
       >
         <button
           type="button"
@@ -954,17 +1422,18 @@ export function WikiChatWidget() {
             setOpen(true);
           }}
           aria-label="Open Ask the Wiki chat"
-          className="inline-flex h-10 items-center gap-2 rounded-full border border-primary/30 bg-primary pl-1.5 pr-4 text-sm font-semibold text-primary-foreground no-underline shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:bg-brand-hover hover:shadow-xl focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 dark:border-sage/40"
+          className="inline-flex h-10 items-center gap-2 rounded-full border border-primary/30 bg-primary pl-1.5 pr-3 text-sm font-semibold text-primary-foreground no-underline shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:bg-brand-hover hover:shadow-xl focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:pr-4 dark:border-sage/40"
         >
           <GuideAvatar state={avatarState} audioLevel={audioLevel} size="xs" />
-          <span>Ask the Wiki</span>
+          <span className="sm:hidden">Ask</span>
+          <span className="hidden sm:inline">Ask the Wiki</span>
         </button>
         <button
           type="button"
           onClick={startCall}
           aria-label="Start voice call with the Guide"
           title="Call the Guide"
-          className="inline-flex h-10 items-center gap-1.5 rounded-full border border-primary/30 bg-card px-4 text-sm font-semibold text-primary no-underline shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:bg-secondary hover:shadow-xl focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 dark:border-sage/40"
+          className="inline-flex h-10 items-center gap-1.5 rounded-full border border-primary/30 bg-card px-3 text-sm font-semibold text-primary no-underline shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:bg-secondary hover:shadow-xl focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:px-4 dark:border-sage/40"
         >
           <Phone className="size-4" />
           <span>Call</span>
@@ -978,7 +1447,7 @@ export function WikiChatWidget() {
       role="dialog"
       aria-label="Ask Valley of the Commons"
       data-avatar-state={avatarState}
-      className="fixed bottom-5 right-5 z-40 flex h-[560px] max-h-[calc(100vh-5rem)] w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl sm:w-[410px]"
+      className="fixed inset-x-2 bottom-2 top-16 z-40 flex max-w-full flex-col overflow-hidden rounded-2xl border border-border bg-card pb-[env(safe-area-inset-bottom)] text-card-foreground shadow-2xl sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[560px] sm:max-h-[calc(100dvh-5rem)] sm:w-[400px] sm:pb-0"
     >
       {/* Compact avatar portrait header */}
       <div className="flex items-center gap-3 border-b border-border bg-sidebar/70 px-3.5 py-3">
