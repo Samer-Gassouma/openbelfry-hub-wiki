@@ -7,14 +7,92 @@ export interface CategoryMeta {
 }
 
 export const CATEGORY_META: Record<string, CategoryMeta> = {
-  space: { label: "Space", color: "#60a5fa" },
-  equipment: { label: "Equipment", color: "#fbbf24" },
-  "activity-inside": { label: "Activity · Inside", color: "#a78bfa" },
-  "activity-outside": { label: "Activity · Outside", color: "#34d399" },
-  rule: { label: "Rule", color: "#f472b6" },
-  guide: { label: "Guide", color: "#22d3ee" },
-  general: { label: "General", color: "#94a3b8" },
+  space: { label: "Space", color: "#2563eb" },
+  equipment: { label: "Equipment", color: "#2563eb" },
+  "activity-inside": { label: "Activity", color: "#2563eb" },
+  "activity-outside": { label: "Activity", color: "#2563eb" },
+  rule: { label: "House Rule", color: "#2563eb" },
+  guide: { label: "Guide", color: "#2563eb" },
+  general: { label: "General", color: "#2563eb" },
 };
+
+export interface CategoryGroupDef {
+  key: string;
+  label: string;
+  categories: string[];
+}
+
+/** Sidebar / directory grouping for wiki pages. */
+export const CATEGORY_GROUPS: CategoryGroupDef[] = [
+  { key: "guides", label: "Guides", categories: ["guide", "general"] },
+  { key: "spaces", label: "Spaces", categories: ["space"] },
+  { key: "equipment", label: "Equipment", categories: ["equipment"] },
+  {
+    key: "activities",
+    label: "Activities",
+    categories: ["activity-inside", "activity-outside"],
+  },
+  { key: "rules", label: "House Rules", categories: ["rule"] },
+];
+
+export function categoryGroupKey(category: string): string {
+  for (const group of CATEGORY_GROUPS) {
+    if (group.categories.includes(category)) return group.key;
+  }
+  return "guides";
+}
+
+export interface PageGroup {
+  key: string;
+  label: string;
+  pages: WikiPage[];
+}
+
+/** Groups pages into the standard wiki categories, sorted by page title. */
+export function groupPagesByCategory(pages: WikiPage[]): PageGroup[] {
+  const groups = CATEGORY_GROUPS.map((group) => ({
+    key: group.key,
+    label: group.label,
+    pages: [] as WikiPage[],
+  }));
+  const byKey = new Map(groups.map((group) => [group.key, group]));
+  for (const page of pages) {
+    byKey.get(categoryGroupKey(page.category))?.pages.push(page);
+  }
+  return groups
+    .map((group) => ({
+      ...group,
+      pages: [...group.pages].sort((a, b) => a.title.localeCompare(b.title)),
+    }))
+    .filter((group) => group.pages.length > 0);
+}
+
+/** Human-readable access label for a page's required role. */
+export function accessLabel(role: HubRole): string {
+  switch (role) {
+    case "viewer":
+      return "Open to all";
+    case "member":
+      return "Members";
+    case "host":
+      return "Host approval";
+    case "admin":
+      return "Admins";
+    default:
+      return "Open to all";
+  }
+}
+
+export function roleLabel(role: HubRole): string {
+  return role.charAt(0).toUpperCase() + role.slice(1);
+}
+
+export function roomNameForPage(page: WikiPage, rooms: Room[]): string {
+  const room = rooms.find((entry) => entry.id === page.roomId);
+  if (room) return room.name;
+  if (page.locationMode === "outdoor") return "Outdoor";
+  return "Unassigned space";
+}
 
 export interface CategoryOption {
   value: string;
@@ -103,6 +181,19 @@ export function formatDate(iso: string | null | undefined): string {
   const m = String(date.getUTCMonth() + 1).padStart(2, "0");
   const d = String(date.getUTCDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+/** Deterministic UTC date+time formatter for revision history rows. */
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(date.getUTCDate()).padStart(2, "0");
+  const hh = String(date.getUTCHours()).padStart(2, "0");
+  const mm = String(date.getUTCMinutes()).padStart(2, "0");
+  return `${y}-${m}-${d} ${hh}:${mm} UTC`;
 }
 
 export function formatCoord(value: number | null | undefined, digits = 5): string {

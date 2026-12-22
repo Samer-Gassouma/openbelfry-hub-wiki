@@ -2,23 +2,32 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import type { FormEvent } from "react";
+import { useMemo, useRef, useState } from "react";
+import type { ChangeEvent, FormEvent } from "react";
+import { Loader2, Lock, Paperclip, Plus, X } from "lucide-react";
 
-import type { Room, WikiMedia, WikiPage } from "@/lib/db";
+import type { Room, WikiPage } from "@/lib/db";
 import {
   CATEGORY_OPTIONS,
-  ROLE_META,
-  ROLE_OPTIONS,
-  isImageMedia,
-  isVideoMedia,
+  categoryLabel,
   type UploadResponse,
 } from "@/lib/hub-constants";
 import type { HubRole } from "@/lib/types";
 
-import { DemoRoleButtons } from "./DemoRoleButtons";
-import { WalkAndTalkStudio } from "./WalkAndTalkStudio";
-import { useHubSession } from "./useHubSession";
+import { Markdown } from "./Markdown";
+import { Button } from "./ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
+import { Input } from "./ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
+import { Textarea } from "./ui/textarea";
+import { notifySessionChange, useHubSession } from "./useHubSession";
 
 interface WikiEditorClientProps {
   mode: "create" | "edit";
@@ -26,577 +35,499 @@ interface WikiEditorClientProps {
   page?: WikiPage;
 }
 
-function round3(value: number): string {
-  return String(Math.round(value * 1000) / 1000);
-}
+const ACCESS_OPTIONS: Array<{ value: HubRole; label: string }> = [
+  { value: "viewer", label: "Open to all" },
+  { value: "member", label: "Members" },
+  { value: "host", label: "Host approval" },
+  { value: "admin", label: "Admins" },
+];
 
-function parseNumberOr(value: string, fallback: number): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
+const NO_ROOM = "__none__";
 
-function parseNullableNumber(value: string): number | null {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? parsed : null;
+function SignInGate({ demoEnabled }: { demoEnabled: boolean }) {
+  const router = useRouter();
+  const [demoPending, setDemoPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function startDemo() {
+    if (demoPending) return;
+    setDemoPending(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/auth/demo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ role: "member" }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { message?: string }
+        | null;
+      if (!response.ok) {
+        setError(data?.message || "Demo session is not available.");
+        return;
+      }
+      notifySessionChange();
+      router.refresh();
+    } catch {
+      setError("Could not reach the server.");
+    } finally {
+      setDemoPending(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <Card className="mx-auto max-w-lg gap-4 py-0">
+        <CardHeader className="px-6 pt-6 text-center">
+          <div className="mx-auto flex size-10 items-center justify-center rounded-full bg-secondary">
+            <Lock className="size-5 text-muted-foreground" aria-hidden="true" />
+          </div>
+          <CardTitle className="mt-1 text-lg">Members can edit the wiki</CardTitle>
+          <CardDescription>
+            Sign in with a Belfry member account to create and edit wiki pages.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="px-6 pb-6">
+          <Button asChild className="w-full">
+            <a href="/api/auth/login">Sign in with Belfry</a>
+          </Button>
+          {demoEnabled ? (
+            <>
+              <p className="mt-3 text-center text-xs text-muted-foreground">
+                Or try a local demo account.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-2 w-full"
+                onClick={() => void startDemo()}
+                disabled={demoPending}
+              >
+                {demoPending ? "Starting demo…" : "Continue as demo Member"}
+              </Button>
+            </>
+          ) : null}
+          {error ? (
+            <p className="mt-3 text-center text-xs text-destructive" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </CardContent>
+      </Card>
+    </div>
+  );
 }
 
 export function WikiEditorClient({ mode, rooms, page }: WikiEditorClientProps) {
   const router = useRouter();
   const { session, loading } = useHubSession();
 
-  const [tab, setTab] = useState<"standard" | "walk">("standard");
   const [title, setTitle] = useState(page?.title ?? "");
   const [summary, setSummary] = useState(page?.summary ?? "");
-  const [category, setCategory] = useState(page?.category ?? "space");
-  const [markdownBody, setMarkdownBody] = useState(page?.markdownBody ?? "");
-  const [rules, setRules] = useState<string[]>(
-    page && page.rules.length > 0 ? page.rules : [""],
+  const [category, setCategory] = useState(page?.category ?? "guide");
+  const [roomId, setRoomId] = useState(page?.roomId ?? NO_ROOM);
+  const [requiredRole, setRequiredRole] = useState<HubRole>(
+    page?.requiredRole ?? "viewer",
   );
-  const [requiredRole, setRequiredRole] = useState<HubRole>(page?.requiredRole ?? "member");
   const [stewardContact, setStewardContact] = useState(page?.stewardContact ?? "");
-  const [locationMode, setLocationMode] = useState<"indoor" | "outdoor">(
-    page?.locationMode ?? "indoor",
-  );
-  const [roomId, setRoomId] = useState(page?.roomId ?? "");
-  const [pinX, setPinX] = useState(round3(page?.pinX ?? 0));
-  const [pinY, setPinY] = useState(round3(page?.pinY ?? 0.9));
-  const [pinZ, setPinZ] = useState(round3(page?.pinZ ?? 0));
-  const [lat, setLat] = useState(page?.lat !== null && page?.lat !== undefined ? String(page.lat) : "");
-  const [lng, setLng] = useState(page?.lng !== null && page?.lng !== undefined ? String(page.lng) : "");
-  const [altitude, setAltitude] = useState(
-    page?.altitude !== null && page?.altitude !== undefined ? String(page.altitude) : "",
-  );
-  const [heading, setHeading] = useState(
-    page?.heading !== null && page?.heading !== undefined ? String(page.heading) : "",
-  );
-  const [media, setMedia] = useState<WikiMedia[]>(page?.media ?? []);
+  const [rules, setRules] = useState<string[]>(page?.rules ?? []);
+  const [body, setBody] = useState(page?.markdownBody ?? "");
+  const [bodyTab, setBodyTab] = useState("write");
+
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [selectedRoomHint, setSelectedRoomHint] = useState<string | null>(null);
+  const categoryOptions = useMemo(() => {
+    if (CATEGORY_OPTIONS.some((option) => option.value === category)) {
+      return CATEGORY_OPTIONS;
+    }
+    return [...CATEGORY_OPTIONS, { value: category, label: categoryLabel(category) }];
+  }, [category]);
 
-  function handleRoomChange(nextRoomId: string) {
-    setRoomId(nextRoomId);
-    const room = rooms.find((item) => item.id === nextRoomId);
-    if (!room) {
-      setSelectedRoomHint(null);
-      return;
-    }
-    setPinX(round3(room.x));
-    setPinY(round3(room.y + 0.9));
-    setPinZ(round3(room.z));
-    if (room.zoneType === "outdoor") {
-      setLocationMode("outdoor");
-      setSelectedRoomHint(`Auto-filled outdoor pin from ${room.name}.`);
-    } else {
-      setLocationMode("indoor");
-      setSelectedRoomHint(`Auto-filled pin coordinates from ${room.name}.`);
-    }
+  if (loading && !session) {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <div className="rounded-lg border border-border bg-[#f8f9fa] p-6 text-center text-sm text-muted-foreground">
+          Checking permissions…
+        </div>
+      </div>
+    );
+  }
+
+  if (!session?.canEdit) {
+    return <SignInGate demoEnabled={Boolean(session?.demoEnabled)} />;
   }
 
   function updateRule(index: number, value: string) {
-    setRules((previous) => previous.map((rule, i) => (i === index ? value : rule)));
+    setRules((previous) =>
+      previous.map((rule, current) => (current === index ? value : rule)),
+    );
   }
 
   function removeRule(index: number) {
-    setRules((previous) => {
-      const next = previous.filter((_, i) => i !== index);
-      return next.length > 0 ? next : [""];
-    });
+    setRules((previous) => previous.filter((_, current) => current !== index));
   }
 
-  async function handleMediaFiles(files: FileList | null) {
-    if (!files || files.length === 0) return;
+  async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
     setUploading(true);
     setUploadError(null);
     try {
-      for (const file of Array.from(files)) {
-        const form = new FormData();
-        form.append("file", file);
-        const response = await fetch("/api/uploads", { method: "POST", body: form });
-        const data = (await response.json().catch(() => null)) as
-          | (UploadResponse & { message?: string })
-          | null;
-        if (!response.ok || !data?.url) {
-          throw new Error(data?.message || `Upload failed for ${file.name}.`);
-        }
-        const type = data.mimeType.startsWith("image/")
-          ? "image"
-          : data.mimeType.startsWith("video/")
-            ? "video"
-            : data.mimeType;
-        setMedia((previous) => [...previous, { url: data.url, type, alt: file.name }]);
+      const formData = new FormData();
+      formData.append("file", file);
+      const response = await fetch("/api/uploads", {
+        method: "POST",
+        body: formData,
+      });
+      const data = (await response.json().catch(() => null)) as
+        | (UploadResponse & { message?: string })
+        | null;
+      if (!response.ok || !data?.url) {
+        throw new Error(data?.message || "Upload failed.");
       }
-    } catch (error) {
-      setUploadError(error instanceof Error ? error.message : "Upload failed.");
+      const isImage =
+        data.mimeType.startsWith("image/") ||
+        /\.(png|jpe?g|webp|gif|svg|avif)$/i.test(data.filename);
+      const label = file.name.replace(/[[\]()]/g, "").trim() || data.filename;
+      const snippet = isImage
+        ? `![${label}](${data.url})`
+        : `[${label}](${data.url})`;
+      setBody((previous) => {
+        const trimmed = previous.replace(/\s+$/, "");
+        return `${trimmed}${trimmed ? "\n\n" : ""}${snippet}\n`;
+      });
+      setBodyTab("write");
+    } catch (caught) {
+      setUploadError(
+        caught instanceof Error ? caught.message : "Could not upload the file.",
+      );
     } finally {
       setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
     }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting) return;
-    if (!title.trim()) {
-      setSubmitError("Title is required.");
-      return;
-    }
-    if (!category.trim()) {
-      setSubmitError("Category is required.");
-      return;
-    }
-    setSubmitting(true);
-    setSubmitError(null);
+    if (saving) return;
+    setError(null);
 
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
+      setError("A title is required.");
+      return;
+    }
+
+    setSaving(true);
     const payload = {
-      title: title.trim(),
+      title: trimmedTitle,
       summary: summary.trim(),
       category,
-      markdownBody,
+      roomId: roomId === NO_ROOM ? null : roomId,
       requiredRole,
       stewardContact: stewardContact.trim(),
       rules: rules.map((rule) => rule.trim()).filter(Boolean),
-      media,
-      locationMode,
-      roomId: roomId || null,
-      pinX: parseNumberOr(pinX, 0),
-      pinY: parseNumberOr(pinY, 0),
-      pinZ: parseNumberOr(pinZ, 0),
-      lat: locationMode === "outdoor" ? parseNullableNumber(lat) : null,
-      lng: locationMode === "outdoor" ? parseNullableNumber(lng) : null,
-      altitude: locationMode === "outdoor" ? parseNullableNumber(altitude) : null,
-      heading: locationMode === "outdoor" ? parseNullableNumber(heading) : null,
+      markdownBody: body,
+      status: "published",
     };
 
+    const url =
+      mode === "edit" && page
+        ? `/api/wiki/${encodeURIComponent(page.slug)}`
+        : "/api/wiki";
+    const method = mode === "edit" ? "PATCH" : "POST";
+
     try {
-      const endpoint =
-        mode === "edit" && page ? `/api/wiki/${encodeURIComponent(page.slug)}` : "/api/wiki";
-      const response = await fetch(endpoint, {
-        method: mode === "edit" ? "PATCH" : "POST",
+      const response = await fetch(url, {
+        method,
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify(payload),
       });
       const data = (await response.json().catch(() => null)) as
-        | { page?: WikiPage; message?: string }
+        | { page?: { slug?: string }; message?: string }
         | null;
-      if (!response.ok || !data?.page) {
-        throw new Error(data?.message || `Save failed (${response.status}).`);
+      if (!response.ok) {
+        setError(data?.message || "Could not save the page.");
+        setSaving(false);
+        return;
       }
-      router.push(`/wiki/${data.page.slug}`);
-      router.refresh();
-    } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : "Could not save the wiki page.");
-      setSubmitting(false);
+      const savedSlug = data?.page?.slug || page?.slug;
+      if (savedSlug) {
+        router.push(`/wiki/${savedSlug}`);
+        router.refresh();
+      } else {
+        router.push("/");
+        router.refresh();
+      }
+    } catch {
+      setError("Could not reach the server.");
+      setSaving(false);
     }
   }
 
-  const backHref = mode === "edit" && page ? `/wiki/${page.slug}` : "/";
-  const canEdit = Boolean(session?.canEdit);
+  const cancelHref = mode === "edit" && page ? `/wiki/${page.slug}` : "/";
 
   return (
-    <div className="editor-page">
-      <div className="wiki-topbar">
-        <Link href={backHref} className="back-link">
-          ← {mode === "edit" ? "Back to guide" : "Back to Explore Hub"}
-        </Link>
-      </div>
-
-      <header className="editor-header">
-        <p className="eyebrow">
-          <span className="eyebrow-dot" aria-hidden="true" />
-          Member authoring
+    <div className="mx-auto max-w-3xl">
+      <header className="mb-6 border-b border-border pb-4">
+        <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+          {mode === "edit" ? "Edit page" : "New page"}
         </p>
-        <h1>{mode === "edit" ? "Edit wiki guide" : "Create a wiki guide"}</h1>
-        <p className="lead-sm">
-          Write a structured guide with rules, role requirements, media, and a 3D map pin — or
-          record a Walk-and-Talk video and let AI draft the page for you to review and publish.
-        </p>
+        <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground">
+          {mode === "edit" ? `Edit ${page?.title ?? "page"}` : "Create a wiki page"}
+        </h1>
       </header>
 
-      {loading && !session ? (
-        <div className="panel loading-card">
-          <span className="spinner" aria-hidden="true" />
-          Checking your Belfry session…
-        </div>
-      ) : !canEdit ? (
-        <section className="access-card panel">
-          <span className="access-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="5" y="10" width="14" height="10" rx="2.5" />
-              <path d="M8 10V7.5a4 4 0 0 1 8 0V10" />
-              <circle cx="12" cy="15" r="1.3" fill="currentColor" stroke="none" />
-            </svg>
-          </span>
-          <h2>{session?.authenticated ? "Member access required" : "Sign in to author wiki guides"}</h2>
-          <p>
-            {session?.authenticated
-              ? `You are signed in as a ${session.role}. Creating and editing wiki pages requires a member, host, or admin role.`
-              : "Creating and editing wiki pages requires a Belfry member, host, or admin role. Sign in with Belfry to continue."}
-          </p>
-          <div className="access-actions">
-            <a href="/api/auth/login" className="btn btn-primary">
-              Sign in with Belfry
-            </a>
-            {session?.demoEnabled ? (
-              <div className="access-demo">
-                <span className="meta-label">Local demo role</span>
-                <DemoRoleButtons roles={["member", "host", "admin"]} />
-              </div>
-            ) : null}
+      <form onSubmit={(event) => void handleSubmit(event)} className="space-y-6">
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <label htmlFor="page-title" className="text-sm font-medium text-foreground">
+              Title
+            </label>
+            <Input
+              id="page-title"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              placeholder="Page title"
+              required
+            />
           </div>
-        </section>
-      ) : (
-        <>
-          {mode === "create" ? (
-            <div className="editor-tabs" role="tablist" aria-label="Creation mode">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === "standard"}
-                className={`editor-tab${tab === "standard" ? " is-active" : ""}`}
-                onClick={() => setTab("standard")}
-              >
-                <strong>Standard Editor</strong>
-                <span>Markdown, rules, room/outdoor location &amp; media uploads</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === "walk"}
-                className={`editor-tab${tab === "walk" ? " is-active" : ""}`}
-                onClick={() => setTab("walk")}
-              >
-                <strong>Walk-and-Talk Video → AI Wiki</strong>
-                <span>Record or upload a walkthrough, capture sensors, review &amp; publish</span>
-              </button>
+          <div className="space-y-1.5">
+            <label
+              htmlFor="page-summary"
+              className="text-sm font-medium text-foreground"
+            >
+              Summary
+            </label>
+            <Textarea
+              id="page-summary"
+              value={summary}
+              onChange={(event) => setSummary(event.target.value)}
+              placeholder="One or two sentences shown in the directory and search results."
+              rows={2}
+              className="min-h-[60px]"
+            />
+          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="page-category"
+              className="text-sm font-medium text-foreground"
+            >
+              Category
+            </label>
+            <Select value={category} onValueChange={setCategory}>
+              <SelectTrigger id="page-category" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {categoryOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="page-space"
+              className="text-sm font-medium text-foreground"
+            >
+              Space / room
+            </label>
+            <Select value={roomId} onValueChange={setRoomId}>
+              <SelectTrigger id="page-space" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_ROOM}>No specific space</SelectItem>
+                {rooms.map((room) => (
+                  <SelectItem key={room.id} value={room.id}>
+                    {room.name}
+                    {room.zoneType === "outdoor" ? " (outdoor)" : ""}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="page-access"
+              className="text-sm font-medium text-foreground"
+            >
+              Access role
+            </label>
+            <Select
+              value={requiredRole}
+              onValueChange={(value) => setRequiredRole(value as HubRole)}
+            >
+              <SelectTrigger id="page-access" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {ACCESS_OPTIONS.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="page-steward"
+              className="text-sm font-medium text-foreground"
+            >
+              Steward
+            </label>
+            <Input
+              id="page-steward"
+              value={stewardContact}
+              onChange={(event) => setStewardContact(event.target.value)}
+              placeholder="@hub-hosts"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-sm font-medium text-foreground">
+              Rules &amp; key points
+            </label>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setRules((previous) => [...previous, ""])}
+            >
+              <Plus />
+              Add rule
+            </Button>
+          </div>
+          {rules.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No rules added yet. Add short, actionable points for visitors.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {rules.map((rule, index) => (
+                <div key={index} className="flex items-center gap-2">
+                  <Input
+                    value={rule}
+                    onChange={(event) => updateRule(index, event.target.value)}
+                    placeholder={`Rule ${index + 1}`}
+                    aria-label={`Rule ${index + 1}`}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => removeRule(index)}
+                    aria-label={`Remove rule ${index + 1}`}
+                  >
+                    <X />
+                  </Button>
+                </div>
+              ))}
             </div>
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-sm font-medium text-foreground">Body</label>
+            <div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,video/*,.glb"
+                className="hidden"
+                onChange={(event) => void handleFileChange(event)}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploading}
+              >
+                {uploading ? (
+                  <Loader2 className="animate-spin" />
+                ) : (
+                  <Paperclip />
+                )}
+                {uploading ? "Uploading…" : "Attach photo / file"}
+              </Button>
+            </div>
+          </div>
+          {uploadError ? (
+            <p className="text-sm text-destructive" role="alert">
+              {uploadError}
+            </p>
           ) : null}
 
-          {mode === "edit" || tab === "standard" ? (
-            <form className="editor-form panel" onSubmit={handleSubmit}>
-              {submitError ? (
-                <div className="banner banner-error" role="alert">
-                  <strong>Could not save</strong>
-                  <span>{submitError}</span>
-                </div>
-              ) : null}
-
-              <div className="field-grid-2">
-                <label className="field">
-                  <span className="field-label">Title *</span>
-                  <input
-                    className="field-input"
-                    value={title}
-                    onChange={(event) => setTitle(event.target.value)}
-                    placeholder="e.g. Laser Cutter Safety & Setup"
-                    required
-                  />
-                </label>
-                <label className="field">
-                  <span className="field-label">Category *</span>
-                  <select
-                    className="field-select"
-                    value={category}
-                    onChange={(event) => setCategory(event.target.value)}
-                  >
-                    {CATEGORY_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <label className="field">
-                <span className="field-label">Summary</span>
-                <input
-                  className="field-input"
-                  value={summary}
-                  onChange={(event) => setSummary(event.target.value)}
-                  placeholder="One or two sentences shown on cards and search results."
-                />
-              </label>
-
-              <label className="field">
-                <span className="field-label">Markdown body</span>
-                <textarea
-                  className="field-textarea"
-                  rows={13}
-                  value={markdownBody}
-                  onChange={(event) => setMarkdownBody(event.target.value)}
-                  placeholder={"# Guide title\n\nWrite practical steps, context, and tips. Use **bold**, `code`, lists, and [links](https://example.com)."}
-                />
-                <span className="field-hint">
-                  Supports headings, paragraphs, bold, inline code, bullet/numbered lists, quotes, and links.
-                </span>
-              </label>
-
-              <div className="field">
-                <span className="field-label">House rules</span>
-                <div className="rules-editor">
-                  {rules.map((rule, index) => (
-                    <div className="rules-editor-row" key={index}>
-                      <input
-                        className="field-input"
-                        value={rule}
-                        onChange={(event) => updateRule(index, event.target.value)}
-                        placeholder={`Rule ${index + 1} — short and actionable`}
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-quiet btn-sm"
-                        onClick={() => removeRule(index)}
-                        disabled={rules.length === 1 && rules[0] === ""}
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  ))}
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => setRules((previous) => [...previous, ""])}
-                  >
-                    + Add rule
-                  </button>
-                </div>
-              </div>
-
-              <div className="field-grid-2">
-                <label className="field">
-                  <span className="field-label">Required role</span>
-                  <select
-                    className="field-select"
-                    value={requiredRole}
-                    onChange={(event) => setRequiredRole(event.target.value as HubRole)}
-                  >
-                    {ROLE_OPTIONS.map((role) => (
-                      <option key={role} value={role}>
-                        {ROLE_META[role].label} — {ROLE_META[role].description}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  <span className="field-label">Steward contact</span>
-                  <input
-                    className="field-input"
-                    value={stewardContact}
-                    onChange={(event) => setStewardContact(event.target.value)}
-                    placeholder="steward@hackthehub.local"
-                  />
-                </label>
-              </div>
-
-              <fieldset className="editor-fieldset">
-                <legend className="field-label">Location</legend>
-                <div className="segmented" role="group" aria-label="Location mode">
-                  <button
-                    type="button"
-                    className={`segment${locationMode === "indoor" ? " is-active" : ""}`}
-                    onClick={() => setLocationMode("indoor")}
-                  >
-                    Indoor room
-                  </button>
-                  <button
-                    type="button"
-                    className={`segment${locationMode === "outdoor" ? " is-active" : ""}`}
-                    onClick={() => setLocationMode("outdoor")}
-                  >
-                    Outdoor GPS
-                  </button>
-                </div>
-
-                {locationMode === "indoor" ? (
-                  <div className="field">
-                    <label className="field">
-                      <span className="field-label">Indoor room picker</span>
-                      <select
-                        className="field-select"
-                        value={roomId}
-                        onChange={(event) => handleRoomChange(event.target.value)}
-                      >
-                        <option value="">No room selected</option>
-                        {rooms.map((room) => (
-                          <option key={room.id} value={room.id}>
-                            {room.name} · Floor {room.floor}
-                            {room.zoneType === "outdoor" ? " · outdoor" : ""}
-                          </option>
-                        ))}
-                      </select>
-                      <span className="field-hint">
-                        Selecting a room auto-populates the 3D pin coordinates from its centre.
-                      </span>
-                    </label>
-                  </div>
+          <Tabs value={bodyTab} onValueChange={setBodyTab}>
+            <TabsList>
+              <TabsTrigger value="write">Write</TabsTrigger>
+              <TabsTrigger value="preview">Preview</TabsTrigger>
+            </TabsList>
+            <TabsContent value="write">
+              <Textarea
+                value={body}
+                onChange={(event) => setBody(event.target.value)}
+                placeholder="Write your page in Markdown. Use ## for sections and ### for subsections."
+                className="min-h-[360px] font-mono text-sm leading-relaxed"
+                aria-label="Page body in Markdown"
+              />
+            </TabsContent>
+            <TabsContent value="preview">
+              <div className="min-h-[360px] rounded-md border border-border bg-white p-4">
+                {body.trim() ? (
+                  <Markdown source={body} />
                 ) : (
-                  <div className="field-grid-3">
-                    <label className="field">
-                      <span className="field-label">Latitude</span>
-                      <input
-                        className="field-input"
-                        type="number"
-                        step="0.0001"
-                        value={lat}
-                        onChange={(event) => setLat(event.target.value)}
-                        placeholder="48.2082"
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">Longitude</span>
-                      <input
-                        className="field-input"
-                        type="number"
-                        step="0.0001"
-                        value={lng}
-                        onChange={(event) => setLng(event.target.value)}
-                        placeholder="16.3738"
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">Altitude (m)</span>
-                      <input
-                        className="field-input"
-                        type="number"
-                        step="1"
-                        value={altitude}
-                        onChange={(event) => setAltitude(event.target.value)}
-                        placeholder="171"
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">Heading (°)</span>
-                      <input
-                        className="field-input"
-                        type="number"
-                        step="1"
-                        value={heading}
-                        onChange={(event) => setHeading(event.target.value)}
-                        placeholder="0"
-                      />
-                    </label>
-                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    Nothing to preview yet.
+                  </p>
                 )}
-
-                <div className="field-grid-3">
-                  <label className="field">
-                    <span className="field-label">Pin X</span>
-                    <input
-                      className="field-input"
-                      type="number"
-                      step="0.1"
-                      value={pinX}
-                      onChange={(event) => setPinX(event.target.value)}
-                    />
-                  </label>
-                  <label className="field">
-                    <span className="field-label">Pin Y</span>
-                    <input
-                      className="field-input"
-                      type="number"
-                      step="0.1"
-                      value={pinY}
-                      onChange={(event) => setPinY(event.target.value)}
-                    />
-                  </label>
-                  <label className="field">
-                    <span className="field-label">Pin Z</span>
-                    <input
-                      className="field-input"
-                      type="number"
-                      step="0.1"
-                      value={pinZ}
-                      onChange={(event) => setPinZ(event.target.value)}
-                    />
-                  </label>
-                </div>
-                {selectedRoomHint ? <p className="field-hint is-success">{selectedRoomHint}</p> : null}
-              </fieldset>
-
-              <div className="field">
-                <span className="field-label">Photos &amp; video</span>
-                <div className="upload-row">
-                  <label className="btn btn-secondary btn-sm upload-btn">
-                    {uploading ? <span className="spinner" aria-hidden="true" /> : null}
-                    {uploading ? "Uploading…" : "Upload photos / video"}
-                    <input
-                      type="file"
-                      accept="image/*,video/*"
-                      multiple
-                      hidden
-                      disabled={uploading}
-                      onChange={(event) => {
-                        void handleMediaFiles(event.target.files);
-                        event.target.value = "";
-                      }}
-                    />
-                  </label>
-                  <span className="field-hint">
-                    Stored via POST /api/uploads (images, video up to 250 MB).
-                  </span>
-                </div>
-                {uploadError ? <p className="inline-error">{uploadError}</p> : null}
-                {media.length > 0 ? (
-                  <ul className="media-list">
-                    {media.map((item, index) => (
-                      <li key={`${item.url}-${index}`} className="media-item">
-                        <span className="media-item-thumb">
-                          {isVideoMedia(item) ? (
-                            <span className="media-video-glyph" aria-hidden="true">
-                              ▶
-                            </span>
-                          ) : isImageMedia(item) ? (
-                            /* eslint-disable-next-line @next/next/no-img-element */
-                            <img src={item.url} alt={item.alt ?? ""} />
-                          ) : (
-                            <span className="media-video-glyph" aria-hidden="true">
-                              ●
-                            </span>
-                          )}
-                        </span>
-                        <span className="media-item-meta">
-                          <strong>{item.alt || item.caption || item.url.split("/").pop()}</strong>
-                          <span>{item.type || "media"} · {item.url}</span>
-                        </span>
-                        <button
-                          type="button"
-                          className="btn btn-quiet btn-sm"
-                          onClick={() =>
-                            setMedia((previous) => previous.filter((_, i) => i !== index))
-                          }
-                        >
-                          Remove
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
               </div>
+            </TabsContent>
+          </Tabs>
+        </div>
 
-              <div className="editor-actions">
-                <button type="submit" className="btn btn-primary btn-lg" disabled={submitting}>
-                  {submitting ? <span className="spinner" aria-hidden="true" /> : null}
-                  {submitting
-                    ? "Saving…"
-                    : mode === "edit"
-                      ? "Save changes"
-                      : "Publish wiki guide"}
-                </button>
-                <Link href={backHref} className="btn btn-quiet">
-                  Cancel
-                </Link>
-              </div>
-            </form>
-          ) : (
-            <WalkAndTalkStudio rooms={rooms} />
-          )}
-        </>
-      )}
+        {error ? (
+          <div
+            className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+            role="alert"
+          >
+            {error}
+          </div>
+        ) : null}
+
+        <div className="flex items-center justify-end gap-2 border-t border-border pt-4">
+          <Button asChild variant="outline">
+            <Link href={cancelHref}>Cancel</Link>
+          </Button>
+          <Button type="submit" disabled={saving}>
+            {saving ? <Loader2 className="animate-spin" /> : null}
+            {saving
+              ? "Saving…"
+              : mode === "edit"
+                ? "Save changes"
+                : "Publish page"}
+          </Button>
+        </div>
+      </form>
     </div>
   );
 }

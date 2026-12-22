@@ -140,3 +140,44 @@ Status: **complete** (Docker build/start/verification handled by orchestrator).
 ### Not performed here
 
 - `docker compose` build/start and `git commit` intentionally left to the orchestrator.
+
+## Pass B — Clean editorial shadcn/ui wiki redesign
+
+Status: **complete** (`npm run typecheck`, `npm run build`, and `npm test` all exit 0; 4 test files, 84 tests passing).
+
+### Design direction
+
+- Replaced the dark sci-fi hub UI with a light, editorial wiki: white reading surface, `#f8f9fa` sidebar, `#e5e7eb` hairlines, `#111827` / `#4b5563` ink, and restrained `#2563eb` accent.
+- Uses existing shadcn/ui primitives in `src/components/ui/` (`button`, `input`, `textarea`, `badge`, `card`, `dialog`, `dropdown-menu`, `tabs`, `separator`, `select`, `sheet`, `scroll-area`, `avatar`) and `lucide-react` icons.
+- System-ui / Inter CSS font stack retained in `src/app/globals.css`; no `next/font/google`, so Docker builds never fetch external fonts.
+- Removed the SaaS hero, stat/KPI cards, 3D map, video/Walk-and-Talk studio, 3D coordinates, GPS/camera widgets, and `.glb` scan UI.
+
+### Shared shell & navigation
+
+- `src/components/WikiShell.tsx` — 3-column editorial shell: `TopBar`, 260px sticky left sidebar (`SidebarNav` inside `ScrollArea`), and main reading column.
+- `src/components/TopBar.tsx` — 56px sticky white navbar with mobile Sheet sidebar, `BookOpen` + “Hub Wiki” link, centered search trigger with `⌘K` kbd hint, `+ New page` for editors, and a single compact auth DropdownMenu:
+  - Signed out: “Sign in with Belfry” (`/api/auth/login`); when `demoEnabled`, a subtle separator and compact Local demo (`Member` / `Host` / `Admin`) items.
+  - Signed in: Avatar + name + role badge, role info, Account & passes link, and Sign out (`POST /api/auth/logout`).
+- `src/components/SearchModal.tsx` — shadcn Dialog + Input command palette; Cmd/Ctrl+K opens it, 250ms debounce to `GET /api/search?q=`, keyboard Up/Down/Enter + click navigation to `/wiki/[slug]`, result rows with title, one-line summary, category badge, and space name.
+- `src/components/SidebarNav.tsx` — server-fed pages/rooms props; Main Page and Spaces links; collapsible category tree grouping every page (Guides, Spaces, Equipment, Activities, House Rules) with blue-50/blue-700 active highlight.
+
+### Pages & components
+
+- Home / Main Page (`src/app/page.tsx` + `src/components/MainPageClient.tsx`): standard wiki main page with “Hack the Hub Wiki” heading, two-sentence welcome note, category-grouped 2-column bordered Directory, and Recently updated table (Page, Space, Access, Updated).
+- Wiki Article (`src/app/wiki/[slug]/page.tsx` + `src/components/WikiArticleClient.tsx`): breadcrumb, title, Read | Edit | History shadcn Tabs, Rules callout, attached images/files, sticky right rail with compact Wikipedia-style Infobox (Space, Category, Access, Steward, Last updated) and Contents TOC; Edit tab redirects editors to `/wiki/[slug]/edit` and shows a calm Belfry sign-in notice for viewers; History fetches `GET /api/wiki/[slug]/revisions` with expandable snapshot previews.
+- `src/components/Markdown.tsx`: renders `.wiki-prose` HTML with deterministic ids on h2/h3, image syntax support, and exported `extractHeadings(markdown)` returning `{ id, text, level }`.
+- Editor (`src/app/create/page.tsx`, `src/app/wiki/[slug]/edit/page.tsx`, `src/components/WikiEditorClient.tsx`): member+ gate with Belfry sign-in card; title/summary, 2×2 metadata grid (Category, Space, Access role, Steward), add/remove rules list, Markdown Write | Preview tabs, `POST /api/uploads` attach button that appends Markdown image/link, Save/Publish and Cancel.
+- Spaces (`src/app/rooms/page.tsx` + `src/components/RoomsManagerClient.tsx`): clean space table (Name, Floor, Indoor/Outdoor badge, Description, linked wiki page count); host/admin `+ Add space` Dialog creates via `POST /api/rooms` or edits via `PATCH /api/rooms/[id]` (name, floor, type, description only).
+- Account (`src/app/dashboard/page.tsx` + `src/components/DashboardClient.tsx`): rebuilt cleanly inside `WikiShell` with identity details, signer reveal/copy, passes table, and export builder.
+- `src/app/layout.tsx`: removed `HubNav`, updated metadata/theme-color for the clean wiki, and replaced skip-link styling with Tailwind utilities.
+- Deleted obsolete components: `HubNav.tsx`, `HubFooter.tsx`, `HubExplorerClient.tsx`, `WikiDetailClient.tsx`, `BrandMark.tsx`, `DemoSignInButton.tsx` (earlier removed: `DemoRoleButtons.tsx`, `HubMap3D.tsx`, `VideoHighlightPlayer.tsx`, `WalkAndTalkStudio.tsx`, and `/api/video/analyze`).
+
+### Docs
+
+- `README.md` rewritten for the clean shadcn/ui editorial wiki redesign (features, quickstart, env, API routes, project structure).
+
+### Verification
+
+- `npm run typecheck` → `tsc --noEmit` exits 0.
+- `npm run build` → Next.js 15.5.31 production build exits 0.
+- `npm test` → 4 test files, 84 tests passing.

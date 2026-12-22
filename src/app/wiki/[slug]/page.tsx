@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
-import { HubFooter } from "@/components/HubFooter";
-import { WikiDetailClient } from "@/components/WikiDetailClient";
-import { getRoom, getWikiPageBySlug } from "@/lib/db";
+import { WikiArticleClient } from "@/components/WikiArticleClient";
+import { WikiShell } from "@/components/WikiShell";
+import { getRoom, getWikiPageBySlug, listRooms, listWikiPages } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +12,7 @@ type Params = Promise<{ slug: string }>;
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { slug } = await params;
   const page = getWikiPageBySlug(slug);
-  if (!page) return { title: "Guide not found" };
+  if (!page) return { title: "Page not found" };
   return {
     title: page.title,
     description: page.summary,
@@ -24,14 +24,13 @@ export default async function WikiDetailPage({ params }: { params: Params }) {
   const page = getWikiPageBySlug(slug);
   if (!page) notFound();
 
+  const rooms = listRooms();
+  const pages = listWikiPages({ status: "published" });
   const room = page.roomId ? getRoom(page.roomId) : null;
 
   return (
-    <div className="hub-shell">
-      <main id="main" className="hub-main">
-        <WikiDetailClient page={page} room={room} />
-      </main>
-      <HubFooter />
-    </div>
+    <WikiShell rooms={rooms} pages={pages}>
+      <WikiArticleClient page={page} room={room} />
+    </WikiShell>
   );
 }

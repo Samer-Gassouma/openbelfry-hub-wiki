@@ -303,7 +303,7 @@ const SEED_ROOMS: Room[] = [
     name: "Main Hall",
     floor: 0,
     zoneType: "indoor",
-    description: "Open presentation and demo space with the main stage, AV rig, and community boards.",
+    description: "Open presentation and demo stage with seating for 60, the AV rig, and community boards.",
     x: -4.5,
     y: 0,
     z: -3.5,
@@ -317,7 +317,7 @@ const SEED_ROOMS: Room[] = [
     name: "Hardware Lab",
     floor: 0,
     zoneType: "indoor",
-    description: "Soldering benches, 3D printers, oscilloscopes, and component storage.",
+    description: "Soldering benches with fume extraction, three 3D printers, test equipment, and component storage.",
     x: 4.0,
     y: 0,
     z: -3.5,
@@ -331,7 +331,7 @@ const SEED_ROOMS: Room[] = [
     name: "Kitchen & Coffee Bar",
     floor: 0,
     zoneType: "indoor",
-    description: "Shared kitchen, espresso bar, fridge, and dishwashing station.",
+    description: "Shared kitchen, espresso bar, house grinder, fridge, and dishwashing station.",
     x: -4.5,
     y: 0,
     z: 3.8,
@@ -345,7 +345,7 @@ const SEED_ROOMS: Room[] = [
     name: "Quiet Co-working",
     floor: 1,
     zoneType: "indoor",
-    description: "Upstairs focus area with hot desks, phone booth, and reading nook.",
+    description: "Upstairs focus area with monitor desks, two bookable call booths, and a reading nook.",
     x: 4.0,
     y: 3.4,
     z: 3.8,
@@ -359,7 +359,7 @@ const SEED_ROOMS: Room[] = [
     name: "Outdoor Courtyard",
     floor: 0,
     zoneType: "outdoor",
-    description: "Garden courtyard with bike racks, picnic tables, and the sunset BBQ grill.",
+    description: "Garden courtyard with bike racks, picnic tables, rooftop access, and the sunset BBQ grill.",
     x: -0.25,
     y: 0,
     z: 10.2,
@@ -373,33 +373,107 @@ const SEED_ROOMS: Room[] = [
 function seedPages(now: string): WikiPage[] {
   return [
     {
+      id: "page-welcome-to-the-hub",
+      slug: "welcome-to-the-hub",
+      title: "Welcome to the Hub",
+      summary:
+        "Start here: Wi-Fi and door access, a floor-by-floor tour of Hack the Hub, and how to contribute to this community wiki.",
+      markdownBody: `Hack the Hub is a shared community workspace spread across two floors and a garden courtyard. This guide covers the basics you need for a great first visit — getting online, getting in, finding each room, and helping keep this wiki useful.
+
+## Getting connected
+
+### Wi-Fi
+Connect to \`HackTheHub\` with the password written on the chalkboard beside the espresso bar. Guests can use \`HackTheHub-Guest\`, which is rate-limited and asks for a code from the front desk. Wired Ethernet and an open guest outlet live under the tables in the Main Hall if you need a stable connection for a demo.
+
+### Door access
+The street entrance and the courtyard gate use your Belfry pass. Scan at the reader and wait for the green light before pulling the door. The building is open to members from 07:00 to 23:00; hosts can approve after-hours access for events. Never prop the street door open, and always pull it fully shut behind you.
+
+### Finding your way around
+- **Ground floor** — Main Hall and demo stage at the north end, Hardware Lab to the east, Kitchen & Coffee Bar to the west, and the Outdoor Courtyard through the back doors.
+- **First floor** — Quiet Coworking, monitor desks, and two bookable call booths up the main stairs.
+- **Rooftop access** — through the east stairwell off the courtyard, weather permitting.
+- Room pages on this wiki list their pin on the map and the steward to contact if something is wrong.
+
+## Using the wiki
+
+### Reading and searching
+Every published guide is readable by anyone with a Belfry sign-in (the \`viewer\` role). Use the search box on the Explore page to search semantically — try phrases like "backflush the espresso machine" or "book a call booth". Each page has a contents list on the right so you can jump straight to a section.
+
+### Contributing
+Members and hosts can create and edit guides. Click **Create** in the navigation bar, choose a category and the room the guide belongs to, and write in plain Markdown. Use \`##\` for main sections and \`###\` for subsections so the contents list stays tidy. Keep rules short and actionable, and name the steward who can answer questions.
+
+### Reporting problems
+Spotted an out-of-date rule, a broken link, or a hazard? Ping \`@hub-hosts\` in the community chat or leave a note in the steward log at the front desk. For urgent safety issues, contact a host on duty immediately rather than editing the page alone.`,
+      category: "guide",
+      status: "published",
+      roomId: "main-hall",
+      locationMode: "indoor",
+      lat: null,
+      lng: null,
+      altitude: null,
+      heading: null,
+      pinX: -4.5,
+      pinY: 0.4,
+      pinZ: -2.2,
+      requiredRole: "viewer",
+      stewardContact: "@hub-hosts",
+      rules: [
+        "Sign in with Belfry before using shared space or equipment.",
+        "Scan your pass at the reader and never prop the street door open.",
+        "Treat every room like a shared library — leave it cleaner than you found it.",
+        "Ping @hub-hosts if something is broken, missing, or unsafe.",
+      ],
+      media: [],
+      highlights: [],
+      authorPubkey: "hub-seed-stewards",
+      authorName: "Hack the Hub Stewards",
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
       id: "page-espresso-machine-coffee-bar",
       slug: "espresso-machine-coffee-bar",
       title: "Espresso Machine & Coffee Bar",
       summary:
-        "How to pull a clean shot, steam milk, and leave the coffee bar ready for the next member.",
-      markdownBody: `# Espresso Machine & Coffee Bar
+        "How to start the bar, pull a clean shot, steam milk, backflush the group head, and keep beans and milk stocked.",
+      markdownBody: `The coffee bar runs along the north wall of the Kitchen & Coffee Bar. It pairs a dual-boiler espresso machine with a shared grinder, a kettle for tea, and a small milk fridge. Anyone with a Belfry sign-in may use it — please leave it ready for the next person.
 
-The coffee bar sits along the north wall of the Kitchen & Coffee Bar. It is a dual-boiler machine with a shared grinder and a separate kettle for tea.
+## Starting up
 
-## Quick start
+### Water and power
+Check that the water reservoir is at least half full and use the filtered tap beside the sink to top it up. Flip the red rocker switch beside the grinder and give the machine about 12 minutes to come to temperature. The pressure gauge should settle in the green band before you pull a shot.
 
-1. Check that the water reservoir is at least half full.
-2. Switch the machine on at the red rocker next to the grinder. It reaches temperature in about 12 minutes.
-3. Grind into the basket, tamp level, and lock the portafilter into the group head.
-4. Pull a shot (target ~28 seconds for a double).
-5. Knock the puck into the knock box and wipe the steam wand after use.
+### Checking the grinder
+The grinder is dialled in for the current house beans and marked with a green tape line. Do not move the collar unless you are dialling in a brand-new bag, and write the new setting on the whiteboard if you do.
 
-## House rules
+## Pulling a shot
 
-- Grinder setting is marked with a green tape line — please do not adjust unless you are dialling in a fresh bag.
-- Use the labelled oat milk for guests; dairy milk stays on the lower shelf.
-- Log the bean bag on the clipboard when you open a new one.
-- Clean the drip tray before you leave; the closing steward runs a full backflush on Sundays.
+### Dose and tamp
+Weigh 18 g of ground coffee into the double basket, level the bed with your finger, and tamp straight down with steady pressure. Wipe the rim and lock the portafilter firmly into the group head.
 
-## Supplies
+### Timing the extraction
+Start the shot and aim for roughly 28–32 seconds and about 36 g of espresso out for a double. If it runs fast and tastes sour, grind finer; if it chokes and tastes bitter, grind coarser. Tap the puck into the knock box, rinse the basket, and wipe the group head.
 
-Filters, descaler, and spare baskets are in the top cabinet. Tell the kitchen steward when beans are down to the last quarter bag.`,
+## Steaming milk
+
+### Pitcher and temperature
+Fill a cold pitcher about one-third full, purge the steam wand for a second, and start steaming with the tip just under the surface to stretch the milk. Roll the pitcher to incorporate the foam and stop at 60–65 °C — never let it boil. Wipe the wand with a damp cloth and give a short purge after every use.
+
+## Cleaning and backflushing
+
+### After every use
+Knock out the puck, rinse the basket and portafilter, wipe the steam wand and drip tray, and return the tamper and cloth to the bar. If you spill milk, clean it immediately so it does not bake onto the counter.
+
+### Weekly backflush
+Each Sunday the closing steward runs a detergent backflush with the blind basket and a daily water rinse is enough on other days. If you want to learn the routine, ask \`@barista-steward\` for a two-minute walkthrough.
+
+## Restocking beans and milk
+
+### Beans
+Keep unopened bags sealed in the drawer under the grinder and note the roast date on the clipboard when you open a new bag. When only the last quarter bag remains, message \`@barista-steward\` so a replacement is ordered before the weekend.
+
+### Milk
+Oat milk on the labelled upper shelf is for guests and anyone who prefers it; dairy milk stays on the lower shelf. Rotate stock so the oldest carton is used first, and discard anything past its date. Refill the kettle and wipe the counter before you leave.`,
       category: "equipment",
       status: "published",
       roomId: "kitchen-coffee",
@@ -411,30 +485,17 @@ Filters, descaler, and spare baskets are in the top cabinet. Tell the kitchen st
       pinX: -4.2,
       pinY: 0.9,
       pinZ: 4.1,
-      requiredRole: "member",
-      stewardContact: "kitchen@hackthehub.local",
+      requiredRole: "viewer",
+      stewardContact: "@barista-steward",
       rules: [
-        "Turn off the machine after 21:00 or when leaving the floor empty.",
-        "Do not adjust the grinder setting.",
-        "Clean the steam wand and drip tray after every use.",
+        "Do not adjust the grinder unless dialling in a fresh bag of beans.",
+        "Clean the steam wand, basket, and drip tray after every use.",
+        "Aim for 18 g in, ~36 g out in 28–32 seconds for a double shot.",
+        "Log each new bean bag on the clipboard and flag the last bag.",
+        "Turn off the machine after 21:00 or when the floor is left empty.",
       ],
       media: [],
-      highlights: [
-        {
-          start_sec: 0,
-          end_sec: 18,
-          label: "Machine overview",
-          note: "Power switch, water reservoir, and grinder layout.",
-          box_2d: [120, 80, 640, 420],
-        },
-        {
-          start_sec: 19,
-          end_sec: 52,
-          label: "Dialling in a shot",
-          note: "Dose, tamp, and pull timing.",
-          box_2d: [200, 160, 700, 500],
-        },
-      ],
+      highlights: [],
       authorPubkey: "hub-seed-stewards",
       authorName: "Hack the Hub Stewards",
       createdAt: now,
@@ -443,30 +504,56 @@ Filters, descaler, and spare baskets are in the top cabinet. Tell the kitchen st
     {
       id: "page-hardware-lab-soldering-3d-printers",
       slug: "hardware-lab-soldering-3d-printers",
-      title: "Hardware Lab: Soldering & 3D Printers",
+      title: "Hardware Lab & 3D Printers",
       summary:
-        "Workbench safety, soldering station setup, filament storage, and print-farm booking.",
-      markdownBody: `# Hardware Lab: Soldering & 3D Printers
-
-The Hardware Lab has four soldering stations, two fume extractors, an oscilloscope bench, and three FDM printers (two Bambu Lab P1S and one Prusa MK4).
+        "Soldering bench setup and temperatures, fume extraction, the 3D printer queue, filament logging, and tool return.",
+      markdownBody: `The Hardware Lab has four soldering stations, two fume extractors, an oscilloscope bench, and three FDM printers — two Bambu Lab P1S units and one Prusa MK4. Members who have completed a bench induction may use the room; ask \`@lab-host\` if you need a walkthrough.
 
 ## Soldering stations
 
-- Use the fume extractor and safety glasses whenever the iron is hot.
-- Set the iron to 350 °C for leaded solder and 370 °C for lead-free; do not exceed 400 °C.
-- Tin the tip before returning it to the holder and switch the station off when finished.
-- Lead-free solder lives in the blue spool holder; leaded solder is in the sealed grey drawer.
+### Safety setup
+Put on safety glasses and turn on the fume extractor before heating an iron. Work on the ESD mat, keep drinks off the bench, and clear paper and packaging away from hot tips. If you are unsure which iron or tip to use, pick the medium chisel tip for wires and the fine conical tip for boards.
 
-## 3D printers
+### Temperature guide
+Set the station to 350 °C for leaded solder and 370 °C for lead-free solder; never exceed 400 °C. Tin the tip with a little solder before starting and again before returning the iron to its stand. Switch the station off at the wall when you finish — never leave a powered iron unattended.
 
-- Slice with the shared "Hub PLA" profile unless the page says otherwise.
-- Dry PETG is stored in the sealed box under the printers; log humidity on the whiteboard.
-- Maximum unattended overnight print is 6 hours and must be started before 22:00.
-- Remove purge lines and brims from the build plate before you leave.
+### Solder and supplies
+Lead-free solder lives in the blue spool holder and leaded solder is sealed in the grey drawer. Heat-shrink, flux, braid, and spare tips are in the labelled drawers under the bench. Return anything you borrow so the next member can find it.
 
-## Bookings
+## Fume extraction
 
-Reserve time on the lab calendar pinned to the door. The lab is not available during scheduled workshops unless a steward has opened it.`,
+### Using the extractor
+Position the extractor hood about 15 cm from the joint, on the side away from your face, so smoke is pulled away from you. Check that the airflow indicator ribbon moves before you start. Leave the fan running for two minutes after the last joint to clear residual smoke.
+
+### Filters and maintenance
+Report a clogged filter or a noisy fan to \`@lab-host\` and note it on the maintenance tag. Do not remove or tape over the filters. If the extractor fails, stop soldering and move the work to another station.
+
+## 3D printer queue
+
+### Selecting a printer
+Slice with the shared \`Hub PLA\` profile unless the guide for your material says otherwise. The two Bambu P1S printers are best for quick PLA parts; the Prusa MK4 is reserved for flexibles, PETG, and jobs that need a textured sheet.
+
+### Booking the queue
+Reserve a printer on the lab calendar before you slice, and cancel promptly if your plans change. Peak slots are limited to two hours, and you should stay for the first layer whenever you can. Remove purge lines, skirts, and brims from the plate before you leave.
+
+### Overnight prints
+Unattended overnight prints must be under six hours and started before 22:00. Check the first layer in person before you walk away, and only run PLA or PETG overnight — no ABS or harsh materials.
+
+## Filament logging
+
+### Spools and storage
+Open spools go back into the sealed dry box under the printers, and unopened spools stay on the top shelf. Note the humidity reading from the hygrometer on the whiteboard each morning. PETG should always return to a sealed box with desiccant.
+
+### Logging usage
+When you start a print, write the spool ID, printer, and estimated grams on the whiteboard queue log. If a spool runs out mid-print, mark it empty on the log and message \`@lab-host\` so it can be reordered.
+
+## Tool return
+
+### Shadow board
+Calipers, hex keys, wire cutters, the multimeter, and the hot-air station each have a painted outline on the shadow board. Put every tool back on its outline before you leave the bench. If a tool is missing, post in the lab channel rather than taking one from another bench.
+
+### End of session
+Clear the build plate, sweep scraps and wire clippings into the bin, wipe the bench, and switch off the iron and fume extractor. Close the lab door and make sure the coffee pot is not left running.`,
       category: "equipment",
       status: "published",
       roomId: "hardware-lab",
@@ -479,135 +566,67 @@ Reserve time on the lab calendar pinned to the door. The lab is not available du
       pinY: 0.9,
       pinZ: -3.2,
       requiredRole: "member",
-      stewardContact: "hardware@hackthehub.local",
+      stewardContact: "@lab-host",
       rules: [
         "Safety glasses and fume extraction are mandatory at soldering benches.",
-        "Never leave a soldering iron unattended while powered on.",
-        "Overnight 3D prints must be under 6 hours and started before 22:00.",
-        "Return tools to the shadow board after use.",
+        "Never leave a powered soldering iron unattended; keep the tip under 400 °C.",
+        "Book the 3D printer queue before slicing and cancel if you cannot make it.",
+        "Log spool ID and estimated grams on the whiteboard, and return spools to the dry box.",
+        "Overnight prints must run under six hours and start before 22:00.",
+        "Return every tool to its outline on the shadow board when finished.",
       ],
       media: [],
-      highlights: [
-        {
-          start_sec: 0,
-          end_sec: 25,
-          label: "Bench safety",
-          note: "Safety glasses, fume extractor, and ESD mat.",
-          box_2d: [90, 110, 580, 410],
-        },
-        {
-          start_sec: 26,
-          end_sec: 64,
-          label: "Soldering temperature",
-          note: "Setting 350–370 °C and tinning the tip.",
-          box_2d: [180, 140, 690, 470],
-        },
-        {
-          start_sec: 65,
-          end_sec: 112,
-          label: "Starting a 3D print",
-          note: "Loading PLA, checking the build plate, and slicing.",
-          box_2d: [140, 100, 720, 520],
-        },
-      ],
+      highlights: [],
       authorPubkey: "hub-seed-stewards",
       authorName: "Hack the Hub Stewards",
       createdAt: now,
       updatedAt: now,
     },
     {
-      id: "page-main-hall-av-demo-stage",
-      slug: "main-hall-av-demo-stage",
-      title: "Main Hall AV & Demo Stage",
+      id: "page-quiet-coworking-call-booths",
+      slug: "quiet-coworking-call-booths",
+      title: "Quiet Coworking & Call Booths",
       summary:
-        "Inputs, projector controls, wireless mics, and booking the stage for demos and talks.",
-      markdownBody: `# Main Hall AV & Demo Stage
+        "Upstairs focus rules: deep-work hours, using the monitor desks, booking the two call booths, and desk etiquette.",
+      markdownBody: `Quiet Coworking is the upstairs focus room. Treat it like a library: quiet conversation is welcome, but calls, meetings, and anything with sound belong in a call booth or the courtyard.
 
-The Main Hall stage seats 60 people and is used for Thursday showcase demos, community lightning talks, and workshops.
+## The quiet floor
 
-## Connecting a laptop
+### Hours and expectations
+The room is open from 07:00 to 22:00 for anyone with a Belfry sign-in. Use headphones for music, videos, and notifications, and switch notifications to silent when you sit down. Short, quiet questions are fine; anything longer than a minute or two should move to a booth or the hallway.
 
-- HDMI and USB-C adapters are tethered to the lectern; the USB-C port also charges a laptop at 60 W.
-- The projector is controlled by the wall panel labelled "Screen". Use input 2 for the lectern and input 3 for the external HDMI cable.
-- Audio follows HDMI. For separate audio, plug into the 3.5 mm jack on the wall plate and switch the mixer to "Line in".
+### Room layout
+The window wall has the monitor desks and standing desks, the reading nook sits in the back corner, and the two call booths are beside the stairs. Whiteboards are available for quick sketches — wipe them clean before you leave.
 
-## Microphones
+## Deep-work hours
 
-- There are two handheld wireless mics and one clip-on lavalier in the charging dock.
-- Mics 1 and 2 are labelled on the mixer; keep gain below the yellow zone.
-- Return mics to the dock after the session.
+### Peak focus blocks
+Weekday mornings (09:00–12:00) and afternoons (14:00–17:00) are deep-work hours. During these blocks, keep voices low, take all calls out of the room, and avoid holding stand-up meetings at desks. If you need to pair on a screen-heavy task, use the reading nook or a booth.
 
-## Stage etiquette
+### Reading nook
+The nook is reserved for silent reading and screen-free pairing. Please do not take calls, play audio, or hold group discussions there. Leave the cushions and blanket folded when you finish.
 
-- Booking requests go through the stewards at least 24 hours before an event.
-- Leave the stage clear of cables at the end of talks; coil them on the blue hook behind the curtain.
-- The last person out should switch the projector off with the wall panel, not by unplugging power.`,
+## Monitor desks
+
+### Available desks
+There are six hot desks, four of them fitted with a 27-inch monitor, keyboard, and USB-C dock. Desks are first-come, first-served; if you step away for more than 30 minutes, pack up your things so someone else can use the space. The docks support HDMI or USB-C and charge a laptop at up to 60 W.
+
+### Desk etiquette
+No food or uncovered drinks at monitor desks — use the kitchen bar for meals. Wipe the desk, coil or tuck your cables, and log out of shared browser profiles before leaving. Report a broken monitor, dock, or lamp to \`@hub-hosts\` and add a note to the whiteboard.
+
+## Call booths
+
+### Booking a booth
+The two booths are bookable on the shared calendar; scan the QR code on each door to check availability or book. Sessions are capped at 45 minutes with a 5-minute buffer between bookings. If you finish early, release the rest of your slot so other members can use it.
+
+### Inside the booth
+Close the door fully, use headphones, and keep your voice at a normal conversational level. The booths are ventilated but not soundproof — avoid speakerphone. Switch off the light and fan, and leave the door open when you leave.
+
+## Reporting issues
+
+### Escalation
+If someone is being disruptive, ping \`@hub-hosts\` instead of confronting them directly. For urgent building or safety issues, contact the host on duty. Lost and found items are held at the front desk for one week.`,
       category: "space",
-      status: "published",
-      roomId: "main-hall",
-      locationMode: "indoor",
-      lat: null,
-      lng: null,
-      altitude: null,
-      heading: null,
-      pinX: -4.5,
-      pinY: 0.4,
-      pinZ: -5.2,
-      requiredRole: "viewer",
-      stewardContact: "events@hackthehub.local",
-      rules: [
-        "Book the stage at least 24 hours in advance for talks or workshops.",
-        "Power down the projector via the wall panel after use.",
-        "Return wireless microphones to the charging dock.",
-      ],
-      media: [],
-      highlights: [
-        {
-          start_sec: 0,
-          end_sec: 22,
-          label: "Lectern connections",
-          note: "HDMI, USB-C, and audio inputs.",
-          box_2d: [330, 180, 760, 500],
-        },
-        {
-          start_sec: 23,
-          end_sec: 58,
-          label: "Mixer and mics",
-          note: "Mic channels, gain staging, and dock return.",
-          box_2d: [210, 130, 680, 460],
-        },
-      ],
-      authorPubkey: "hub-seed-stewards",
-      authorName: "Hack the Hub Stewards",
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: "page-quiet-coworking-focus-rules",
-      slug: "quiet-coworking-focus-rules",
-      title: "Quiet Co-working Focus Rules",
-      summary:
-        "The upstairs quiet zone: calls, headphone etiquette, desk booking, and phone booth use.",
-      markdownBody: `# Quiet Co-working Focus Rules
-
-The upstairs co-working room is a shared focus space. Treat it like a library: quiet conversation is fine, but calls and meetings belong in the phone booth or the courtyard.
-
-## Focus rules
-
-1. Take voice and video calls in the phone booth beside the stairs or outside in the courtyard.
-2. Use headphones for anything with sound — music, video, or notifications.
-3. Keep phone conversations brief and step into the hallway if they run longer than a minute.
-4. Hot desks are first-come, first-served; leave a desk after 30 minutes idle so others can use it.
-5. Meetings of three or more people should use the Main Hall or courtyard instead.
-
-## Around the space
-
-- The reading nook in the corner is for silent reading and pairing without screens.
-- Standing desks are along the window wall; one monitor is shared via the mounted Mini-PC.
-- Whiteboards are wiped clean at the end of the day.
-
-If someone is being disruptive, ping the community steward rather than confronting them directly.`,
-      category: "rule",
       status: "published",
       roomId: "quiet-coworking",
       locationMode: "indoor",
@@ -617,64 +636,68 @@ If someone is being disruptive, ping the community steward rather than confronti
       heading: null,
       pinX: 4.1,
       pinY: 3.6,
-      pinZ: 3.6,
-      requiredRole: "member",
-      stewardContact: "community@hackthehub.local",
+      pinZ: 4.2,
+      requiredRole: "viewer",
+      stewardContact: "@hub-hosts",
       rules: [
-        "Calls and meetings belong in the phone booth or courtyard, not at hot desks.",
-        "Headphones are required for any audio.",
-        "Leave a hot desk after 30 minutes idle.",
-        "Wipe whiteboards clean before leaving.",
+        "Take calls and meetings in a call booth or the courtyard, never at a desk.",
+        "Use headphones for all audio and keep phone notifications silent.",
+        "Respect deep-work hours (weekday 09:00–12:00 and 14:00–17:00).",
+        "Leave a hot desk after 30 minutes away so others can use it.",
+        "Book call booths on the shared calendar and release unused time.",
+        "No food or uncovered drinks at monitor desks.",
       ],
       media: [],
-      highlights: [
-        {
-          start_sec: 0,
-          end_sec: 20,
-          label: "Quiet zone boundaries",
-          note: "Where the focus area starts on the first floor.",
-          box_2d: [100, 60, 620, 380],
-        },
-        {
-          start_sec: 21,
-          end_sec: 55,
-          label: "Phone booth",
-          note: "Location and ventilation of the booth.",
-          box_2d: [260, 120, 700, 470],
-        },
-      ],
+      highlights: [],
       authorPubkey: "hub-seed-stewards",
       authorName: "Hack the Hub Stewards",
       createdAt: now,
       updatedAt: now,
     },
     {
-      id: "page-courtyard-bikes-and-sunset-bbq",
-      slug: "courtyard-bikes-and-sunset-bbq",
-      title: "Courtyard Bikes & Sunset BBQ",
+      id: "page-outdoor-courtyard-and-rooftop",
+      slug: "outdoor-courtyard-and-rooftop",
+      title: "Outdoor Courtyard & Rooftop",
       summary:
-        "Bike parking, courtyard opening hours, and how to run the Thursday sunset BBQ safely.",
-      markdownBody: `# Courtyard Bikes & Sunset BBQ
+        "Evening hangouts, shared bikes and racks, running the BBQ grill safely, and neighbor quiet hours after 22:00.",
+      markdownBody: `The Outdoor Courtyard is the garden space behind the Kitchen & Coffee Bar, with the rooftop reached through the east stairwell. It hosts evening hangouts and the Thursday sunset BBQ during the warmer months. The courtyard gate pin sits at latitude 48.2082, longitude 16.3738.
 
-The Outdoor Courtyard is open to members from 07:00 to 22:00 and hosts the Thursday sunset BBQ during the warmer months. The exact map pin is at latitude 48.2082, longitude 16.3738.
+## Courtyard and rooftop access
 
-## Bikes
+### Hours
+The courtyard is open to members from 07:00 to 22:00. The rooftop closes at 21:30 and may be closed at short notice for wind or rain. Both areas are closed during storms because of falling branches and loose furniture. Hosts may extend hours for a booked event.
 
-- Use the covered racks along the east wall; cargo bikes can use the two long racks by the gate.
-- Do not lock bikes to the picnic tables, planters, or the gate itself.
-- Bring bikes inside only for repairs in the Hardware Lab, never overnight.
+### Weather rules
+If it starts to rain, move into the Main Hall or the covered walkway by the front entrance. Bring cushions, paper, and any borrowed blankets inside. In high wind, fold the parasols and move the picnic tables closer to the building.
 
-## Sunset BBQ (Thursdays)
+## Evening hangouts
 
-- The grill is stored under the tarp beside the herb beds. Wheel it to the marked concrete pad away from the trees.
-- Open the gas valve slowly, ignite with the push button, and never walk away from a lit grill.
-- Keep a fire extinguisher within arm's reach (mounted by the courtyard door).
-- Vegan and veggie options go on the upper rack; use tongs from the labelled hooks.
-- Close the gas valve at the bottle after cooking and let the grill cool completely before covering.
+### Regular nights
+Thursday evenings are the sunset BBQ; Fridays alternate between board games and outdoor film nights — check the community calendar. Quiet conversation, drinks, and non-amplified music are welcome until 22:00. Keep the walkway to the kitchen clear for catering and accessibility.
 
-## Weather
+### Furniture and dishes
+Use the folding tables in the shed and return them to the same spot when you finish. Take all plates, cups, and rubbish inside to the kitchen — the courtyard bins are for dry recycling only. Put chairs back around the tables; do not leave them scattered across the lawn.
 
-If it rains, the BBQ moves to the covered walkway by the Main Hall entrance. The courtyard is closed during storms due to falling branches.`,
+## Shared bikes and racks
+
+### Using shared bikes
+The two community bikes are labelled **Hub 1** and **Hub 2** and live in the covered east rack. Members may borrow them for errands during the day; take the lock key from the hook by the courtyard door and return it with the bike. Wear a helmet (two spares hang on the rack) and report a flat tyre or brake problem to \`@outdoor-steward\` immediately. Do not take the shared bikes overnight.
+
+### Bike parking
+Lock personal bikes only to the covered racks along the east wall. Cargo bikes and trailers use the two long racks by the gate. Never lock bikes to picnic tables, planters, or the gate itself, and bring bikes inside only for repairs in the Hardware Lab.
+
+## Grill and BBQ cleanup
+
+### Lighting the grill
+Wheel the grill from under the tarp to the marked concrete pad away from the trees and the building. Open the gas valve slowly at the bottle, then press the igniter; if it does not light within a few seconds, turn the gas off, wait, and try again. Never walk away from a lit grill, and keep the fire extinguisher mounted by the courtyard door within arm's reach. Vegan and veggie options go on the upper rack with the labelled tongs.
+
+### Cleanup checklist
+Close the gas valve at the bottle first, then let the grill burn off and cool completely before covering it. Scrape the grates, empty the grease tray into the kitchen bin, wipe the side shelves, and wheel the grill back under the tarp. Confirm the gas bottle is closed and the extinguisher is back on its bracket.
+
+## Neighbor quiet hours
+
+### After 22:00
+The courtyard borders residential gardens, so quiet hours run from 22:00 to 07:00. After 22:00 there is no amplified music or speaker use in the courtyard, and voices should stay low. Move evening conversations inside the Main Hall or to the Kitchen; close the courtyard gate gently and make sure the string lights are switched off.`,
       category: "activity-outside",
       status: "published",
       roomId: "outdoor-courtyard",
@@ -686,38 +709,170 @@ If it rains, the BBQ moves to the covered walkway by the Main Hall entrance. The
       pinX: -0.25,
       pinY: 0,
       pinZ: 10.2,
-      requiredRole: "viewer",
-      stewardContact: "courtyard@hackthehub.local",
+      requiredRole: "member",
+      stewardContact: "@outdoor-steward",
       rules: [
-        "Courtyard opens 07:00–22:00 for members.",
-        "Never leave a lit grill unattended.",
+        "Courtyard is open 07:00–22:00; rooftop closes at 21:30.",
+        "Never leave a lit grill unattended; keep the extinguisher within reach.",
         "Close the gas bottle after cooking and let the grill cool before covering.",
-        "Lock bikes only to the designated racks.",
+        "Lock personal bikes only to the designated racks; return shared bikes and keys.",
+        "Respect neighbor quiet hours after 22:00 — no amplified sound, keep voices low.",
+        "Take dishes and rubbish inside and return furniture to where you found it.",
       ],
       media: [],
-      highlights: [
-        {
-          start_sec: 0,
-          end_sec: 24,
-          label: "Bike racks",
-          note: "Covered racks along the east wall.",
-          box_2d: [140, 90, 610, 400],
-        },
-        {
-          start_sec: 25,
-          end_sec: 68,
-          label: "Lighting the BBQ",
-          note: "Concrete pad, gas valve, and safety distance.",
-          box_2d: [220, 150, 730, 510],
-        },
-        {
-          start_sec: 69,
-          end_sec: 102,
-          label: "Packing down",
-          note: "Gas off, cool-down, and tarp cover.",
-          box_2d: [180, 120, 690, 460],
-        },
+      highlights: [],
+      authorPubkey: "hub-seed-stewards",
+      authorName: "Hack the Hub Stewards",
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "page-guest-access-and-house-rules",
+      slug: "guest-access-and-house-rules",
+      title: "Guest Access & House Rules",
+      summary:
+        "Belfry membership roles explained, bringing day guests, kitchen cleanup, and the closing checklist for the last person out.",
+      markdownBody: `Hack the Hub runs on a simple trust model: everyone signs in with Belfry, and the role attached to your account decides what you can do. This page explains the roles, how to bring a guest for the day, and the shared house rules that keep the building welcoming and safe.
+
+## Belfry membership roles
+
+### Viewer
+Anyone who signs in with a Belfry account is a \`viewer\` by default. Viewers can read every published wiki guide, browse the room directory, and use search. They cannot edit pages, book equipment, or bring guests.
+
+### Member
+Belfry members are \`member\` role. Members can create and edit wiki pages, book call booths and the 3D printers after an induction, use the coffee bar and shared bikes, and bring day guests. Some equipment and outdoor activities require a member sign-in before use.
+
+### Host
+Hosts are community stewards. They can manage rooms and pins, approve after-hours access and events, publish closing notices, and help with incidents. Hosts are listed as \`@hub-hosts\` in this wiki; specific spaces have their own stewards such as \`@lab-host\` and \`@av-steward\`.
+
+## Bringing day guests
+
+### Signing in guests
+Each member may bring up to two day guests at a time. Sign them in at the front desk in the Main Hall, write their name and your name in the guest log, and hand them a visitor badge. Guests should stay with their host in shared rooms and must not enter the Hardware Lab without a host present.
+
+### Guest responsibilities
+Guests are welcome to use the Main Hall, Kitchen, Quiet Coworking, and Courtyard while accompanied. They may not operate the soldering stations, 3D printers, or BBQ grill without a member present, and they cannot use the Belfry door pass to enter alone. After-hours guests require host approval at least 24 hours in advance.
+
+## Kitchen cleanup
+
+### After eating
+Wash, dry, and return every dish to the cupboard on the same visit — do not leave items in the drying rack overnight. Wipe the counter and table, clear crumbs from the sink, and put the sponge back on the riser. Take recycling to the bin by the courtyard door and compost to the green caddy.
+
+### Shared fridge rules
+Label anything you put in the fridge with your name and the date. Unlabelled or expired food is cleared every Friday at 17:00. Keep strong-smelling food sealed and use the lower shelf for large containers. Clean up spills immediately so the fridge stays pleasant for everyone.
+
+## Closing checklist
+
+### Last person out
+If you are the last person in the building, run the closing checklist before leaving:
+1. Check the Main Hall, Hardware Lab, Kitchen, Quiet Coworking, and Courtyard are empty and tidy.
+2. Switch off soldering irons, fume extractors, and the espresso machine; confirm the grill gas is closed.
+3. Close and latch all windows; shut the courtyard gate and lock the rooftop stair door.
+4. Turn off lights and the projector, then arm the alarm and lock the street entrance.
+5. Post a short closing note in the community chat tagging \`@hub-hosts\`.
+
+### Handover notes
+Log any damage, missing supply, or broken equipment in the steward log and tag the relevant steward. If something is unsafe, do not leave it for the next day — contact the host on duty.`,
+      category: "rule",
+      status: "published",
+      roomId: "main-hall",
+      locationMode: "indoor",
+      lat: null,
+      lng: null,
+      altitude: null,
+      heading: null,
+      pinX: -5.8,
+      pinY: 0.4,
+      pinZ: -3.5,
+      requiredRole: "viewer",
+      stewardContact: "@hub-hosts",
+      rules: [
+        "Sign in with Belfry to enter; only members and hosts may bring day guests.",
+        "Members must stay with their guests at all times and log them in at the front desk.",
+        "Wash, dry, and put away dishes immediately after eating.",
+        "Label fridge items with name and date; unlabelled food is cleared Fridays at 17:00.",
+        "Complete the closing checklist if you are the last person out of the building.",
+        "Report damage or safety issues to @hub-hosts the same day.",
       ],
+      media: [],
+      highlights: [],
+      authorPubkey: "hub-seed-stewards",
+      authorName: "Hack the Hub Stewards",
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "page-main-hall-av-demo-stage",
+      slug: "main-hall-av-demo-stage",
+      title: "Main Hall & Demo Stage",
+      summary:
+        "Connect a laptop over HDMI or USB-C, run the wireless mics, host lightning talks, and reset the hall after an event.",
+      markdownBody: `The Main Hall seats 60 people and hosts Thursday lightning talks, community demos, and workshops. The low stage at the north end has a lectern with laptop inputs and a small AV rack; the mixer and projector are controlled from the wall panel labelled **Screen**.
+
+## The hall and stage
+
+### Capacity and layout
+The default layout is six rows of ten chairs facing the stage, with an accessible aisle down the left side and space for wheelchairs at the front right. The demo tables fold away into the storage alcove behind the stage. Keep the emergency exits clear at all times.
+
+### Booking the stage
+Reserve the hall on the shared calendar at least 24 hours before a talk or workshop, and tell \`@av-steward\` if you need extra mics or a rehearsal slot. Community lightning talks take priority on Thursday evenings; workshops should be scheduled on weekday mornings or afternoons.
+
+## Projector and display
+
+### HDMI connection
+The lectern has a tethered HDMI cable on input 2; an external HDMI cable for a guest laptop runs to the wall plate on input 3. Select the input on the **Screen** wall panel. If the picture does not appear, press the source button once to rescan, then check the laptop's display mirroring setting.
+
+### USB-C connection
+A USB-C cable is also tethered to the lectern and supports video plus 60 W laptop charging. Use the same **Screen** panel to choose the USB-C input. Some laptops need a minute to negotiate the display; if it stays blank, unplug and replug the cable firmly.
+
+### Powering down
+Switch the projector off using the **Screen** wall panel so the fan can finish its cool-down cycle. Never cut power at the wall or unplug the projector mid-cycle. Leave the remote in its cradle on the lectern.
+
+## Wireless microphones
+
+### Handheld mics
+Two handheld wireless microphones live in the charging dock beside the AV rack and are labelled 1 and 2 on the mixer. Check the battery indicator before a session and swap the mic into the dock when you are done. Keep the antennas upright and unobstructed.
+
+### Lavalier and gain
+One clip-on lavalier mic is kept in the dock's third slot for presenters who prefer hands-free. Set the mixer gain so speech peaks below the yellow zone; if feedback starts, lower the gain slightly and move away from the speakers. Mute the mic when not in use and return it to its slot at the end.
+
+## Lightning talks
+
+### Format and timing
+Thursday lightning talks start at 18:30 and run five minutes per speaker with a one-minute changeover. The countdown timer sits on the lectern — give speakers a one-minute warning card and stop at five. Sign up on the talk sheet pinned beside the hall door or message \`@av-steward\`.
+
+### Running a slot
+As host, introduce each speaker by name and topic, keep an eye on the time, and take one or two questions if the schedule allows. Ask speakers to join the front row after their talk. Keep an eye on the back exit and remind attendees to move conversations to the Kitchen afterwards.
+
+## Resetting the space
+
+### Chairs and tables
+After an event, return chairs to the posted six-row layout (the diagram is on the wall by the light switch). Fold any demo tables and slide them back into the storage alcove. Check under seats for bottles, cables, and lost property.
+
+### Clean and ready
+Wipe the lectern, coil cables and hang them on the blue hook behind the curtain, clear the whiteboard, and return the mixer to its home settings. Switch off the projector via the wall panel, turn off the stage lights, and confirm the mics are docked. Walk the hall once more before locking up.`,
+      category: "space",
+      status: "published",
+      roomId: "main-hall",
+      locationMode: "indoor",
+      lat: null,
+      lng: null,
+      altitude: null,
+      heading: null,
+      pinX: -4.5,
+      pinY: 0.4,
+      pinZ: -5.2,
+      requiredRole: "member",
+      stewardContact: "@av-steward",
+      rules: [
+        "Book the stage at least 24 hours ahead and tell @av-steward about extra AV needs.",
+        "Use the Screen wall panel to switch inputs and power the projector down.",
+        "Keep mic gain below the yellow zone and return mics to the charging dock.",
+        "Thursday lightning talks are five minutes per speaker with a one-minute changeover.",
+        "Reset chairs to the posted six-row layout and coil cables on the blue hook.",
+      ],
+      media: [],
+      highlights: [],
       authorPubkey: "hub-seed-stewards",
       authorName: "Hack the Hub Stewards",
       createdAt: now,

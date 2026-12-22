@@ -1,0 +1,527 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  FileText,
+  ListChecks,
+  Lock,
+  Paperclip,
+} from "lucide-react";
+
+import type { Room, WikiPage, WikiRevision } from "@/lib/db";
+import {
+  accessLabel,
+  categoryGroupKey,
+  categoryLabel,
+  formatDate,
+  formatDateTime,
+  isImageMedia,
+  type RevisionsResponse,
+} from "@/lib/hub-constants";
+import { cn } from "@/lib/utils";
+
+import { extractHeadings, Markdown } from "./Markdown";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
+import { useHubSession } from "./useHubSession";
+
+interface WikiArticleClientProps {
+  page: WikiPage;
+  room: Room | null;
+}
+
+interface SnapshotData {
+  title: string;
+  summary: string;
+  markdownBody: string;
+  rules: string[];
+}
+
+function readSnapshot(snapshot: unknown): SnapshotData {
+  if (!snapshot || typeof snapshot !== "object") {
+    return { title: "", summary: "", markdownBody: "", rules: [] };
+  }
+  const record = snapshot as Record<string, unknown>;
+  const body =
+    typeof record.markdownBody === "string"
+      ? record.markdownBody
+      : typeof record.markdown_body === "string"
+        ? record.markdown_body
+        : "";
+  const rules = Array.isArray(record.rules)
+    ? record.rules.filter((rule): rule is string => typeof rule === "string")
+    : [];
+  return {
+    title: typeof record.title === "string" ? record.title : "",
+    summary: typeof record.summary === "string" ? record.summary : "",
+    markdownBody: body,
+    rules,
+  };
+}
+
+function RevisionSnapshot({ snapshot }: { snapshot: unknown }) {
+  const data = readSnapshot(snapshot);
+  if (
+    !data.title &&
+    !data.summary &&
+    !data.markdownBody.trim() &&
+    data.rules.length === 0
+  ) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        No snapshot data is available for this revision.
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      <div>
+        <p className="text-xs font-medium text-foreground">
+          {data.title || "Untitled page"}
+        </p>
+        {data.summary ? (
+          <p className="mt-0.5 text-xs text-muted-foreground">{data.summary}</p>
+        ) : null}
+      </div>
+      {data.markdownBody.trim() ? (
+        <div className="max-h-72 overflow-auto rounded-md border border-border bg-white p-3">
+          <Markdown source={data.markdownBody} className="text-sm" />
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          This revision has no body content.
+        </p>
+      )}
+      {data.rules.length > 0 ? (
+        <p className="text-xs text-muted-foreground">
+          {data.rules.length} rule{data.rules.length === 1 ? "" : "s"} listed in this
+          snapshot.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function WikiArticleClient({ page, room }: WikiArticleClientProps) {
+  const router = useRouter();
+  const { session, loading: sessionLoading } = useHubSession();
+  const [tab, setTab] = useState("read");
+  const [revisions, setRevisions] = useState<WikiRevision[] | null>(null);
+  const [revLoading, setRevLoading] = useState(false);
+  const [revError, setRevError] = useState<string | null>(null);
+  const [revLoaded, setRevLoaded] = useState(false);
+  const [expandedRevision, setExpandedRevision] = useState<number | null>(null);
+
+  const headings = useMemo(
+    () => extractHeadings(page.markdownBody),
+    [page.markdownBody],
+  );
+
+  useEffect(() => {
+    if (tab !== "history" || revLoaded) return;
+    setRevLoading(true);
+    setRevError(null);
+    fetch(`/api/wiki/${encodeURIComponent(page.slug)}/revisions`, {
+      cache: "no-store",
+    })
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error(`Could not load revisions (${response.status}).`);
+        }
+        const data = (await response.json()) as RevisionsResponse;
+        setRevisions(data.revisions);
+      })
+      .catch((error: unknown) => {
+        setRevError(
+          error instanceof Error ? error.message : "Could not load revisions.",
+        );
+      })
+      .finally(() => {
+        setRevLoading(false);
+        setRevLoaded(true);
+      });
+  }, [tab, revLoaded, page.slug]);
+
+  useEffect(() => {
+    if (tab === "edit" && session?.canEdit) {
+      router.push(`/wiki/${page.slug}/edit`);
+    }
+  }, [tab, session?.canEdit, page.slug, router]);
+
+  function handleTabChange(next: string) {
+    if (next === "edit" && session?.canEdit) {
+      router.push(`/wiki/${page.slug}/edit`);
+      return;
+    }
+    setTab(next);
+  }
+
+  function retryRevisions() {
+    setRevLoaded(false);
+    setRevError(null);
+  }
+
+  const spaceLabel = room
+    ? room.name
+    : page.locationMode === "outdoor"
+      ? "Outdoor"
+      : "Unassigned";
+
+  return (
+    <div className="mx-auto flex w-full max-w-[1060px] flex-col gap-10 xl:flex-row">
+      <article className="min-w-0 max-w-[760px] flex-1">
+        <nav
+          aria-label="Breadcrumb"
+          className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground"
+        >
+          <Link href="/" className="hover:text-foreground hover:underline">
+            Main Page
+          </Link>
+          <span aria-hidden="true">/</span>
+          <Link
+            href={`/#category-${categoryGroupKey(page.category)}`}
+            className="hover:text-foreground hover:underline"
+          >
+            {categoryLabel(page.category)}
+          </Link>
+          <span aria-hidden="true">/</span>
+          <span className="truncate font-medium text-foreground">
+            {page.title}
+          </span>
+        </nav>
+
+        <header className="mt-4 border-b border-border pb-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-3xl font-bold tracking-tight text-foreground">
+              {page.title}
+            </h1>
+            {page.status !== "published" ? (
+              <Badge variant="secondary" className="capitalize">
+                {page.status}
+              </Badge>
+            ) : null}
+          </div>
+          {page.summary ? (
+            <p className="mt-2 text-base leading-relaxed text-muted-foreground">
+              {page.summary}
+            </p>
+          ) : null}
+        </header>
+
+        <Tabs
+          value={tab}
+          onValueChange={handleTabChange}
+          className="mt-4 gap-6"
+        >
+          <TabsList>
+            <TabsTrigger value="read">Read</TabsTrigger>
+            <TabsTrigger value="edit">Edit</TabsTrigger>
+            <TabsTrigger value="history">History</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="read" className="space-y-6">
+            {page.markdownBody.trim() ? (
+              <Markdown source={page.markdownBody} />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                No body content has been written for this page yet.
+              </p>
+            )}
+
+            {page.rules.length > 0 ? (
+              <section
+                aria-labelledby="rules-heading"
+                className="rounded-lg border border-border bg-[#f8f9fa] p-4"
+              >
+                <h2
+                  id="rules-heading"
+                  className="flex items-center gap-2 text-sm font-semibold text-foreground"
+                >
+                  <ListChecks
+                    className="size-4 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  Rules &amp; key points
+                </h2>
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-relaxed text-foreground">
+                  {page.rules.map((rule, index) => (
+                    <li key={`${index}-${rule}`}>{rule}</li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+
+            {page.media.length > 0 ? (
+              <section
+                aria-labelledby="attachments-heading"
+                className="border-t border-border pt-6"
+              >
+                <h2
+                  id="attachments-heading"
+                  className="flex items-center gap-2 text-base font-semibold text-foreground"
+                >
+                  <Paperclip
+                    className="size-4 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  Attached images &amp; files
+                </h2>
+                <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                  {page.media.map((item, index) =>
+                    isImageMedia(item) ? (
+                      <figure
+                        key={`${item.url}-${index}`}
+                        className="overflow-hidden rounded-lg border border-border"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={item.url}
+                          alt={
+                            item.alt ||
+                            item.caption ||
+                            `${page.title} attachment ${index + 1}`
+                          }
+                          loading="lazy"
+                          className="max-h-72 w-full object-cover"
+                        />
+                        {item.caption || item.alt ? (
+                          <figcaption className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+                            {item.caption || item.alt}
+                          </figcaption>
+                        ) : null}
+                      </figure>
+                    ) : (
+                      <a
+                        key={`${item.url}-${index}`}
+                        href={item.url}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-brand transition-colors hover:bg-[#f8f9fa]"
+                      >
+                        <FileText className="size-4 shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                          {item.caption ||
+                            item.alt ||
+                            item.url.split("/").pop() ||
+                            "Attachment"}
+                        </span>
+                      </a>
+                    ),
+                  )}
+                </div>
+              </section>
+            ) : null}
+          </TabsContent>
+
+          <TabsContent value="edit">
+            {sessionLoading ? (
+              <div className="rounded-lg border border-border bg-[#f8f9fa] p-6 text-center text-sm text-muted-foreground">
+                Checking your account…
+              </div>
+            ) : session?.canEdit ? (
+              <div className="rounded-lg border border-border bg-[#f8f9fa] p-6 text-center">
+                <p className="text-sm text-muted-foreground">
+                  You have permission to edit this page.
+                </p>
+                <Button asChild size="sm" className="mt-3">
+                  <Link href={`/wiki/${page.slug}/edit`}>Open editor</Link>
+                </Button>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-border bg-[#f8f9fa] p-6 text-center">
+                <Lock
+                  className="mx-auto size-5 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <p className="mt-3 text-sm font-medium text-foreground">
+                  Sign in with a Belfry member account to edit this page
+                </p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Members, hosts, and admins can update wiki pages.
+                </p>
+                <div className="mt-4 flex justify-center">
+                  <Button asChild size="sm">
+                    <a href="/api/auth/login">Sign in with Belfry</a>
+                  </Button>
+                </div>
+              </div>
+            )}
+          </TabsContent>
+
+          <TabsContent value="history">
+            <div className="space-y-3">
+              {revLoading ? (
+                <p className="text-sm text-muted-foreground">
+                  Loading revision history…
+                </p>
+              ) : null}
+
+              {revError ? (
+                <div
+                  className="flex items-center justify-between gap-3 rounded-md border border-border bg-[#f8f9fa] px-3 py-2 text-sm"
+                  role="alert"
+                >
+                  <span className="text-destructive">{revError}</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={retryRevisions}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              ) : null}
+
+              {revisions && revisions.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No revisions have been recorded yet.
+                </p>
+              ) : null}
+
+              {revisions && revisions.length > 0 ? (
+                <div className="overflow-hidden rounded-lg border border-border">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead className="bg-[#f8f9fa] text-left text-xs tracking-wide text-muted-foreground uppercase">
+                        <tr className="border-b border-border">
+                          <th className="px-3 py-2.5 font-medium">Version</th>
+                          <th className="px-3 py-2.5 font-medium">Author</th>
+                          <th className="px-3 py-2.5 font-medium">Timestamp</th>
+                          <th className="w-10 px-3 py-2.5">
+                            <span className="sr-only">Snapshot preview</span>
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {revisions.map((revision) => {
+                          const open = expandedRevision === revision.id;
+                          return (
+                            <Fragment key={revision.id}>
+                              <tr>
+                                <td className="px-3 py-2.5 font-medium whitespace-nowrap">
+                                  v{revision.version}
+                                </td>
+                                <td className="px-3 py-2.5 text-muted-foreground">
+                                  {revision.authorName || "Unknown author"}
+                                </td>
+                                <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
+                                  {formatDateTime(revision.createdAt)}
+                                </td>
+                                <td className="px-3 py-2.5 text-right">
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-7 px-2"
+                                    onClick={() =>
+                                      setExpandedRevision((current) =>
+                                        current === revision.id ? null : revision.id,
+                                      )
+                                    }
+                                    aria-expanded={open}
+                                    aria-label={`Preview version ${revision.version}`}
+                                  >
+                                    {open ? <ChevronUp /> : <ChevronDown />}
+                                    <span className="hidden sm:inline">Preview</span>
+                                  </Button>
+                                </td>
+                              </tr>
+                              {open ? (
+                                <tr>
+                                  <td
+                                    colSpan={4}
+                                    className="bg-[#f8f9fa] px-3 py-3"
+                                  >
+                                    <RevisionSnapshot snapshot={revision.snapshot} />
+                                  </td>
+                                </tr>
+                              ) : null}
+                            </Fragment>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </TabsContent>
+        </Tabs>
+      </article>
+
+      <aside className="w-full shrink-0 space-y-6 xl:sticky xl:top-20 xl:w-[240px] xl:self-start">
+        <section
+          aria-label="Page details"
+          className="overflow-hidden rounded-lg border border-border text-sm"
+        >
+          <h2 className="border-b border-border bg-[#f8f9fa] px-3 py-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            Quick facts
+          </h2>
+          <dl className="divide-y divide-border">
+            <div className="grid grid-cols-[92px_1fr] gap-x-2 px-3 py-2">
+              <dt className="text-muted-foreground">Space</dt>
+              <dd className="font-medium text-foreground">{spaceLabel}</dd>
+            </div>
+            <div className="grid grid-cols-[92px_1fr] gap-x-2 px-3 py-2">
+              <dt className="text-muted-foreground">Category</dt>
+              <dd className="font-medium text-foreground">
+                {categoryLabel(page.category)}
+              </dd>
+            </div>
+            <div className="grid grid-cols-[92px_1fr] gap-x-2 px-3 py-2">
+              <dt className="text-muted-foreground">Access</dt>
+              <dd className="font-medium text-foreground">
+                {accessLabel(page.requiredRole)}
+              </dd>
+            </div>
+            <div className="grid grid-cols-[92px_1fr] gap-x-2 px-3 py-2">
+              <dt className="text-muted-foreground">Steward</dt>
+              <dd className="min-w-0 break-words font-medium text-foreground">
+                {page.stewardContact || "—"}
+              </dd>
+            </div>
+            <div className="grid grid-cols-[92px_1fr] gap-x-2 px-3 py-2">
+              <dt className="text-muted-foreground">Last updated</dt>
+              <dd className="font-medium text-foreground">
+                {formatDate(page.updatedAt)}
+              </dd>
+            </div>
+          </dl>
+        </section>
+
+        {headings.length > 0 ? (
+          <nav
+            aria-label="Contents"
+            className="rounded-lg border border-border p-3"
+          >
+            <p className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+              Contents
+            </p>
+            <ul className="space-y-1 text-sm">
+              {headings.map((heading) => (
+                <li
+                  key={heading.id}
+                  className={cn(heading.level === 3 && "pl-3")}
+                >
+                  <a
+                    href={`#${heading.id}`}
+                    className="block leading-snug text-muted-foreground transition-colors hover:text-brand hover:underline"
+                  >
+                    {heading.text}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        ) : null}
+      </aside>
+    </div>
+  );
+}

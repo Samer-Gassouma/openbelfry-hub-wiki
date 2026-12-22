@@ -3,13 +3,15 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { DashboardClient } from "@/components/DashboardClient";
+import { WikiShell } from "@/components/WikiShell";
 import { getActiveSession } from "@/lib/active-session";
+import { listRooms, listWikiPages } from "@/lib/db";
 import { SESSION_COOKIE_NAME } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Dashboard",
+  title: "Account",
   description: "Your Belfry identity, passes, signer status, and one-click data export.",
 };
 
@@ -22,5 +24,12 @@ export default async function DashboardPage() {
     redirect(hasSessionCookie ? "/?error=session_expired" : "/?error=login_required");
   }
 
-  return <DashboardClient session={session} />;
+  const rooms = listRooms();
+  const pages = listWikiPages({ status: "published" });
+
+  return (
+    <WikiShell rooms={rooms} pages={pages}>
+      <DashboardClient session={session} />
+    </WikiShell>
+  );
 }

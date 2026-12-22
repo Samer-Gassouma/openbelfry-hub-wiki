@@ -1,9 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useMemo, useState } from "react";
+import { Check, Copy, Download, Eye, EyeOff } from "lucide-react";
 
-import { BrandMark } from "@/components/BrandMark";
 import {
   DATASET_FIELDS,
   EXPORT_DATASETS,
@@ -13,12 +12,24 @@ import {
   toCsv,
   toJson,
 } from "@/lib/export";
+import { formatDate, formatDateTime } from "@/lib/hub-constants";
 import type {
   BelfryPass,
   BelfrySession,
   ExportDataset,
   ExportFormat,
 } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./ui/select";
 
 interface DashboardClientProps {
   session: BelfrySession;
@@ -34,42 +45,6 @@ function initials(name: string): string {
   return `${first}${last}`.toUpperCase() || "B";
 }
 
-function formatDate(value: string | null | undefined): string {
-  if (!value) return "—";
-  const iso = /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value;
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(date);
-}
-
-function formatTimestamp(seconds: number): string {
-  const date = new Date(seconds * 1000);
-  if (Number.isNaN(date.getTime())) return "—";
-  const value = new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: "UTC",
-  }).format(date);
-  return `${value} UTC`;
-}
-
-function passTone(state: string): "ok" | "warn" | "danger" | "muted" {
-  const normalized = state.trim().toLowerCase();
-  if (normalized === "active") return "ok";
-  if (["pending", "awaiting", "processing", "unpaid"].includes(normalized)) return "warn";
-  if (["revoked", "cancelled", "canceled", "failed"].includes(normalized)) return "danger";
-  return "muted";
-}
-
 function safeHttpUrl(value: string | null | undefined): string | null {
   if (!value) return null;
   try {
@@ -78,6 +53,20 @@ function safeHttpUrl(value: string | null | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+function passToneClass(state: string): string {
+  const normalized = state.trim().toLowerCase();
+  if (normalized === "active") {
+    return "border-transparent bg-emerald-50 text-emerald-700";
+  }
+  if (["pending", "awaiting", "processing", "unpaid"].includes(normalized)) {
+    return "border-transparent bg-amber-50 text-amber-700";
+  }
+  if (["revoked", "cancelled", "canceled", "failed"].includes(normalized)) {
+    return "border-transparent bg-red-50 text-red-700";
+  }
+  return "border-border bg-secondary text-secondary-foreground";
 }
 
 async function copyToClipboard(text: string): Promise<boolean> {
@@ -107,37 +96,30 @@ async function copyToClipboard(text: string): Promise<boolean> {
 }
 
 function CopyButton({
-  label,
-  copiedLabel = "Copied",
+  id,
+  value,
   copied,
   onCopy,
   ariaLabel,
 }: {
-  label: string;
-  copiedLabel?: string;
+  id: string;
+  value: string;
   copied: boolean;
-  onCopy: () => void;
+  onCopy: (id: string, value: string) => void;
   ariaLabel: string;
 }) {
   return (
-    <button
+    <Button
       type="button"
-      className={`btn btn-sm btn-quiet${copied ? " is-copied" : ""}`}
-      onClick={onCopy}
+      variant="ghost"
+      size="sm"
+      className="h-7 shrink-0 px-2 text-xs"
+      onClick={() => onCopy(id, value)}
       aria-label={ariaLabel}
     >
-      {copied ? (
-        <>
-          <CheckIcon />
-          {copiedLabel}
-        </>
-      ) : (
-        <>
-          <CopyIcon />
-          {label}
-        </>
-      )}
-    </button>
+      {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+      {copied ? "Copied" : "Copy"}
+    </Button>
   );
 }
 
@@ -145,7 +127,6 @@ export function DashboardClient({ session }: DashboardClientProps) {
   const [bunkerRevealed, setBunkerRevealed] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
-  const [signingOut, setSigningOut] = useState(false);
 
   const [dataset, setDataset] = useState<ExportDataset>("all");
   const [selectedFields, setSelectedFields] = useState<string[]>(() =>
@@ -167,8 +148,6 @@ export function DashboardClient({ session }: DashboardClientProps) {
     () => DATASET_FIELDS[dataset].map((field) => field.key),
     [dataset],
   );
-  const selectedSet = useMemo(() => new Set(selectedFields), [selectedFields]);
-  const allSelected = selectedFields.length === datasetKeys.length;
 
   const exportRows = useMemo(
     () => flattenSessionForExport(session, dataset),
@@ -195,17 +174,19 @@ export function DashboardClient({ session }: DashboardClientProps) {
   });
   const noFieldsSelected = selectedFields.length === 0;
 
-  async function handleCopy(key: string, value: string) {
+  async function handleCopy(id: string, value: string) {
     const copied = await copyToClipboard(value);
     if (!copied) {
       setCopiedKey(null);
-      setCopyError("Clipboard access was blocked. Select the value and copy it manually.");
+      setCopyError(
+        "Clipboard access was blocked. Select the value and copy it manually.",
+      );
       return;
     }
     setCopyError(null);
-    setCopiedKey(key);
+    setCopiedKey(id);
     window.setTimeout(() => {
-      setCopiedKey((current) => (current === key ? null : current));
+      setCopiedKey((current) => (current === id ? null : current));
     }, 1800);
   }
 
@@ -231,552 +212,446 @@ export function DashboardClient({ session }: DashboardClientProps) {
     setSelectedFields([]);
   }
 
-  async function handleSignOut() {
-    if (signingOut) return;
-    setSigningOut(true);
-    try {
-      await fetch("/api/auth/logout", {
-        method: "POST",
-        headers: { Accept: "application/json" },
-      });
-    } catch {
-      // The redirect still clears the page state; cookies are cleared server-side when reachable.
-    } finally {
-      window.location.assign("/?signed_out=1");
-    }
-  }
-
   return (
-    <div className="dash-shell">
-      <header className="site-header dash-header">
-        <BrandMark />
-        <div className="dash-header-actions">
-          <Link href="/" className="nav-link">
-            Home
-          </Link>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={handleSignOut}
-            disabled={signingOut}
-          >
-            {signingOut ? "Signing out…" : "Sign out"}
-          </button>
+    <div className="mx-auto max-w-3xl space-y-8">
+      <header className="border-b border-border pb-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            Account
+          </h1>
+          <Badge variant="secondary">
+            {session.mode === "demo" ? "Demo session" : "Belfry sign-in"}
+          </Badge>
         </div>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Signed in with{" "}
+          <span className="font-medium text-foreground">
+            {session.discovery.name}
+          </span>{" "}
+          · Session expires{" "}
+          {formatDateTime(new Date(session.exp * 1000).toISOString())}
+        </p>
       </header>
 
-      <main id="main" className="dash-main">
-        <section className="dash-intro" aria-labelledby="dashboard-title">
-          <div>
-            <p className="eyebrow">Dashboard</p>
-            <h1 id="dashboard-title">Your Belfry session</h1>
-            <p className="lead-sm">
-              Signed in with <strong>{session.discovery.name}</strong> via{" "}
-              {session.mode === "demo" ? "a local demo session" : "Sign in with Belfry"}.
+      {copyError ? (
+        <div
+          className="rounded-md border border-border bg-[#f8f9fa] px-3 py-2 text-sm text-destructive"
+          role="alert"
+        >
+          {copyError}
+        </div>
+      ) : null}
+
+      <section
+        aria-labelledby="identity-heading"
+        className="overflow-hidden rounded-lg border border-border"
+      >
+        <div className="flex items-center gap-3 border-b border-border bg-[#f8f9fa] px-4 py-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white text-sm font-semibold text-foreground ring-1 ring-border">
+            {initials(displayName)}
+          </div>
+          <div className="min-w-0">
+            <h2
+              id="identity-heading"
+              className="truncate text-base font-semibold text-foreground"
+            >
+              {displayName}
+            </h2>
+            <p className="truncate text-xs text-muted-foreground">
+              {session.nip05 || session.npub}
             </p>
           </div>
-          <div className="session-meta">
-            <span className={`badge badge-${session.mode}`}>
-              <span className="badge-dot" aria-hidden="true" />
-              {session.mode === "demo" ? "Demo session" : "Belfry sign-in"}
-            </span>
-            <span className="session-expiry">
-              Session expires {formatTimestamp(session.exp)}
-            </span>
-          </div>
-        </section>
-
-        {copyError ? (
-          <div className="banner banner-error banner-compact" role="alert">
-            <span>{copyError}</span>
-          </div>
-        ) : null}
-
-        <div className="overview-grid">
-          <section className="panel identity-panel" aria-labelledby="identity-title">
-            <div className="identity-head">
-              <div className="avatar" aria-hidden="true">
-                {initials(displayName)}
-              </div>
-              <div className="identity-title">
-                <h2 id="identity-title">{displayName}</h2>
-                <p className="identity-handle">
-                  {session.nip05 ?? session.npub}
-                </p>
-              </div>
-            </div>
-
-            {session.profile.about ? (
-              <p className="identity-about">{session.profile.about}</p>
-            ) : null}
-
-            <div className="badge-row" aria-label="Membership status">
-              <span className={`badge ${session.member ? "badge-ok" : "badge-neutral"}`}>
-                {session.member ? "Member" : "Member status not loaded"}
-              </span>
-              {session.steward ? <span className="badge badge-accent">Steward</span> : null}
-              {activePass ? (
-                <span className="badge badge-ok">Active pass · {activePass.tier ?? "Member"}</span>
-              ) : (
-                <span className="badge badge-neutral">No active pass</span>
-              )}
-            </div>
-
-            <dl className="identity-list">
-              <div className="identity-row">
-                <dt>NIP-05</dt>
-                <dd>
-                  {session.nip05 ? (
-                    <span className="mono value-text">{session.nip05}</span>
-                  ) : (
-                    <span className="muted">Not provided</span>
-                  )}
-                </dd>
-              </div>
-              <div className="identity-row">
-                <dt>npub</dt>
-                <dd className="value-with-action">
-                  <code className="mono value-text break">{session.npub}</code>
-                  <CopyButton
-                    label="Copy"
-                    copied={copiedKey === "npub"}
-                    onCopy={() => handleCopy("npub", session.npub)}
-                    ariaLabel="Copy npub"
-                  />
-                </dd>
-              </div>
-              <div className="identity-row">
-                <dt>Hex pubkey</dt>
-                <dd className="value-with-action">
-                  <code className="mono value-text break">{session.pubkey}</code>
-                  <CopyButton
-                    label="Copy"
-                    copied={copiedKey === "pubkey"}
-                    onCopy={() => handleCopy("pubkey", session.pubkey)}
-                    ariaLabel="Copy hex public key"
-                  />
-                </dd>
-              </div>
-              <div className="identity-row">
-                <dt>Email</dt>
-                <dd>
-                  {session.email ? (
-                    <span className="value-text">{session.email}</span>
-                  ) : (
-                    <span className="muted">Not provided</span>
-                  )}
-                </dd>
-              </div>
-              <div className="identity-row">
-                <dt>Website</dt>
-                <dd>
-                  {website ? (
-                    <a
-                      className="text-link break"
-                      href={website}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {website}
-                    </a>
-                  ) : (
-                    <span className="muted">Not provided</span>
-                  )}
-                </dd>
-              </div>
-            </dl>
-          </section>
-
-          <section className="panel signer-panel" aria-labelledby="signer-title">
-            <div className="panel-heading-row">
-              <div>
-                <p className="panel-kicker">Signer</p>
-                <h2 id="signer-title">Bunker connection</h2>
-              </div>
-              <span
-                className={`status-pill ${session.bunkerUrl ? "status-on" : "status-off"}`}
-              >
-                <span className="status-dot" aria-hidden="true" />
-                {session.bunkerUrl ? "Connected" : "Not connected"}
-              </span>
-            </div>
-
-            <p className="panel-copy">
-              Belfry&apos;s token exchange returns a NIP-46 bunker URL tied to your
-              account. It is sealed inside your session cookie and never included in
-              exports.
-            </p>
-
-            {session.bunkerUrl ? (
-              <>
-                <div className="bunker-box" aria-live="polite">
-                  <code className="bunker-value">
-                    {bunkerRevealed ? session.bunkerUrl : BUNKER_MASK}
-                  </code>
-                </div>
-                <div className="bunker-actions">
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-quiet"
-                    onClick={() => setBunkerRevealed((value) => !value)}
-                    aria-pressed={bunkerRevealed}
-                  >
-                    {bunkerRevealed ? (
-                      <>
-                        <EyeOffIcon />
-                        Hide
-                      </>
-                    ) : (
-                      <>
-                        <EyeIcon />
-                        Reveal
-                      </>
-                    )}
-                  </button>
-                  <CopyButton
-                    label="Copy URL"
-                    copiedLabel="Copied URL"
-                    copied={copiedKey === "bunker"}
-                    onCopy={() => handleCopy("bunker", session.bunkerUrl ?? "")}
-                    ariaLabel="Copy bunker connection URL"
-                  />
-                </div>
-              </>
+          <div className="ml-auto hidden flex-wrap justify-end gap-1.5 sm:flex">
+            <Badge variant="outline">
+              {session.member ? "Member" : "Viewer"}
+            </Badge>
+            {session.steward ? <Badge variant="secondary">Steward</Badge> : null}
+            {activePass ? (
+              <Badge variant="secondary">Active pass</Badge>
             ) : (
-              <div className="bunker-box bunker-empty">
-                No signer connection was returned for this session.
-              </div>
+              <Badge variant="outline">No active pass</Badge>
             )}
-
-            <p className="fine-print">
-              {session.mode === "demo"
-                ? "Demo credential for layout testing only — it does not open a real signer session."
-                : "Treat this URL like a password. Stored in a signed, HttpOnly cookie."}
-            </p>
-
-            <div className="signer-foot">
-              <span className="meta-label">API base</span>
-              <code className="mono break">{session.discovery.api.base}</code>
-            </div>
-          </section>
+          </div>
         </div>
 
-        <section className="panel passes-panel" aria-labelledby="passes-title">
-          <div className="panel-heading-row">
-            <div>
-              <p className="panel-kicker">Membership</p>
-              <h2 id="passes-title">Passes &amp; tiers</h2>
-            </div>
-            <div className="panel-meta">
-              <span>{activePasses.length} active</span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {session.passes.length} total {session.passes.length === 1 ? "pass" : "passes"}
-              </span>
-            </div>
+        {session.profile.about ? (
+          <p className="border-b border-border px-4 py-3 text-sm text-muted-foreground">
+            {session.profile.about}
+          </p>
+        ) : null}
+
+        <dl className="divide-y divide-border text-sm">
+          <div className="grid gap-1 px-4 py-2.5 sm:grid-cols-[120px_1fr] sm:items-center">
+            <dt className="text-muted-foreground">NIP-05</dt>
+            <dd className="text-foreground">
+              {session.nip05 || (
+                <span className="text-muted-foreground">Not provided</span>
+              )}
+            </dd>
           </div>
+          <div className="grid gap-1 px-4 py-2.5 sm:grid-cols-[120px_1fr] sm:items-center">
+            <dt className="text-muted-foreground">npub</dt>
+            <dd className="flex min-w-0 items-center gap-2">
+              <code className="min-w-0 flex-1 font-mono text-xs break-all text-foreground">
+                {session.npub}
+              </code>
+              <CopyButton
+                id="npub"
+                value={session.npub}
+                copied={copiedKey === "npub"}
+                onCopy={(id, value) => void handleCopy(id, value)}
+                ariaLabel="Copy npub"
+              />
+            </dd>
+          </div>
+          <div className="grid gap-1 px-4 py-2.5 sm:grid-cols-[120px_1fr] sm:items-center">
+            <dt className="text-muted-foreground">Hex pubkey</dt>
+            <dd className="flex min-w-0 items-center gap-2">
+              <code className="min-w-0 flex-1 font-mono text-xs break-all text-foreground">
+                {session.pubkey}
+              </code>
+              <CopyButton
+                id="pubkey"
+                value={session.pubkey}
+                copied={copiedKey === "pubkey"}
+                onCopy={(id, value) => void handleCopy(id, value)}
+                ariaLabel="Copy hex public key"
+              />
+            </dd>
+          </div>
+          <div className="grid gap-1 px-4 py-2.5 sm:grid-cols-[120px_1fr] sm:items-center">
+            <dt className="text-muted-foreground">Email</dt>
+            <dd className="text-foreground">
+              {session.email || (
+                <span className="text-muted-foreground">Not provided</span>
+              )}
+            </dd>
+          </div>
+          <div className="grid gap-1 px-4 py-2.5 sm:grid-cols-[120px_1fr] sm:items-center">
+            <dt className="text-muted-foreground">Website</dt>
+            <dd className="min-w-0">
+              {website ? (
+                <a
+                  href={website}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="break-all text-brand hover:underline"
+                >
+                  {website}
+                </a>
+              ) : (
+                <span className="text-muted-foreground">Not provided</span>
+              )}
+            </dd>
+          </div>
+        </dl>
+      </section>
 
-          {session.passes.length > 0 ? (
-            <div className="table-wrap" role="region" aria-label="Passes table" tabIndex={0}>
-              <table className="pass-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Pass</th>
-                    <th scope="col">Tier</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Start</th>
-                    <th scope="col">End</th>
-                    <th scope="col">Payment</th>
-                    <th scope="col" className="num">
-                      Tokens
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {session.passes.map((pass: BelfryPass, index: number) => {
-                    const state = pass.state || "unknown";
-                    return (
-                      <tr key={`${pass.id}-${index}`}>
-                        <td>
-                          <code className="pass-id">#{pass.id}</code>
-                        </td>
-                        <td className="cell-strong">{pass.tier ?? "—"}</td>
-                        <td>
-                          <span className={`badge badge-${passTone(state)}`}>{state}</span>
-                        </td>
-                        <td>{formatDate(pass.date_start)}</td>
-                        <td>{formatDate(pass.date_end)}</td>
-                        <td>{pass.payment ?? "—"}</td>
-                        <td className="num mono">{pass.tokens.toLocaleString("en-US")}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="empty-state">
-              <div className="empty-icon" aria-hidden="true">
-                <PassIcon />
-              </div>
-              <div>
-                <h3>No pass rows in this session</h3>
-                <p>
-                  Belfry&apos;s token exchange returns your identity and bunker
-                  connection. Pass details come from <code>GET /api/v1/me</code>, which
-                  requires a NIP-98 signed lookup through your NIP-46 signer. Start a
-                  demo session to preview populated passes and exports.
-                </p>
-              </div>
-            </div>
-          )}
-        </section>
+      <section
+        aria-labelledby="signer-heading"
+        className="overflow-hidden rounded-lg border border-border"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-[#f8f9fa] px-4 py-3">
+          <div>
+            <h2
+              id="signer-heading"
+              className="text-base font-semibold text-foreground"
+            >
+              Signer connection
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              NIP-46 bunker URL returned by Belfry&apos;s token exchange.
+            </p>
+          </div>
+          <Badge variant={session.bunkerUrl ? "secondary" : "outline"}>
+            {session.bunkerUrl ? "Connected" : "Not connected"}
+          </Badge>
+        </div>
+        <div className="space-y-3 px-4 py-4">
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-[#f8f9fa] px-3 py-2">
+            <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
+              {session.bunkerUrl
+                ? bunkerRevealed
+                  ? session.bunkerUrl
+                  : BUNKER_MASK
+                : "No signer connection was returned for this session."}
+            </code>
+            {session.bunkerUrl ? (
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setBunkerRevealed((value) => !value)}
+                  aria-pressed={bunkerRevealed}
+                >
+                  {bunkerRevealed ? (
+                    <EyeOff className="size-3.5" />
+                  ) : (
+                    <Eye className="size-3.5" />
+                  )}
+                  {bunkerRevealed ? "Hide" : "Reveal"}
+                </Button>
+                <CopyButton
+                  id="bunker"
+                  value={session.bunkerUrl}
+                  copied={copiedKey === "bunker"}
+                  onCopy={(id, value) => void handleCopy(id, value)}
+                  ariaLabel="Copy bunker connection URL"
+                />
+              </>
+            ) : null}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {session.mode === "demo"
+              ? "Demo credential for layout testing only — it does not open a real signer session."
+              : "Treat this URL like a password. It is stored in a signed, HttpOnly cookie and never included in exports."}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            API base:{" "}
+            <code className="font-mono text-foreground">
+              {session.discovery.api.base}
+            </code>
+          </p>
+        </div>
+      </section>
 
-        <section className="panel export-builder" id="export-panel" aria-labelledby="export-title">
-          <div className="panel-heading-row export-head">
-            <div>
-              <p className="panel-kicker">1-click data export</p>
-              <h2 id="export-title">Take your data with you</h2>
-              <p className="panel-copy">
-                Choose a dataset and fields. The preview and both downloads use the
-                same formatter, so what you see is what you get.
+      <section
+        aria-labelledby="passes-heading"
+        className="overflow-hidden rounded-lg border border-border"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-[#f8f9fa] px-4 py-3">
+          <h2
+            id="passes-heading"
+            className="text-base font-semibold text-foreground"
+          >
+            Passes &amp; tiers
+          </h2>
+          <span className="text-xs text-muted-foreground">
+            {activePasses.length} active · {session.passes.length} total{" "}
+            {session.passes.length === 1 ? "pass" : "passes"}
+          </span>
+        </div>
+        {session.passes.length === 0 ? (
+          <p className="px-4 py-6 text-sm text-muted-foreground">
+            No pass rows in this session. Pass details come from{" "}
+            <code className="font-mono text-xs">GET /api/v1/me</code>, which
+            requires a NIP-98 signed lookup through your NIP-46 signer.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs tracking-wide text-muted-foreground uppercase">
+                <tr className="border-b border-border">
+                  <th className="px-4 py-2 font-medium">Pass</th>
+                  <th className="px-4 py-2 font-medium">Tier</th>
+                  <th className="px-4 py-2 font-medium">Status</th>
+                  <th className="px-4 py-2 font-medium">Start</th>
+                  <th className="px-4 py-2 font-medium">End</th>
+                  <th className="px-4 py-2 font-medium">Payment</th>
+                  <th className="px-4 py-2 text-right font-medium">Tokens</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {session.passes.map((pass: BelfryPass, index: number) => {
+                  const state = pass.state || "unknown";
+                  return (
+                    <tr key={`${pass.id}-${index}`}>
+                      <td className="px-4 py-2.5 font-mono text-xs text-muted-foreground whitespace-nowrap">
+                        #{pass.id}
+                      </td>
+                      <td className="px-4 py-2.5 font-medium text-foreground">
+                        {pass.tier ?? "—"}
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <Badge
+                          variant="outline"
+                          className={cn(passToneClass(state))}
+                        >
+                          {state}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-2.5 whitespace-nowrap text-muted-foreground">
+                        {formatDate(pass.date_start)}
+                      </td>
+                      <td className="px-4 py-2.5 whitespace-nowrap text-muted-foreground">
+                        {formatDate(pass.date_end)}
+                      </td>
+                      <td className="px-4 py-2.5 text-muted-foreground">
+                        {pass.payment ?? "—"}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono text-xs text-muted-foreground">
+                        {pass.tokens.toLocaleString("en-US")}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section
+        id="export-panel"
+        aria-labelledby="export-heading"
+        className="overflow-hidden rounded-lg border border-border"
+      >
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border bg-[#f8f9fa] px-4 py-3">
+          <div>
+            <h2
+              id="export-heading"
+              className="text-base font-semibold text-foreground"
+            >
+              Export your data
+            </h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Choose a dataset and fields. The preview and downloads use the same
+              formatter.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            {noFieldsSelected ? (
+              <>
+                <Button type="button" size="sm" disabled>
+                  <Download />
+                  Download CSV
+                </Button>
+                <Button type="button" size="sm" variant="outline" disabled>
+                  <Download />
+                  Download JSON
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button asChild size="sm">
+                  <a href={csvHref} download>
+                    <Download />
+                    Download CSV
+                  </a>
+                </Button>
+                <Button asChild size="sm" variant="outline">
+                  <a href={jsonHref} download>
+                    <Download />
+                    Download JSON
+                  </a>
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="grid gap-6 p-4 lg:grid-cols-[240px_1fr]">
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="export-dataset"
+                className="text-sm font-medium text-foreground"
+              >
+                Dataset
+              </label>
+              <Select
+                value={dataset}
+                onValueChange={(value) => changeDataset(value as ExportDataset)}
+              >
+                <SelectTrigger id="export-dataset" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {EXPORT_DATASETS.map((entry) => (
+                    <SelectItem key={entry.value} value={entry.value}>
+                      {entry.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                {datasetDefinition.description}
               </p>
             </div>
-            <div className="export-actions">
-              {noFieldsSelected ? (
-                <>
-                  <button type="button" className="btn btn-primary" disabled>
-                    <DownloadIcon />
-                    Download CSV
-                  </button>
-                  <button type="button" className="btn btn-secondary" disabled>
-                    <DownloadIcon />
-                    Download JSON
-                  </button>
-                </>
-              ) : (
-                <>
-                  <a className="btn btn-primary" href={csvHref} download>
-                    <DownloadIcon />
-                    Download CSV
-                  </a>
-                  <a className="btn btn-secondary" href={jsonHref} download>
-                    <DownloadIcon />
-                    Download JSON
-                  </a>
-                </>
-              )}
-            </div>
-          </div>
 
-          <div className="export-grid">
-            <div className="export-controls">
-              <div className="control-group">
-                <span className="control-label" id="dataset-label">
-                  Dataset
-                </span>
-                <div className="segmented" role="group" aria-labelledby="dataset-label">
-                  {EXPORT_DATASETS.map((entry) => (
-                    <button
-                      key={entry.value}
-                      type="button"
-                      className={`segment${dataset === entry.value ? " is-active" : ""}`}
-                      aria-pressed={dataset === entry.value}
-                      onClick={() => changeDataset(entry.value)}
-                    >
-                      {entry.label}
-                    </button>
-                  ))}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium text-foreground">Fields</span>
+                <div className="flex gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    onClick={selectAllFields}
+                  >
+                    All
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    onClick={clearFields}
+                  >
+                    None
+                  </Button>
                 </div>
-                <p className="control-hint">{datasetDefinition.description}</p>
               </div>
-
-              <fieldset className="control-group fieldset">
-                <legend className="control-label legend-row">
-                  <span>
-                    Fields{" "}
-                    <span className="legend-count">
-                      {selectedFields.length}/{datasetKeys.length}
-                    </span>
-                  </span>
-                  <span className="field-tools">
-                    <button
-                      type="button"
-                      className="link-btn"
-                      onClick={selectAllFields}
-                      disabled={allSelected}
+              <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-md border border-border p-2.5">
+                {DATASET_FIELDS[dataset].map((field) => {
+                  const checked = selectedFields.includes(field.key);
+                  return (
+                    <label
+                      key={field.key}
+                      className="flex items-center gap-2 text-sm text-foreground"
                     >
-                      Select all
-                    </button>
-                    <button
-                      type="button"
-                      className="link-btn"
-                      onClick={clearFields}
-                      disabled={noFieldsSelected}
-                    >
-                      Clear
-                    </button>
-                  </span>
-                </legend>
-
-                <div className="field-grid">
-                  {DATASET_FIELDS[dataset].map((field) => {
-                    const checked = selectedSet.has(field.key);
-                    return (
-                      <label
-                        key={field.key}
-                        className={`field-chip${checked ? " is-checked" : ""}`}
-                        title={field.hint}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleField(field.key)}
-                        />
-                        <span className="field-chip-text">
-                          <span className="field-chip-label">{field.label}</span>
-                          <code>{field.key}</code>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleField(field.key)}
+                        className="size-4 accent-[#2563eb]"
+                      />
+                      <span>{field.label}</span>
+                      {field.hint ? (
+                        <span className="ml-auto text-[11px] text-muted-foreground">
+                          {field.hint}
                         </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </fieldset>
-            </div>
-
-            <div className="export-preview">
-              <div className="preview-head">
-                <div className="preview-tabs" role="tablist" aria-label="Preview format">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={previewFormat === "csv"}
-                    className={`preview-tab${previewFormat === "csv" ? " is-active" : ""}`}
-                    onClick={() => setPreviewFormat("csv")}
-                  >
-                    CSV
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={previewFormat === "json"}
-                    className={`preview-tab${previewFormat === "json" ? " is-active" : ""}`}
-                    onClick={() => setPreviewFormat("json")}
-                  >
-                    JSON
-                  </button>
-                </div>
-                <span className="preview-meta">
-                  {exportRows.length} {exportRows.length === 1 ? "row" : "rows"} ·{" "}
-                  {selectedFields.length}{" "}
-                  {selectedFields.length === 1 ? "field" : "fields"} ·{" "}
-                  {previewFormat.toUpperCase()}
-                </span>
-                <button
-                  type="button"
-                  className="link-btn"
-                  onClick={() => handleCopy("preview", preview)}
-                  disabled={noFieldsSelected}
-                >
-                  {copiedKey === "preview" ? "Copied" : "Copy preview"}
-                </button>
+                      ) : null}
+                    </label>
+                  );
+                })}
               </div>
-
-              {noFieldsSelected ? (
-                <div className="preview-empty">
-                  Select at least one field to build your export.
-                </div>
-              ) : (
-                <pre
-                  className="code-preview"
-                  tabIndex={0}
-                  role="tabpanel"
-                  aria-label={`${previewFormat.toUpperCase()} export preview`}
-                >
-                  <code>{preview}</code>
-                </pre>
-              )}
-
-              {!noFieldsSelected ? (
-                <div className="preview-foot">
-                  <span className="meta-label">Download endpoint</span>
-                  <code className="mono break">
-                    GET {previewFormat === "csv" ? csvHref : jsonHref}
-                  </code>
-                </div>
-              ) : null}
             </div>
           </div>
-        </section>
 
-        <footer className="dash-footer">
-          <span>
-            {session.mode === "demo"
-              ? `Demo data for ${session.discovery.domain}`
-              : `Signed in with ${session.discovery.domain}`}
-          </span>
-          <a className="link-btn" href="/api/auth/logout?redirect=belfry">
-            Sign out &amp; end Belfry session
-          </a>
-        </footer>
-      </main>
+          <div className="min-w-0 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-medium text-foreground">Preview</span>
+              <div className="flex items-center gap-1 rounded-md bg-secondary p-0.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={previewFormat === "csv" ? "outline" : "ghost"}
+                  className="h-6 px-2 text-xs"
+                  onClick={() => setPreviewFormat("csv")}
+                >
+                  CSV
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={previewFormat === "json" ? "outline" : "ghost"}
+                  className="h-6 px-2 text-xs"
+                  onClick={() => setPreviewFormat("json")}
+                >
+                  JSON
+                </Button>
+              </div>
+            </div>
+            <pre className="max-h-80 min-h-[180px] overflow-auto rounded-md border border-border bg-[#f8f9fa] p-3 font-mono text-xs whitespace-pre text-foreground">
+              {preview || "Select at least one field to preview."}
+            </pre>
+          </div>
+        </div>
+      </section>
     </div>
-  );
-}
-
-function CopyIcon() {
-  return (
-    <svg className="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
-      <path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" />
-    </svg>
-  );
-}
-
-function CheckIcon() {
-  return (
-    <svg className="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-    </svg>
-  );
-}
-
-function DownloadIcon() {
-  return (
-    <svg className="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M8 2.5v7.5" />
-      <path d="m4.75 7 3.25 3.25L11.25 7" />
-      <path d="M2.5 12.5h11" />
-    </svg>
-  );
-}
-
-function EyeIcon() {
-  return (
-    <svg className="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M1.5 8s2.4-4.25 6.5-4.25S14.5 8 14.5 8s-2.4 4.25-6.5 4.25S1.5 8 1.5 8Z" />
-      <circle cx="8" cy="8" r="1.75" />
-    </svg>
-  );
-}
-
-function EyeOffIcon() {
-  return (
-    <svg className="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2 2l12 12" />
-      <path d="M6.4 3.95A6.8 6.8 0 0 1 8 3.75c4.1 0 6.5 4.25 6.5 4.25a11.7 11.7 0 0 1-2.1 2.55" />
-      <path d="M10.1 11.65A6.6 6.6 0 0 1 8 12.25C3.9 12.25 1.5 8 1.5 8a11.9 11.9 0 0 1 2.7-3.05" />
-      <path d="M6.6 6.6a2 2 0 0 0 2.8 2.8" />
-    </svg>
-  );
-}
-
-function PassIcon() {
-  return (
-    <svg className="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="2.5" y="4.5" width="15" height="11" rx="2" />
-      <path d="M2.5 8.5h15" />
-      <path d="M6 12h3.5" />
-    </svg>
   );
 }

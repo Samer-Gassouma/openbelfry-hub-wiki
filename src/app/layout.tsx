@@ -1,8 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
-import { HubNav } from "@/components/HubNav";
-
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -11,24 +9,26 @@ export const metadata: Metadata = {
     template: "%s · OpenBelfry Hub Wiki",
   },
   description:
-    "Belfry-authenticated community hub wiki with a 3D spatial map, Qdrant semantic search, video highlights, and a Walk-and-Talk AI video-to-wiki pipeline.",
+    "Community wiki for Hack the Hub — guides, spaces, equipment, activities, and house rules, with Belfry sign-in and semantic search.",
   applicationName: "OpenBelfry Hub Wiki",
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#060a10",
+  themeColor: "#ffffff",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body>
-        <a className="skip-link" href="#main">
+        <a
+          href="#main"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:text-primary-foreground"
+        >
           Skip to content
         </a>
-        <HubNav />
         {children}
       </body>
     </html>
