@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  BookOpen,
   Check,
   ChevronDown,
   LayoutDashboard,
@@ -86,9 +85,9 @@ function ThemeMenu() {
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
-          variant="ghost"
+          variant="outline"
           size="icon"
-          className="size-8"
+          className="size-8 border-border bg-card/70 shadow-none hover:bg-secondary"
           aria-label={`Change theme (current: ${current?.label ?? "System"})`}
           title={`Theme: ${current?.label ?? "System"}`}
         >
@@ -225,17 +224,29 @@ export function TopBar({ rooms, pages }: TopBarProps) {
 
         <Link
           href="/"
-          className="flex items-center gap-2 rounded-lg px-1.5 py-1 text-sm font-semibold text-heading transition-colors hover:text-primary"
+          className="flex min-w-0 items-center gap-2 rounded-lg px-1.5 py-1 text-sm font-semibold text-heading no-underline transition-colors hover:text-primary"
         >
-          <BookOpen className="size-5 text-primary" aria-hidden="true" />
-          <span className="whitespace-nowrap font-serif-display text-base tracking-tight sm:text-[17px]">Valley of the Commons Wiki</span>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/valley-logo.png"
+            alt="Valley of the Commons"
+            className="size-7 shrink-0 rounded-md object-contain"
+          />
+          <span className="hidden items-center gap-1.5 whitespace-nowrap sm:flex">
+            <span className="font-serif-display text-base tracking-tight sm:text-[17px]">
+              Valley of the Commons
+            </span>
+            <span className="rounded-full border border-border bg-sidebar px-1.5 py-0.5 font-sans text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+              Wiki
+            </span>
+          </span>
         </Link>
 
         <div className="flex min-w-0 flex-1 justify-center px-1 sm:px-4">
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
-            className="flex h-9 w-full max-w-md items-center gap-2 rounded-md border border-border bg-sidebar px-3 text-sm text-muted-foreground transition-colors hover:bg-secondary"
+            className="flex h-9 w-full max-w-md items-center gap-2 rounded-lg border border-border bg-card/70 px-3 text-sm text-muted-foreground shadow-xs transition-colors hover:border-primary/30 hover:bg-secondary"
             aria-label="Search posts"
           >
             <Search className="size-4 shrink-0" aria-hidden="true" />
@@ -248,8 +259,12 @@ export function TopBar({ rooms, pages }: TopBarProps) {
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {session?.canEdit ? (
-            <Button asChild size="sm" className="px-2 sm:px-3">
-              <Link href="/create" aria-label="New post">
+            <Button
+              asChild
+              size="sm"
+              className="px-2 shadow-sm sm:px-3"
+            >
+              <Link href="/create" aria-label="New post" className="no-underline">
                 <Plus />
                 <span className="hidden sm:inline">New post</span>
               </Link>
@@ -403,8 +418,16 @@ export function TopBar({ rooms, pages }: TopBarProps) {
         <SheetContent side="left" className="flex w-[280px] max-w-[85vw] flex-col gap-0 p-0">
           <SheetHeader className="h-14 shrink-0 justify-center border-b border-border px-4 py-0">
             <SheetTitle className="flex items-center gap-2 text-sm font-semibold">
-              <BookOpen className="size-4 text-primary" aria-hidden="true" />
-              Valley of the Commons Wiki
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/valley-logo.png"
+                alt=""
+                className="size-6 shrink-0 rounded-md object-contain"
+              />
+              Valley of the Commons
+              <span className="rounded-full border border-border bg-card px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+                Wiki
+              </span>
             </SheetTitle>
             <SheetDescription className="sr-only">
               Wiki navigation

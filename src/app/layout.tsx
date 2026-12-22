@@ -21,12 +21,13 @@ export const viewport: Viewport = {
   initialScale: 1,
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#fff8df" },
-    { media: "(prefers-color-scheme: dark)", color: "#0f1d18" },
+    { media: "(prefers-color-scheme: dark)", color: "#0d1915" },
   ],
 };
 
 // Runs before paint so the stored theme is applied with zero flash.
-const themeInitScript = `(function(){try{var t=localStorage.getItem('hub-wiki-theme');var m=window.matchMedia('(prefers-color-scheme: dark)').matches;var d=t==='dark'||((t!=='light'&&t!=='dark')&&m);document.documentElement.classList.toggle('dark',d);document.documentElement.style.colorScheme=d?'dark':'light';}catch(e){}})();`;
+// Defaults to warm parchment light mode when no theme has been saved yet.
+const themeInitScript = `(function(){try{var t=localStorage.getItem('hub-wiki-theme');var m=window.matchMedia('(prefers-color-scheme: dark)').matches;var d=t==='dark'||(t==='system'&&m);document.documentElement.classList.toggle('dark',d);document.documentElement.style.colorScheme=d?'dark':'light';}catch(e){}})();`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

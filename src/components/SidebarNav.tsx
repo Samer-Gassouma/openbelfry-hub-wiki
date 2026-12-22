@@ -10,8 +10,6 @@ import type { Room, WikiPage } from "@/lib/db";
 import { groupPagesByCategory } from "@/lib/hub-constants";
 import { cn } from "@/lib/utils";
 
-import { ScrollArea } from "./ui/scroll-area";
-
 interface SidebarNavProps {
   pages: WikiPage[];
   rooms: Room[];
@@ -20,8 +18,11 @@ interface SidebarNavProps {
 }
 
 const linkBase =
-  "relative flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm transition-colors";
-const linkIdle = "text-sidebar-foreground/85 hover:bg-sidebar-accent";
+  "relative flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-sm no-underline transition-colors";
+const linkIdle = "text-sidebar-foreground/85 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground";
+
+const countPill =
+  "relative z-10 inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-card/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground";
 
 const springTransition = { duration: 0.18, ease: "easeOut" as const };
 
@@ -71,30 +72,34 @@ export function SidebarNav({
   const roomsActive = pathname === "/rooms" || pathname.startsWith("/rooms/");
 
   return (
-    <nav aria-label="Wiki navigation" className="flex h-full flex-col">
-      <ScrollArea className="h-full">
-        <div className="space-y-5 px-3 py-4">
+    <nav aria-label="Wiki navigation" className="flex h-full min-w-0 flex-col">
+      <div className="h-full w-full overflow-y-auto overflow-x-hidden">
+        <div className="min-w-0 space-y-5 px-3 py-4">
           <div className="space-y-0.5">
             <Link
               href="/"
               onClick={onNavigate}
-              className={cn(linkBase, pathname === "/" ? "text-primary" : linkIdle)}
+              className={cn(linkBase, pathname === "/" ? "font-medium text-primary" : linkIdle)}
               aria-current={pathname === "/" ? "page" : undefined}
             >
               {pathname === "/" ? activePill() : null}
-              <Home className="relative z-10 size-4 shrink-0" />
-              <span className="relative z-10 font-medium">Home</span>
+              <span className="relative z-10 flex min-w-0 flex-1 items-center gap-2 truncate">
+                <Home className="size-4 shrink-0" />
+                <span className="truncate">Home</span>
+              </span>
             </Link>
             <Link
               href="/rooms"
               onClick={onNavigate}
-              className={cn(linkBase, roomsActive ? "text-primary" : linkIdle)}
+              className={cn(linkBase, roomsActive ? "font-medium text-primary" : linkIdle)}
               aria-current={roomsActive ? "page" : undefined}
             >
               {roomsActive ? activePill() : null}
-              <DoorOpen className="relative z-10 size-4 shrink-0" />
-              <span className="relative z-10">Spaces</span>
-              <span className="relative z-10 ml-auto text-xs font-normal text-muted-foreground">
+              <span className="relative z-10 flex min-w-0 flex-1 items-center gap-2 truncate">
+                <DoorOpen className="size-4 shrink-0" />
+                <span className="truncate">Spaces</span>
+              </span>
+              <span className={cn(countPill, "tabular-nums")}>
                 {rooms.length}
               </span>
             </Link>
@@ -185,7 +190,8 @@ export function SidebarNav({
                                           onClick={onNavigate}
                                           aria-current={active ? "page" : undefined}
                                           className={cn(
-                                            "relative flex items-center gap-2 rounded-lg px-2.5 py-1.5 pl-5 text-sm leading-snug transition-colors",
+                                            linkBase,
+                                            "pl-5 leading-snug",
                                             active
                                               ? "font-medium text-primary"
                                               : linkIdle,
@@ -197,7 +203,7 @@ export function SidebarNav({
                                           </span>
                                           {subCount > 0 ? (
                                             <span
-                                              className="relative z-10 inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-card/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+                                              className={countPill}
                                               title={`${subCount} sub-post${subCount === 1 ? "" : "s"}`}
                                               aria-label={`${subCount} sub-post${subCount === 1 ? "" : "s"}`}
                                             >
@@ -225,7 +231,7 @@ export function SidebarNav({
             </AnimatePresence>
           </section>
         </div>
-      </ScrollArea>
+      </div>
     </nav>
   );
 }

@@ -201,7 +201,7 @@ function SubPostList({
             <div className="flex flex-wrap items-center gap-2">
               <Link
                 href={`/wiki/${subPost.slug}`}
-                className="font-medium text-heading hover:text-primary hover:underline"
+                className="font-medium text-heading no-underline transition-colors hover:text-primary"
               >
                 {subPost.title}
               </Link>
@@ -364,7 +364,10 @@ export function WikiArticleClient({
             aria-label="Breadcrumb"
             className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground"
           >
-            <Link href="/" className="hover:text-heading hover:underline">
+            <Link
+              href="/"
+              className="no-underline transition-colors hover:text-heading"
+            >
               Home
             </Link>
             <span aria-hidden="true">/</span>
@@ -372,7 +375,7 @@ export function WikiArticleClient({
               <>
                 <Link
                   href={`/wiki/${parentPage.slug}`}
-                  className="truncate hover:text-heading hover:underline"
+                  className="truncate no-underline transition-colors hover:text-heading"
                 >
                   {parentPage.title}
                 </Link>
@@ -382,7 +385,7 @@ export function WikiArticleClient({
               <>
                 <Link
                   href={`/#category-${categoryGroupKey(page.category)}`}
-                  className="hover:text-heading hover:underline"
+                  className="no-underline transition-colors hover:text-heading"
                 >
                   {categoryLabel(page.category)}
                 </Link>
@@ -845,7 +848,7 @@ export function WikiArticleClient({
                           heading.level === 3 ? "pl-6" : "pl-2.5",
                           active
                             ? "font-medium text-primary"
-                            : "text-muted-foreground hover:text-primary hover:underline",
+                            : "text-muted-foreground hover:text-primary",
                         )}
                       >
                         {heading.text}
@@ -874,7 +877,7 @@ export function WikiArticleClient({
                   <li key={related.slug}>
                     <Link
                       href={`/wiki/${related.slug}`}
-                      className="group block rounded-lg px-2 py-1.5 transition-colors hover:bg-secondary/60"
+                      className="group block rounded-lg px-2 py-1.5 no-underline transition-colors hover:bg-secondary/60"
                     >
                       <span className="flex items-start gap-1.5">
                         <span className="min-w-0 flex-1 text-sm font-medium leading-snug text-heading group-hover:text-primary">

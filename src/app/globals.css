@@ -93,7 +93,7 @@
   --ring: #214e3f;
 
   /* Sidebar */
-  --sidebar: #fff0cd;
+  --sidebar: #f8edd4;
   --sidebar-foreground: #233b30;
   --sidebar-primary: #214e3f;
   --sidebar-primary-foreground: #ffffff;
@@ -115,29 +115,29 @@
   color-scheme: dark;
 
   /* Surfaces */
-  --background: #0f1d18;
-  --foreground: #fff8df;
-  --heading: #fffaf0;
-  --card: #152821;
-  --card-foreground: #fff8df;
-  --popover: #1d352c;
+  --background: #0d1915;
+  --foreground: #ece6d2;
+  --heading: #fff8df;
+  --card: #13231d;
+  --card-foreground: #ece6d2;
+  --popover: #1a2f27;
   --popover-foreground: #fff8df;
 
   /* Primary ink */
   --primary: #60987e;
-  --primary-foreground: #0f1d18;
+  --primary-foreground: #0b1612;
 
   /* Chrome */
-  --secondary: #1d352c;
+  --secondary: #1a2f27;
   --secondary-foreground: #fff8df;
-  --muted: #1d352c;
-  --muted-foreground: #b5c7bc;
+  --muted: #1a2f27;
+  --muted-foreground: #9fb5a8;
 
   /* Accent + warm highlights */
   --accent: #60987e;
-  --accent-foreground: #0f1d18;
+  --accent-foreground: #0b1612;
   --brand: #60987e;
-  --brand-foreground: #0f1d18;
+  --brand-foreground: #0b1612;
   --brand-hover: #7bb195;
 
   --sage: #60987e;
@@ -152,26 +152,26 @@
   --destructive-foreground: #231412;
 
   /* Lines and focus */
-  --border: rgba(255, 248, 223, 0.14);
+  --border: rgba(255, 248, 223, 0.12);
   --input: rgba(255, 248, 223, 0.14);
   --ring: #60987e;
 
   /* Sidebar */
-  --sidebar: #152821;
-  --sidebar-foreground: #fff8df;
+  --sidebar: #101e19;
+  --sidebar-foreground: #ece6d2;
   --sidebar-primary: #60987e;
-  --sidebar-primary-foreground: #0f1d18;
-  --sidebar-accent: #1d352c;
+  --sidebar-primary-foreground: #0b1612;
+  --sidebar-accent: #1a2f27;
   --sidebar-accent-foreground: #fff8df;
-  --sidebar-border: rgba(255, 248, 223, 0.14);
+  --sidebar-border: rgba(255, 248, 223, 0.10);
   --sidebar-ring: #60987e;
 
   /* Prose and misc */
   --selection: rgb(96 152 126 / 0.32);
   --code-bg: #0b1512;
-  --code-border: rgba(255, 248, 223, 0.14);
+  --code-border: rgba(255, 248, 223, 0.12);
   --code-foreground: #fff8df;
-  --table-stripe: #152821;
+  --table-stripe: #13231d;
 }
 
 @layer base {
@@ -182,6 +182,10 @@
   html {
     scroll-behavior: smooth;
     -webkit-text-size-adjust: 100%;
+  }
+
+  a {
+    text-decoration: none;
   }
 
   body {
@@ -311,12 +315,16 @@
   color: var(--brand);
   text-decoration: underline;
   text-decoration-thickness: 1px;
-  text-underline-offset: 2px;
-  transition: color 120ms ease;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--primary) 40%, transparent);
+  transition:
+    color 120ms ease,
+    text-decoration-color 120ms ease;
 }
 
 .wiki-prose a:hover {
   color: var(--brand-hover);
+  text-decoration-color: var(--primary);
 }
 
 .wiki-prose h2.group\/heading,

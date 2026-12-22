@@ -292,3 +292,15 @@ Status: **complete** (`npm run typecheck`, `npm test` 88/88, and `npm run build`
 - `src/lib/qdrant.ts`: every Qdrant point payload now stores `embeddingModel` (the model actually used for that vector); added `reindexAllPagesInQdrant()` and `listStoredEmbeddingModels()`; `syncAllPagesToQdrant()` delegates to the reindex helper.
 - `src/app/api/health/route.ts`: once per process, compares stored payload `embeddingModel` values with `getEmbeddingModel()` and re-upserts all pages when they drift.
 - Added `POST /api/admin/reindex` (admin role required) returning `{ reindexed, embeddingModel }`.
+
+## Pass 4 — UI & CSS Polish Overhaul
+
+Status: **complete** (`npm run typecheck`, `npm test` 88/88, and `npm run build` all exit 0).
+
+- `src/app/globals.css`: added global `a { text-decoration: none; }` in `@layer base`; inline links are now underlined only inside `.wiki-prose` (3px offset, primary-tinted decoration that solidifies on hover). Upgraded `.dark` tokens to the sharp layered High-Contrast Forest palette (`#0d1915` canvas, `#13231d` cards, `#1a2f27` muted/popover, `#60987e` sage primary, `#ece6d2`/`#fff8df` text, translucent warm borders, `#101e19` sidebar) and aligned the light sidebar to `#f8edd4`.
+- `src/app/layout.tsx` + `src/components/ThemeProvider.tsx`: unset theme now defaults to warm parchment light mode (pre-paint script and provider state), while Light / Dark / System switching still persists via `hub-wiki-theme`.
+- `src/components/WikiShell.tsx` + `src/components/SidebarNav.tsx`: desktop sidebar is `w-[264px] shrink-0 overflow-x-hidden`; replaced Radix `ScrollArea` (display:table wrapper caused truncation/clipping) with a native `h-full w-full overflow-y-auto overflow-x-hidden` container. Every sidebar row uses `flex w-full min-w-0 items-center justify-between gap-2`, truncating title flex-1 span, and shrink-0 sub-post count pills.
+- `src/components/TopBar.tsx`: brand now uses `/valley-logo.png` (28px) with Georgia-serif "Valley of the Commons" + subtle "Wiki" pill; crisper search trigger, solid emerald "+ New post" button, refreshed theme toggle, and matching mobile sheet header.
+- `src/components/MainPageClient.tsx`: editorial gradient Hero Card with 44px logo emblem, event pill, serif title, two-sentence intro, and "+ New post" / "Browse Spaces" actions; two-column Quick-Start cards with polished interactive rows, 1-line subtitles and sub-post count pills; category filter pills (All + categories) above the directory; directory cards show title, 1-line summary, category/space badges, sub-post + related counts, and updated date; removed table link underlines.
+- Audited `WikiEditorClient.tsx`, `WikiArticleClient.tsx`, `RoomsManagerClient.tsx`, `DashboardClient.tsx` and `ui/button.tsx`: removed all stray `underline`/`hover:underline` classes outside `.wiki-prose` (breadcrumbs, TOC, sub-post links, related matches, parent banner, website link, button link variant) in favor of color transitions; polished card borders/surfaces while preserving all API contracts and interactive flows.
+

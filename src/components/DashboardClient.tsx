@@ -244,7 +244,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
 
       <section
         aria-labelledby="identity-heading"
-        className="overflow-hidden rounded-lg border border-border"
+        className="overflow-hidden rounded-xl border border-border bg-card shadow-sm"
       >
         <div className="flex items-center gap-3 border-b border-border bg-sidebar px-4 py-3">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-background text-sm font-semibold text-foreground ring-1 ring-border">
@@ -335,7 +335,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
                   href={website}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="break-all text-brand hover:underline"
+                  className="break-all text-brand no-underline transition-colors hover:text-primary"
                 >
                   {website}
                 </a>
@@ -349,7 +349,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
 
       <section
         aria-labelledby="signer-heading"
-        className="overflow-hidden rounded-lg border border-border"
+        className="overflow-hidden rounded-xl border border-border bg-card shadow-sm"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-sidebar px-4 py-3">
           <div>
@@ -419,7 +419,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
 
       <section
         aria-labelledby="passes-heading"
-        className="overflow-hidden rounded-lg border border-border"
+        className="overflow-hidden rounded-xl border border-border bg-card shadow-sm"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-sidebar px-4 py-3">
           <h2
@@ -499,7 +499,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
       <section
         id="export-panel"
         aria-labelledby="export-heading"
-        className="overflow-hidden rounded-lg border border-border"
+        className="overflow-hidden rounded-xl border border-border bg-card shadow-sm"
       >
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border bg-sidebar px-4 py-3">
           <div>

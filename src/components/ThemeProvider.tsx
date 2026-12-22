@@ -35,7 +35,7 @@ function readStoredTheme(): Theme {
   } catch {
     // Storage can be unavailable in private or restricted contexts.
   }
-  return "system";
+  return "light";
 }
 
 function systemPrefersDark(): boolean {
@@ -48,7 +48,7 @@ function applyThemeClass(isDark: boolean) {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>("system");
+  const [theme, setThemeState] = useState<Theme>("light");
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>("light");
 
   // Sync from localStorage and matchMedia after mount. The inline script in

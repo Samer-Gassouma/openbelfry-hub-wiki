@@ -1461,7 +1461,7 @@ export function WikiEditorClient({
                   <span className="text-muted-foreground">Adding sub-post under</span>
                   <Link
                     href={`/wiki/${parentSlug}`}
-                    className="min-w-0 truncate font-medium text-heading underline decoration-border underline-offset-4 hover:text-primary"
+                    className="min-w-0 truncate font-medium text-heading no-underline transition-colors hover:text-primary"
                   >
                     {parentTitle}
                   </Link>
@@ -1643,7 +1643,7 @@ export function WikiEditorClient({
                               href={`/wiki/${match.slug}`}
                               target="_blank"
                               rel="noreferrer"
-                              className="min-w-0 truncate text-sm font-medium text-heading hover:text-primary hover:underline"
+                              className="min-w-0 truncate text-sm font-medium text-heading no-underline transition-colors hover:text-primary"
                             >
                               {match.title}
                             </a>

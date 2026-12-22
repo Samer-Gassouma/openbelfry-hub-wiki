@@ -169,7 +169,7 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
         ) : null}
       </header>
 
-      <div className="mt-6 overflow-hidden rounded-lg border border-border">
+      <div className="mt-6 overflow-hidden rounded-xl border border-border bg-card shadow-sm">
         {rooms.length === 0 ? (
           <p className="p-6 text-center text-sm text-muted-foreground">
             No spaces have been added yet.
