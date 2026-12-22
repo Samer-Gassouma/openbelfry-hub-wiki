@@ -112,3 +112,31 @@ Status: **complete** (`npm run typecheck` and `npm run build` exit 0; 84/84 test
 - `npm run typecheck` → `tsc --noEmit` exits 0.
 - `npm run build` → Next.js 15.5.31 production build exits 0.
 - `npx vitest run` → 4 test files, 84 tests passing.
+
+## Milestone 3 — Docker, Docker Compose, Docs
+
+Status: **complete** (Docker build/start/verification handled by orchestrator).
+
+### Dockerfile
+
+- Rewritten as a multi-stage build on `node:22-bookworm-slim`:
+  - `deps` — installs `python3 make g++` (for `better-sqlite3` native build), runs `npm ci --no-audit --no-fund`.
+  - `prod-deps` — same toolchain, runs `npm ci --omit=dev --no-audit --no-fund`.
+  - `builder` — copies `node_modules` from `deps` and project files; accepts `ARG NEXT_PUBLIC_BELFRY_DOMAIN=valleyofthecommons.com`, `ARG NEXT_PUBLIC_APP_URL=http://127.0.0.1:8182`, `ARG NEXT_PUBLIC_BELFRY_DEMO_MODE=true`; runs `npm run build`.
+  - `runner` — installs `ffmpeg` and `curl` (`--no-install-recommends`, apt lists cleaned), creates `nodejs` group and `nextjs` user (uid/gid 1001), creates `/data` and `/data/uploads` owned by `nextjs:nodejs`, copies prod `node_modules`, `.next`, `package.json`, `package-lock.json`, `next.config.ts`, `tsconfig.json`; sets `DATA_DIR=/data`, `PORT=3000`, `HOSTNAME=0.0.0.0`; `USER nextjs`, `EXPOSE 3000`, `CMD ["npm", "start"]`.
+- `.dockerignore` ignores `node_modules`, `.next`, `.git`, `data`, `.env`, `.env.local`, `*.db`, `*.db-*`, plus coverage/logs/build artifacts and docs.
+
+### Docker Compose (`docker-compose.yml`)
+
+- `qdrant` — `qdrant/qdrant:v1.13.4`, container `openbelfry-hub-wiki-qdrant`, `restart: unless-stopped`, `qdrant_data:/qdrant/storage`, healthcheck using `bash` + `/dev/tcp/127.0.0.1/6333` issuing `GET /readyz` and checking for `200 OK`.
+- `hub-wiki` — built from `.`, container `openbelfry-hub-wiki`, `restart: unless-stopped`, port `8182:3000`, `depends_on: qdrant (condition: service_healthy)`, `wiki_data:/data`, env: `DATA_DIR=/data`, `QDRANT_URL=http://qdrant:6333`, `BELFRY_ORIGIN=https://belfry.valleyofthecommons.com`, `NEXT_PUBLIC_BELFRY_DOMAIN=valleyofthecommons.com`, `NEXT_PUBLIC_APP_URL=http://127.0.0.1:8182`, `NEXT_PUBLIC_BELFRY_DEMO_MODE=true`, `SESSION_SECRET=openbelfry-hub-wiki-local-dev-secret-change-in-prod-32bytes`, `GEMINI_API_KEY=`; healthcheck `curl -fsS http://127.0.0.1:3000/api/health || exit 1`.
+- Named volumes: `wiki_data`, `qdrant_data`.
+
+### Docs
+
+- `.env.example` updated with Docker Compose vs local dev notes, `BELFRY_ORIGIN` local override (`http://127.0.0.1:8180`), `GEMINI_API_KEY` behavior, `DATA_DIR`, `QDRANT_URL`.
+- `README.md` rewritten concisely: feature overview, Docker Compose quickstart (`docker compose up --build -d`, app on `:8182`, `/api/health`), switching `BELFRY_ORIGIN` to local Belfry, enabling `GEMINI_API_KEY` for live Walk-and-Talk analysis and Gemini embeddings, optional `.glb` 3D scan upload, local dev workflow, env table, API routes, project structure.
+
+### Not performed here
+
+- `docker compose` build/start and `git commit` intentionally left to the orchestrator.

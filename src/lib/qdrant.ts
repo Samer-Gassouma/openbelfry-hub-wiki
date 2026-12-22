@@ -198,7 +198,8 @@ export async function ensureQdrantCollections(): Promise<void> {
         vectors: { size: EMBEDDING_DIMENSION, distance: "Cosine" },
       }),
     });
-    if (!created.ok) {
+    // 409 means another concurrent startup request already created the collection.
+    if (!created.ok && created.status !== 409) {
       const body = await created.text().catch(() => "");
       throw new Error(
         `Failed to create Qdrant collection ${collection}: HTTP ${created.status} ${body}`,
