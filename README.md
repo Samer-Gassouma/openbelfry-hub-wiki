@@ -21,27 +21,62 @@ The shared community wiki for **Valley of the Commons** at Commons Hub, Austria 
 **Prerequisites:** Docker Engine with the Compose plugin.
 
 ```bash
-cp .env.example .env    # optional; Compose already sets the env below
+cp .env.example .env
+# Set SESSION_SECRET in .env — required by Compose:
+#   openssl rand -hex 32
 docker compose up --build -d
 ```
 
-- App: **http://127.0.0.1:8182**
+- App: **http://127.0.0.1:8182** (bound to localhost only)
 - API health (SQLite + Qdrant): **http://127.0.0.1:8182/api/health**
 - Containers: `openbelfry-hub-wiki` and `openbelfry-hub-wiki-qdrant`
 - Data persists in the named volumes `wiki_data` (`/data`) and `qdrant_data`.
 
-The compose stack runs with `NEXT_PUBLIC_BELFRY_DEMO_MODE=true`, so the **Sign in with Belfry** menu in the top bar offers compact **Local demo** options (`Member` / `Host` / `Admin`) for exploring without a Belfry account. Use `docker compose logs -f hub-wiki` to follow startup and `docker compose down` to stop.
+`NEXT_PUBLIC_BELFRY_DEMO_MODE` defaults to `false`. To explore the app without a Belfry account, set it to `true` in `.env` and rebuild — the **Sign in with Belfry** menu then offers compact **Local demo** options (`Member` / `Host` / `Admin`). Use `docker compose logs -f hub-wiki` to follow startup and `docker compose down` to stop.
 
 ### Sign in with a local Belfry
 
-By default the stack authenticates against `https://belfry.valleyofthecommons.com`. To use a Belfry running locally (e.g. OpenBelfry on port 8180), edit `docker-compose.yml`:
+By default the stack authenticates against `https://belfry.valleyofthecommons.com`. To use a Belfry running locally (e.g. OpenBelfry on port 8180), set in `.env`:
 
-```yaml
-environment:
-  BELFRY_ORIGIN: http://127.0.0.1:8180
+```bash
+BELFRY_ORIGIN=http://127.0.0.1:8180
 ```
 
-`NEXT_PUBLIC_APP_URL` (`http://127.0.0.1:8182`) is baked into the image at build time and must match the redirect URI registered with Belfry (`<origin>/api/auth/callback`). If you change it or other `NEXT_PUBLIC_*` values, rebuild with `docker compose up --build -d`. For a production deployment, also replace `SESSION_SECRET` with `openssl rand -hex 32`.
+`NEXT_PUBLIC_APP_URL` is baked into the image at build time and must match the redirect URI registered with Belfry (`<origin>/api/auth/callback`). If you change it or other `NEXT_PUBLIC_*` values in `.env`, rebuild with `docker compose up --build -d`.
+
+## Production deployment
+
+1. **Configure environment** — copy the example and fill in the required values:
+
+   ```bash
+   cp .env.example .env
+   openssl rand -hex 32    # paste into SESSION_SECRET
+   ```
+
+   In `.env`, set:
+   - `SESSION_SECRET` — required; a random 32-byte hex secret (`openssl rand -hex 32`).
+   - `NEXT_PUBLIC_APP_URL` — your production HTTPS origin (e.g. `https://wiki.valleyofthecommons.com`). It must match the Belfry OAuth `redirect_uri` (`<origin>/api/auth/callback`).
+   - `NEXT_PUBLIC_BELFRY_DEMO_MODE=false` — disable demo sessions.
+   - `BELFRY_CLIENT_ID` — OAuth client id registered with Belfry.
+   - Optional: `GEMINI_API_KEY`, `GROQ_API_KEY` to enable Gemini embeddings/media analysis and Groq Whisper STT.
+
+2. **Build and start**:
+
+   ```bash
+   docker compose up --build -d
+   ```
+
+   The app binds to `127.0.0.1:8182:3000` only — it is not exposed publicly by the container.
+
+3. **Reverse proxy** — place **nginx + Cloudflare Tunnel** in front of `127.0.0.1:8182` for TLS and public access, forwarding to `http://127.0.0.1:8182`.
+
+4. **Backups** — schedule a daily cron job that copies the SQLite database out of the `wiki_data` volume (mounted at `/data` in the `hub-wiki` container):
+
+   ```cron
+   15 3 * * * docker exec openbelfry-hub-wiki sqlite3 /data/wiki.db ".backup '/data/backup-wiki.db'" && docker cp openbelfry-hub-wiki:/data/backup-wiki.db /srv/backups/wiki-$(date +\%F).db
+   ```
+
+   Adjust the database filename (if different) and backup destination to your host layout; prune old backups as needed.
 
 ### Optional Gemini embeddings
 
@@ -83,10 +118,11 @@ npm run build && npm start
 | `NEXT_PUBLIC_BELFRY_DOMAIN` | `valleyofthecommons.com` | Community domain for `/.well-known/belfry.json` discovery. |
 | `NEXT_PUBLIC_APP_URL` | `http://127.0.0.1:8182` | Public app origin; baked at build time. Must match Belfry `redirect_uri`. |
 | `BELFRY_ORIGIN` | `https://belfry.valleyofthecommons.com` | Explicit Belfry origin; use `http://127.0.0.1:8180` for local OpenBelfry. |
-| `NEXT_PUBLIC_BELFRY_DEMO_MODE` | `true` | Enables compact Local demo sign-in options; baked at build time. |
+| `BELFRY_ISSUER_URL` | empty | Optional OIDC issuer URL override for Belfry discovery. |
+| `NEXT_PUBLIC_BELFRY_DEMO_MODE` | `false` | Enables compact Local demo sign-in options when `true`; baked at build time. |
 | `BELFRY_CLIENT_ID` | `openbelfry-hub-wiki` | OAuth client id (defaults in code if unset). |
 | `BELFRY_API_URL` | — | Optional override for the Belfry API base. |
-| `SESSION_SECRET` | dev secret in compose | HMAC key for signed session cookies (`openssl rand -hex 32` in prod). |
+| `SESSION_SECRET` | required (no default) | HMAC key for signed session cookies (`openssl rand -hex 32`). |
 | `DATA_DIR` | `/data` | SQLite DB and uploads directory. |
 | `QDRANT_URL` | `http://qdrant:6333` | Qdrant HTTP endpoint. |
 | `GEMINI_API_KEY` | empty | Enables Gemini embeddings and media analysis; empty uses local fallbacks. |

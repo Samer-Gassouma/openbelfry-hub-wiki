@@ -55,10 +55,14 @@ services:
   hub-wiki:
     build:
       context: .
+      args:
+        NEXT_PUBLIC_BELFRY_DOMAIN: ${NEXT_PUBLIC_BELFRY_DOMAIN:-valleyofthecommons.com}
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://127.0.0.1:8182}
+        NEXT_PUBLIC_BELFRY_DEMO_MODE: ${NEXT_PUBLIC_BELFRY_DEMO_MODE:-false}
     container_name: openbelfry-hub-wiki
     restart: unless-stopped
     ports:
-      - "8182:3000"
+      - "127.0.0.1:8182:3000"
     depends_on:
       qdrant:
         condition: service_healthy
@@ -68,11 +72,13 @@ services:
       DATA_DIR: /data
       QDRANT_URL: http://qdrant:6333
       VOICE_ENGINE_URL: http://voice-engine:8001
-      BELFRY_ORIGIN: https://belfry.valleyofthecommons.com
-      NEXT_PUBLIC_BELFRY_DOMAIN: valleyofthecommons.com
-      NEXT_PUBLIC_APP_URL: http://127.0.0.1:8182
-      NEXT_PUBLIC_BELFRY_DEMO_MODE: "true"
-      SESSION_SECRET: openbelfry-hub-wiki-local-dev-secret-change-in-prod-32bytes
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env (e.g. openssl rand -hex 32)}
+      NEXT_PUBLIC_BELFRY_DEMO_MODE: ${NEXT_PUBLIC_BELFRY_DEMO_MODE:-false}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://127.0.0.1:8182}
+      NEXT_PUBLIC_BELFRY_DOMAIN: ${NEXT_PUBLIC_BELFRY_DOMAIN:-valleyofthecommons.com}
+      BELFRY_ORIGIN: ${BELFRY_ORIGIN:-https://belfry.valleyofthecommons.com}
+      BELFRY_CLIENT_ID: ${BELFRY_CLIENT_ID:-openbelfry-hub-wiki}
+      BELFRY_ISSUER_URL: ${BELFRY_ISSUER_URL:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
