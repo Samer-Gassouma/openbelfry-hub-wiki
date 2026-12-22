@@ -304,3 +304,11 @@ Status: **complete** (`npm run typecheck`, `npm test` 88/88, and `npm run build`
 - `src/components/MainPageClient.tsx`: editorial gradient Hero Card with 44px logo emblem, event pill, serif title, two-sentence intro, and "+ New post" / "Browse Spaces" actions; two-column Quick-Start cards with polished interactive rows, 1-line subtitles and sub-post count pills; category filter pills (All + categories) above the directory; directory cards show title, 1-line summary, category/space badges, sub-post + related counts, and updated date; removed table link underlines.
 - Audited `WikiEditorClient.tsx`, `WikiArticleClient.tsx`, `RoomsManagerClient.tsx`, `DashboardClient.tsx` and `ui/button.tsx`: removed all stray `underline`/`hover:underline` classes outside `.wiki-prose` (breadcrumbs, TOC, sub-post links, related matches, parent banner, website link, button link variant) in favor of color transitions; polished card borders/surfaces while preserving all API contracts and interactive flows.
 
+
+## Pass 5 — Sticky Sidebar Fix
+
+Status: **complete** (`npm run typecheck`, `npm test` 88/88, `npm run build` pass).
+
+- `src/components/WikiShell.tsx`: `<aside>` is now the sticky element (`sticky top-14 hidden h-[calc(100vh-3.5rem)] w-[264px] shrink-0 self-start overflow-hidden border-r border-sidebar-border bg-sidebar lg:block`); inner wrapper simplified to `h-full min-w-0` (removed nested sticky that was trapped by `overflow-x-hidden`).
+- `src/components/TopBar.tsx`: header raised to `sticky top-0 z-40`.
+- Verified no overflow-hidden ancestors in WikiShell wrappers, `layout.tsx`, or `globals.css` html/body.

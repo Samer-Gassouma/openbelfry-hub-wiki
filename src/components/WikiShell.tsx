@@ -18,8 +18,8 @@ export function WikiShell({ rooms, pages, children }: WikiShellProps) {
     <div className="flex min-h-screen flex-col bg-background">
       <TopBar rooms={rooms} pages={pages} />
       <div className="mx-auto flex w-full max-w-[1440px] flex-1">
-        <aside className="hidden w-[264px] shrink-0 overflow-x-hidden border-r border-sidebar-border bg-sidebar lg:block">
-          <div className="sticky top-14 h-[calc(100vh-3.5rem)] min-w-0">
+        <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-[264px] shrink-0 self-start overflow-hidden border-r border-sidebar-border bg-sidebar lg:block">
+          <div className="h-full min-w-0">
             <SidebarNav pages={pages} rooms={rooms} />
           </div>
         </aside>
