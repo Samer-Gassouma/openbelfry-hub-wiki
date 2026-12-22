@@ -441,3 +441,30 @@ Status: **complete** (`npm run typecheck`, `npm run lint`, `npm test` 145/145 ac
 - `tests/chat-grounding.test.ts`: added voice-mode prompt assertions plus Groq primary, Groq 429 → Gemini fallback, and Groq failure → keyword fallback route tests (verifying request payload, headers, model, and no key echo).
 - `tests/voice-api.test.ts`: added TTS `audio/mpeg` + `X-TTS-Provider: edge-tts` passthrough and default `audio/wav` tests.
 - `npm run typecheck` → exits 0; `npm run lint` → exits 0; `npm test` → 7 test files, 145 tests passing; `npm run build` → exits 0; `python3 -m py_compile voice-engine/app.py` → exits 0.
+
+## Pass 11 — Live Belfry Events API Grounding
+
+Status: **complete** (`npm run typecheck`, `npm run lint`, `npm test` 159/159 across 8 files, and `npm run build` all exit 0). Git commit left to the orchestrator.
+
+### Live Belfry events module
+
+- `src/lib/belfry-events.ts` (new):
+  - `LiveBelfryEvent` type normalized from the real snake_case payload (`d`, `link`, `url`, `title`, `description`, `all_day`, `start`, `end`, `tz`, `location`, `online`, `status`, `website`, plus `going`/`going_count`/`attendees`, `hosts`/`hosted_by`, `tickets`) into `{ id, title, description, start, end, tz, allDay, location, online, status, url, website, goingCount, hosts, ticketsSummary }` with defensive handling for missing/odd values; ticket prices summarized as e.g. `Standard — 390 EUR`.
+  - Default URL `BELFRY_EVENTS_URL?.trim() || "https://belfry.valleyofthecommons.com/api/v1/events"`, in-memory TTL cache (default `120_000` ms, overridable via `BELFRY_EVENTS_CACHE_TTL_MS`), exported `clearBelfryEventsCache()`.
+  - `getLiveBelfryEvents()` fetches with `AbortSignal.timeout(3_000)` and `Accept: application/json`, never throws, and returns the last cached events on failure/timeout (stale-while-error) or `[]`.
+  - `formatLiveEventsKnowledgeText(events)` emits a concise `Live Events from Belfry (valleyofthecommons.com/events)` section with dates, location/online, status, description excerpt, going count, hosts, ticket info, and exact event URL; `""` when empty.
+  - `getLiveEventSources(events)` returns deduped `{ kind: "website", title, url }` sources using each event URL or the `https://valleyofthecommons.com/events` fallback.
+
+### Chat grounding & route wiring
+
+- `src/lib/chat-grounding.ts`:
+  - `buildGroundedSystemPrompt(websiteText, wikiPages, mode = "text", liveEventsText = "")` injects the live events section right after website facts and adds strict live-event rules plus the new `citedUrls: string[]` JSON schema field (refusal includes `citedUrls: []`).
+  - `parseAndValidateChatResponse(rawText, accessiblePages, liveEventSources = [])` validates `citedUrls` against the live event allowlist (from `getLiveEventSources`), drops unknown/duplicate URLs, accepts a grounded answer citing only a live event URL, and keeps strict refusal rules.
+  - `buildFallbackChatResponse(question, websiteText, accessiblePages, liveEvents = [])` matches live event titles/locations by keyword, summarizes matching events, and returns their event URL sources.
+  - Existing call signatures remain backward-compatible via optional trailing parameters.
+- `src/app/api/chat/route.ts`: fetches `getLiveBelfryEvents()` in parallel with page retrieval, passes formatted live events text and event source allowlist to Groq/Gemini prompt construction and response validation, and passes live events into the keyword fallback path.
+
+### Tests & verification
+
+- `tests/belfry-events.test.ts` (new, 14 tests): snake_case parsing + odd/missing fields, custom URL, malformed/non-OK payloads, TTL caching + expiry, stale-on-error, `AbortSignal.timeout(3000)` timeout resilience, cache clearing, knowledge text/source formatting, prompt placement + `citedUrls` schema, live-event citation validation (live-only valid, unknown/duplicate dropped, refusal), fallback title/location matching, and `POST /api/chat` live-feed integration.
+- `npm run typecheck` → exits 0; `npm run lint` → exits 0; `npm test` → 8 test files, 159 tests passing; `npm run build` → exits 0.

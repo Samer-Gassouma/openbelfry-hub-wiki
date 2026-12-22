@@ -2,6 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { errorJson, getRequestAuth, NO_STORE, readJsonObject } from "@/lib/api-helpers";
 import {
+  formatLiveEventsKnowledgeText,
+  getLiveBelfryEvents,
+  getLiveEventSources,
+  type LiveBelfryEvent,
+  type LiveEventSource,
+} from "@/lib/belfry-events";
+import {
   buildFallbackChatResponse,
   buildGroundedSystemPrompt,
   buildRetrievalQuery,
@@ -201,6 +208,7 @@ async function answerWithGroq(
   question: string,
   history: ChatHistoryItem[],
   retrievedPages: WikiPage[],
+  liveEventSources: LiveEventSource[],
 ): Promise<GroundedChatResult> {
   const messages = [
     { role: "system", content: systemPrompt },
@@ -232,7 +240,7 @@ async function answerWithGroq(
   if (typeof rawText !== "string" || !rawText.trim()) {
     throw new Error("Groq chat returned no content.");
   }
-  return parseAndValidateChatResponse(rawText, retrievedPages);
+  return parseAndValidateChatResponse(rawText, retrievedPages, liveEventSources);
 }
 
 async function answerWithGemini(
@@ -241,11 +249,14 @@ async function answerWithGemini(
   history: ChatHistoryItem[],
   retrievedPages: WikiPage[],
   mode: ChatMode,
+  liveEventsText: string,
+  liveEventSources: LiveEventSource[],
 ): Promise<GroundedChatResult> {
   const systemPrompt = buildGroundedSystemPrompt(
     getWebsiteKnowledgeText(),
     retrievedPages,
     mode,
+    liveEventsText,
   );
   const historyContents = history.map((item) => ({
     role: item.role === "assistant" ? "model" : "user",
@@ -285,16 +296,22 @@ async function answerWithGemini(
   if (!rawText.trim()) {
     throw new Error("Gemini returned no content.");
   }
-  return parseAndValidateChatResponse(rawText, retrievedPages);
+  return parseAndValidateChatResponse(rawText, retrievedPages, liveEventSources);
 }
 
 function fallbackBody(
   question: string,
   websiteText: string,
   accessiblePages: WikiPage[],
+  liveEvents: LiveBelfryEvent[],
   transcript: string | undefined,
 ): ChatResponseBody {
-  const fallback = buildFallbackChatResponse(question, websiteText, accessiblePages);
+  const fallback = buildFallbackChatResponse(
+    question,
+    websiteText,
+    accessiblePages,
+    liveEvents,
+  );
   const sources: ChatSource[] = fallback.sources;
   return {
     answer: fallback.answer,
@@ -360,19 +377,30 @@ export async function POST(request: NextRequest) {
   // Enrich retrieval for short/pronoun follow-ups using sanitized history,
   // while the answer itself stays strictly grounded in retrieved pages.
   const retrievalQuery = buildRetrievalQuery(question, history);
-  const retrievedPages = await retrievePages(retrievalQuery, accessiblePages);
+  const [retrievedPages, liveEvents] = await Promise.all([
+    retrievePages(retrievalQuery, accessiblePages),
+    getLiveBelfryEvents(),
+  ]);
   const websiteText = getWebsiteKnowledgeText();
+  const liveEventsText = formatLiveEventsKnowledgeText(liveEvents);
+  const liveEventSources = getLiveEventSources(liveEvents);
 
   const groqKey = process.env.GROQ_API_KEY?.trim();
   if (groqKey) {
     try {
-      const systemPrompt = buildGroundedSystemPrompt(websiteText, retrievedPages, mode);
+      const systemPrompt = buildGroundedSystemPrompt(
+        websiteText,
+        retrievedPages,
+        mode,
+        liveEventsText,
+      );
       const result = await answerWithGroq(
         groqKey,
         systemPrompt,
         question,
         history,
         retrievedPages,
+        liveEventSources,
       );
       const body: ChatResponseBody = {
         ...result,
@@ -388,7 +416,7 @@ export async function POST(request: NextRequest) {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   if (!geminiKey) {
     return NextResponse.json(
-      fallbackBody(retrievalQuery, websiteText, accessiblePages, transcript),
+      fallbackBody(retrievalQuery, websiteText, accessiblePages, liveEvents, transcript),
       { status: 200, headers: NO_STORE },
     );
   }
@@ -400,6 +428,8 @@ export async function POST(request: NextRequest) {
       history,
       retrievedPages,
       mode,
+      liveEventsText,
+      liveEventSources,
     );
     const body: ChatResponseBody = {
       ...result,
@@ -409,7 +439,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(body, { status: 200, headers: NO_STORE });
   } catch {
     return NextResponse.json(
-      fallbackBody(retrievalQuery, websiteText, accessiblePages, transcript),
+      fallbackBody(retrievalQuery, websiteText, accessiblePages, liveEvents, transcript),
       { status: 200, headers: NO_STORE },
     );
   }

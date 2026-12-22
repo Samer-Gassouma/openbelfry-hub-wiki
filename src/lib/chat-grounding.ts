@@ -1,3 +1,7 @@
+import {
+  getLiveEventSources,
+  type LiveBelfryEvent,
+} from "./belfry-events";
 import type { WikiPage } from "./db";
 import { WEBSITE_SOURCE } from "./website-knowledge";
 
@@ -136,7 +140,21 @@ export function buildGroundedSystemPrompt(
   websiteText: string,
   wikiPages: WikiPage[],
   mode: ChatMode = "text",
+  liveEventsText = "",
 ): string {
+  const liveEventsContext = liveEventsText.trim();
+  const hasLiveEvents = liveEventsContext.length > 0;
+  const liveEventRules = hasLiveEvents
+    ? `- You may answer questions about upcoming or live events strictly from the LIVE EVENTS FROM BELFRY feed below. Never use outside knowledge for events.
+- Cite each live event you use by its exact event URL from the LIVE EVENTS FROM BELFRY feed in citedUrls. Never invent or guess an event URL, and only cite URLs listed in that feed.
+`
+    : "";
+  const liveEventsSection = hasLiveEvents
+    ? `
+
+=== LIVE EVENTS FROM BELFRY (live feed) ===
+${liveEventsContext}`
+    : "";
   const wikiContext =
     wikiPages.length > 0
       ? wikiPages.map((page, index) => formatWikiPostContext(page, index)).join("\n\n")
@@ -164,12 +182,12 @@ VOICE MODE INSTRUCTIONS:
   return `You are the grounded guide for the Valley of the Commons Wiki. You answer questions in clear, natural English.
 
 STRICT GROUNDING RULES:
-- Answer strictly and exclusively from the OFFICIAL WEBSITE FACTS and the WIKI POSTS provided below.
+- Answer strictly and exclusively from the OFFICIAL WEBSITE FACTS${hasLiveEvents ? ", the LIVE EVENTS FROM BELFRY feed," : ""} and the WIKI POSTS provided below.
 - Never use outside knowledge. Never invent addresses, prices, schedules, names, rules, links, or facts.
-- If ANY part of the user's question is not covered by the provided website facts or wiki posts — including general trivia, external news, sports, prices/addresses/schedules not stated in the sources, or unrelated coding/advice — you MUST refuse.
+- If ANY part of the user's question is not covered by the provided website facts${hasLiveEvents ? ", live events feed," : ""} or wiki posts — including general trivia, external news, sports, prices/addresses/schedules not stated in the sources, or unrelated coding/advice — you MUST refuse.
 - You may cite a wiki post only by its exact slug from the list of available wiki post slugs below. Never invent or guess a slug, and never cite a wiki post that was not provided.
 - Set citedWebsite to true only when the answer draws on the OFFICIAL WEBSITE FACTS. Set citedSlugs to the exact slugs of the wiki posts the answer draws on.
-- When you refuse, respond with grounded: false, citedSlugs: [], citedWebsite: false, and answer exactly equal to:
+${liveEventRules}- When you refuse, respond with grounded: false, citedSlugs: [], citedWebsite: false, citedUrls: [], and answer exactly equal to:
 "${REFUSAL_MESSAGE}"
 ${answerGuidance}
 ${voiceInstructions}
@@ -178,11 +196,12 @@ Respond with ONLY a strict JSON object (no markdown code fences, no commentary) 
   "answer": string,
   "grounded": boolean,
   "citedSlugs": string[],
-  "citedWebsite": boolean
+  "citedWebsite": boolean,
+  "citedUrls": string[]
 }
 
 === OFFICIAL WEBSITE FACTS (${WEBSITE_SOURCE.url}) ===
-${websiteText.trim() || "(No website facts are available.)"}
+${websiteText.trim() || "(No website facts are available.)"}${liveEventsSection}
 
 === WIKI POSTS (${wikiPages.length} provided) ===
 ${wikiContext}
@@ -264,6 +283,7 @@ const STRICT_REFUSAL: GroundedChatResult = {
 export function parseAndValidateChatResponse(
   rawText: string,
   accessiblePages: WikiPage[],
+  liveEventSources: ReadonlyArray<{ title?: string; url?: string }> = [],
 ): GroundedChatResult {
   if (typeof rawText !== "string" || !rawText.trim()) {
     return { ...STRICT_REFUSAL, sources: [] };
@@ -305,8 +325,31 @@ export function parseAndValidateChatResponse(
     });
   }
 
+  const allowedLiveByUrl = new Map<string, string>();
+  for (const source of liveEventSources) {
+    if (!source || typeof source !== "object") continue;
+    const url = typeof source.url === "string" ? source.url.trim() : "";
+    const title =
+      typeof source.title === "string" && source.title.trim()
+        ? source.title.trim()
+        : "Belfry event";
+    if (url && !allowedLiveByUrl.has(url)) allowedLiveByUrl.set(url, title);
+  }
+  const citedUrlsRaw = Array.isArray(parsed.citedUrls) ? parsed.citedUrls : [];
+  const liveSources: ChatSource[] = [];
+  const seenLiveUrls = new Set<string>();
+  for (const value of citedUrlsRaw) {
+    if (typeof value !== "string") continue;
+    const url = value.trim();
+    if (!url || seenLiveUrls.has(url)) continue;
+    const title = allowedLiveByUrl.get(url);
+    if (!title) continue; // Unknown or hallucinated event URLs are dropped.
+    seenLiveUrls.add(url);
+    liveSources.push({ title, url, kind: "website" });
+  }
+
   const citedWebsite = parsed.citedWebsite === true;
-  if (wikiSources.length === 0 && !citedWebsite) {
+  if (wikiSources.length === 0 && !citedWebsite && liveSources.length === 0) {
     return { ...STRICT_REFUSAL, sources: [] };
   }
 
@@ -318,6 +361,7 @@ export function parseAndValidateChatResponse(
       kind: "website",
     });
   }
+  sources.push(...liveSources);
 
   return { answer, grounded: true, sources };
 }
@@ -432,19 +476,69 @@ function wikiExcerpt(page: WikiPage): string {
   return body.length > 220 ? `${body.slice(0, 217)}...` : body;
 }
 
+interface LiveEventKeywordScore {
+  event: LiveBelfryEvent;
+  score: number;
+}
+
+function scoreLiveEvents(
+  questionTokens: string[],
+  events: LiveBelfryEvent[],
+): LiveEventKeywordScore[] {
+  if (questionTokens.length === 0 || events.length === 0) return [];
+  const queryTokens = Array.from(new Set(questionTokens));
+  const scored: LiveEventKeywordScore[] = [];
+  for (const event of events) {
+    const titleTokens = new Set(tokenize(event.title));
+    const locationTokens = new Set(tokenize(event.location));
+    let score = 0;
+    for (const token of queryTokens) {
+      if (titleTokens.has(token)) score += 3;
+      else if (locationTokens.has(token)) score += 2;
+    }
+    if (score > 0) scored.push({ event, score });
+  }
+  return scored.sort(
+    (a, b) => b.score - a.score || a.event.title.localeCompare(b.event.title),
+  );
+}
+
+function liveEventFallbackSummary(event: LiveBelfryEvent): string {
+  const dateParts = [event.start, event.end && event.end !== event.start ? event.end : ""]
+    .filter(Boolean)
+    .join(" – ");
+  const details: string[] = [];
+  if (dateParts) details.push(dateParts);
+  if (event.allDay) details.push("all day");
+  if (event.location) details.push(`at ${event.location}`);
+  else if (event.online) details.push("online");
+  if (event.status) details.push(`(${event.status})`);
+  const description = event.description.trim().replace(/\s+/g, " ");
+  const excerptText =
+    description.length > 200 ? `${description.slice(0, 197)}...` : description;
+  const ticketText = event.ticketsSummary ? ` Tickets: ${event.ticketsSummary}.` : "";
+  return `${event.title}${details.length > 0 ? ` — ${details.join(", ")}` : ""}.${excerptText ? ` ${excerptText}` : ""}${ticketText}`;
+}
+
 /**
  * Honest keyword-overlap fallback used when GEMINI_API_KEY is missing or the
  * Gemini request fails. Returns a short grounded summary when there is clear
- * overlap with the accessible wiki pages or website facts, and refuses otherwise.
+ * overlap with the accessible wiki pages, website facts, or live events, and
+ * refuses otherwise.
  */
 export function buildFallbackChatResponse(
   question: string,
   websiteText: string,
   accessiblePages: WikiPage[],
+  liveEvents: LiveBelfryEvent[] = [],
 ): GroundedChatResult {
   const questionTokens = tokenize(question);
 
   const wikiMatches = scoreWikiPages(questionTokens, accessiblePages)
+    .filter((match) => match.score >= 2)
+    .slice(0, 2);
+
+  const eventMatches = scoreLiveEvents(questionTokens, liveEvents)
     .filter((match) => match.score >= 2)
     .slice(0, 2);
 
@@ -456,11 +550,16 @@ export function buildFallbackChatResponse(
     matchedWebsiteTokens.length >= 2 ||
     matchedWebsiteTokens.some((token) => DISTINCTIVE_WEBSITE_TOKENS.has(token));
 
-  if (wikiMatches.length === 0 && !websiteMatched) {
+  if (wikiMatches.length === 0 && !websiteMatched && eventMatches.length === 0) {
     return { answer: REFUSAL_MESSAGE, grounded: false, sources: [] };
   }
 
   const parts: string[] = [];
+  if (eventMatches.length > 0) {
+    const summaries = eventMatches.map((match) => liveEventFallbackSummary(match.event));
+    parts.push(`Upcoming events from Belfry: ${summaries.join(" ")}`);
+  }
+
   if (websiteMatched) {
     parts.push(
       `Valley of the Commons (${WEBSITE_SOURCE.edition}) runs ${WEBSITE_SOURCE.dates} at ${WEBSITE_SOURCE.location}.`,
@@ -512,6 +611,12 @@ export function buildFallbackChatResponse(
       url: "https://valleyofthecommons.com/",
       kind: "website",
     });
+  }
+  for (const source of getLiveEventSources(
+    eventMatches.map((match) => match.event),
+  )) {
+    if (sources.some((existing) => existing.url === source.url)) continue;
+    sources.push(source);
   }
 
   return { answer: parts.join(" "), grounded: true, sources };
