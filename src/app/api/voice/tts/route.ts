@@ -10,8 +10,9 @@ const VOICE_ENGINE_TIMEOUT_MS = 25_000;
 
 /**
  * POST /api/voice/tts — accepts JSON `{ text }`, cleans markdown for speech,
- * and proxies synthesis to the voice engine (Edge-TTS MP3 primary, local
- * Piper WAV fallback), passing through Content-Type and X-TTS-Provider.
+ * and proxies synthesis to the voice engine (local preloaded Piper WAV primary;
+ * Edge-TTS MP3 only as an env opt-in fallback), passing through Content-Type
+ * and X-TTS-Provider. Clients split replies into short chunks for streaming.
  */
 export async function POST(request: NextRequest) {
   const body = await readJsonObject(request);
@@ -28,12 +29,17 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    // Abort upstream synthesis as soon as the client interrupts playback.
+    const signal = AbortSignal.any([
+      request.signal,
+      AbortSignal.timeout(VOICE_ENGINE_TIMEOUT_MS),
+    ]);
     const response = await fetch(`${getVoiceEngineUrl()}/tts`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: cleaned }),
       cache: "no-store",
-      signal: AbortSignal.timeout(VOICE_ENGINE_TIMEOUT_MS),
+      signal,
     });
     if (!response.ok) {
       throw new Error(`voice-engine TTS failed: HTTP ${response.status}`);

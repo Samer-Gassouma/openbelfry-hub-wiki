@@ -1,11 +1,17 @@
+import fs from "node:fs";
+import path from "node:path";
+
 import { NextRequest } from "next/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { POST as sttPost } from "@/app/api/voice/stt/route";
 import { POST as ttsPost } from "@/app/api/voice/tts/route";
 import {
+  FIRST_TTS_CHUNK_MAX_CHARS,
   getVoiceEngineUrl,
   MAX_TTS_CHARS,
+  NEXT_TTS_CHUNK_MAX_CHARS,
+  splitTextForStreamingTts,
   stripMarkdownForSpeech,
 } from "@/lib/voice-utils";
 
@@ -70,6 +76,64 @@ describe("getVoiceEngineUrl", () => {
   });
 });
 
+describe("splitTextForStreamingTts", () => {
+  it("returns an empty array for empty or markdown-only input", () => {
+    expect(splitTextForStreamingTts("   ")).toEqual([]);
+    expect(splitTextForStreamingTts("```js\nconst hidden = true;\n```")).toEqual([]);
+  });
+
+  it("cleans markdown and keeps a short reply as a single chunk", () => {
+    expect(splitTextForStreamingTts("## Hi **there**")).toEqual(["Hi there"]);
+  });
+
+  it("keeps the first chunk at a sentence boundary and later chunks within limits", () => {
+    const firstSentence =
+      "The Valley of the Commons runs from 4 July to 5 September 2027 at Commons Hub in Austria.";
+    const reply = [
+      firstSentence,
+      "It brings together thinkers, builders, artists and neighbours for nine themed weeks.",
+      "Each week explores a different idea, from commoning to shared tools and collective dreaming across the valley.",
+      "Visitors can join for a single week or stay for the whole summer season.",
+    ].join(" ");
+    const chunks = splitTextForStreamingTts(reply);
+
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks[0]).toBe(firstSentence);
+    expect(chunks[0]?.length ?? 0).toBeLessThanOrEqual(FIRST_TTS_CHUNK_MAX_CHARS);
+    for (const chunk of chunks.slice(1)) {
+      expect(chunk.length).toBeLessThanOrEqual(NEXT_TTS_CHUNK_MAX_CHARS);
+    }
+    expect(chunks.join(" ")).toBe(reply);
+  });
+
+  it("splits long clause-heavy text at clause boundaries", () => {
+    const clause =
+      "this is a long clause without a full stop that keeps going and going with a comma, ";
+    const reply = clause.repeat(6).trim();
+    const chunks = splitTextForStreamingTts(reply);
+
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks[0]?.length ?? 0).toBeLessThanOrEqual(FIRST_TTS_CHUNK_MAX_CHARS);
+    expect(chunks[0]?.endsWith(",")).toBe(true);
+    for (const chunk of chunks.slice(1)) {
+      expect(chunk.length).toBeLessThanOrEqual(NEXT_TTS_CHUNK_MAX_CHARS);
+    }
+    expect(chunks.join(" ")).toBe(reply);
+  });
+
+  it("hard-cuts very long unbroken text to respect chunk limits", () => {
+    const reply = "a".repeat(600);
+    const chunks = splitTextForStreamingTts(reply);
+
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks[0]).toHaveLength(FIRST_TTS_CHUNK_MAX_CHARS);
+    for (const chunk of chunks.slice(1)) {
+      expect(chunk.length).toBeLessThanOrEqual(NEXT_TTS_CHUNK_MAX_CHARS);
+    }
+    expect(chunks.join("")).toBe(reply);
+  });
+});
+
 describe("POST /api/voice/tts validation", () => {
   it("returns 400 for an empty text field", async () => {
     const response = await ttsPost(makeJsonRequest("/api/voice/tts", { text: "   " }));
@@ -123,7 +187,30 @@ describe("POST /api/voice/tts validation", () => {
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ text: "Hi there Wiki" });
   });
 
-  it("passes through Edge-TTS audio/mpeg and X-TTS-Provider header", async () => {
+  it("returns local Piper audio/wav by default for each streamed chunk", async () => {
+    vi.stubEnv("VOICE_ENGINE_URL", "http://voice-engine:8001");
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).toEqual({ text: "First chunk." });
+      return new Response(new Uint8Array([82, 73, 70, 70, 0, 0, 0, 0]), {
+        status: 200,
+        headers: {
+          "Content-Type": "audio/wav",
+          "X-TTS-Provider": "piper-local",
+        },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await ttsPost(makeJsonRequest("/api/voice/tts", { text: "First chunk." }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("audio/wav");
+    expect(response.headers.get("x-tts-provider")).toBe("piper-local");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect((await response.arrayBuffer()).byteLength).toBe(8);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes through opt-in Edge-TTS audio/mpeg and X-TTS-Provider header", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -161,12 +248,25 @@ describe("POST /api/voice/tts validation", () => {
     vi.stubEnv("VOICE_ENGINE_URL", "http://voice-engine:8001");
 
     const response = await ttsPost(
-      makeJsonRequest("/api/voice/tts", { text: "Local fallback voice." }),
+      makeJsonRequest("/api/voice/tts", { text: "Local voice." }),
     );
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("audio/wav");
     expect(response.headers.get("x-tts-provider")).toBe("piper-local");
     expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("defaults the voice engine to local Piper first and gates Edge-TTS behind env", () => {
+    const source = fs.readFileSync(
+      path.join(process.cwd(), "voice-engine", "app.py"),
+      "utf8",
+    );
+    expect(source).toContain('DEFAULT_TTS_ENGINE = "piper"');
+    expect(source).toContain('os.getenv("TTS_ENGINE", DEFAULT_TTS_ENGINE)');
+    expect(source).toContain('_env_flag("TTS_EDGE_ENABLED")');
+    expect(source).toContain('return ["piper"]');
+    expect(source).toContain('return ["piper", "edge-tts"]');
+    expect(source).toContain('return ["edge-tts", "piper"]');
   });
 });
 

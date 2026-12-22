@@ -27,12 +27,16 @@ export interface CallModeMessage {
   sources?: ChatSource[];
 }
 
+export type VoiceUiState = "idle" | "listening" | "speaking" | "interrupted" | "thinking";
+
 interface CallModeOverlayProps {
   avatarState: GuideAvatarState;
+  voiceState: VoiceUiState;
   audioLevel: number;
   messages: CallModeMessage[];
   loading: boolean;
   listening: boolean;
+  recording: boolean;
   muted: boolean;
   micPaused: boolean;
   notice: string | null;
@@ -58,18 +62,19 @@ function formatClock(totalSeconds: number): string {
   return `${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
 }
 
-function statusTextFor(state: GuideAvatarState, micPaused: boolean): string {
-  if (state === "idle" && micPaused) return "Mic paused";
-  switch (state) {
+function statusTextFor(voiceState: VoiceUiState, micPaused: boolean): string {
+  switch (voiceState) {
     case "listening":
       return "Listening…";
     case "thinking":
       return "Thinking…";
     case "speaking":
       return "Speaking…";
+    case "interrupted":
+      return "Interrupted";
     case "idle":
     default:
-      return "Ready — Tap mic to talk";
+      return micPaused ? "Mic muted" : "Ready";
   }
 }
 
@@ -99,10 +104,12 @@ function useIsMobile(): boolean {
  */
 export function CallModeOverlay({
   avatarState,
+  voiceState,
   audioLevel,
   messages,
   loading,
   listening,
+  recording,
   muted,
   micPaused,
   notice,
@@ -160,21 +167,22 @@ export function CallModeOverlay({
   }, [messages, loading]);
 
   const level = Number.isFinite(audioLevel) ? Math.max(0, Math.min(1, audioLevel)) : 0;
-  const active = avatarState === "listening" || avatarState === "speaking";
+  const active =
+    voiceState === "listening" || voiceState === "speaking" || voiceState === "interrupted";
   const barLevel = active ? level : 0;
-  const statusLabel = statusTextFor(avatarState, micPaused);
+  const statusLabel = statusTextFor(voiceState, micPaused);
   const avatarSize = isMobile ? 156 : 224;
   const ringScale = avatarSize / RING_BASE_AVATAR_SIZE;
   const ringOffsets = RING_OFFSETS.map((offset) => Math.round(offset * ringScale));
   const maxRingOffset = ringOffsets[ringOffsets.length - 1] ?? 0;
   const stageSize = avatarSize + maxRingOffset + RING_STAGE_PADDING;
-  const micAriaLabel = listening
+  const micAriaLabel = recording
     ? "Finish and send question"
-    : avatarState === "speaking"
+    : voiceState === "speaking"
       ? "Interrupt the guide and start listening"
       : micPaused
-        ? "Resume hands-free microphone"
-        : "Start speaking";
+        ? "Turn microphone on"
+        : "Microphone on — speak anytime";
 
   return (
     <div
@@ -182,6 +190,7 @@ export function CallModeOverlay({
       aria-modal="true"
       aria-label="Valley of the Commons Guide voice call"
       data-avatar-state={avatarState}
+      data-voice-state={voiceState}
       className="call-mode-backdrop fixed inset-0 z-50 flex h-[100dvh] w-full flex-col overflow-hidden pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] text-foreground"
     >
       {/* Top bar — compact two-row layout on mobile, single row on sm+ */}
@@ -205,12 +214,16 @@ export function CallModeOverlay({
         <div className="flex min-w-0 max-w-full items-center gap-2 sm:shrink-0">
           <span
             aria-live="polite"
-            className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border bg-card/80 px-2.5 py-1 text-[10px] font-medium text-primary shadow-sm backdrop-blur sm:px-3 sm:text-[11px]"
+            className={cn(
+              "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border bg-card/80 px-2.5 py-1 text-[10px] font-medium shadow-sm backdrop-blur sm:px-3 sm:text-[11px]",
+              voiceState === "interrupted" ? "text-terracotta" : "text-primary",
+            )}
           >
             <span
               className={cn(
-                "size-1.5 shrink-0 rounded-full bg-primary",
-                avatarState !== "idle" && "animate-pulse",
+                "size-1.5 shrink-0 rounded-full",
+                voiceState === "interrupted" ? "bg-terracotta" : "bg-primary",
+                voiceState !== "idle" && "animate-pulse",
               )}
             />
             <span className="truncate">{statusLabel}</span>
@@ -244,7 +257,12 @@ export function CallModeOverlay({
                 style={{
                   width: `${diameter}px`,
                   height: `${diameter}px`,
-                  borderColor: avatarState === "speaking" ? "var(--coral)" : "var(--sage)",
+                  borderColor:
+                    voiceState === "interrupted"
+                      ? "var(--terracotta)"
+                      : voiceState === "speaking"
+                        ? "var(--coral)"
+                        : "var(--sage)",
                   opacity,
                   transform: `translate(-50%, -50%) scale(${scale.toFixed(3)})`,
                   transition: "transform 90ms linear, opacity 120ms linear",
@@ -272,11 +290,13 @@ export function CallModeOverlay({
                   height: `${height.toFixed(1)}px`,
                   opacity: active ? 0.55 + weight * 0.45 : 0.3,
                   backgroundColor:
-                    avatarState === "speaking"
-                      ? "var(--coral)"
-                      : avatarState === "listening"
-                        ? "var(--sage)"
-                        : "var(--border)",
+                    voiceState === "interrupted"
+                      ? "var(--terracotta)"
+                      : voiceState === "speaking"
+                        ? "var(--coral)"
+                        : voiceState === "listening"
+                          ? "var(--sage)"
+                          : "var(--border)",
                   transition: "height 80ms linear, opacity 160ms ease",
                 }}
               />
@@ -439,12 +459,8 @@ export function CallModeOverlay({
             type="button"
             onClick={onToggleMicPause}
             aria-pressed={micPaused}
-            aria-label={
-              micPaused ? "Resume hands-free microphone" : "Pause hands-free microphone"
-            }
-            title={
-              micPaused ? "Resume hands-free microphone" : "Pause hands-free microphone"
-            }
+            aria-label={micPaused ? "Unmute microphone" : "Mute microphone"}
+            title={micPaused ? "Unmute microphone" : "Mute microphone"}
             className={cn(
               "inline-flex size-12 min-h-[48px] shrink-0 items-center justify-center rounded-full border shadow-md backdrop-blur transition-colors focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
               micPaused
@@ -465,12 +481,14 @@ export function CallModeOverlay({
             title={micAriaLabel}
             className={cn(
               "relative inline-flex size-16 min-h-[48px] items-center justify-center rounded-full shadow-xl transition-all duration-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring/40 disabled:opacity-50",
-              listening
+              recording
                 ? "bg-terracotta text-white ring-4 ring-terracotta/30"
-                : "bg-primary text-primary-foreground hover:bg-brand-hover",
+                : listening
+                  ? "bg-primary text-primary-foreground ring-4 ring-primary/20 hover:bg-brand-hover"
+                  : "bg-primary text-primary-foreground hover:bg-brand-hover",
             )}
           >
-            {listening ? (
+            {recording ? (
               <>
                 <span
                   aria-hidden="true"
@@ -478,6 +496,8 @@ export function CallModeOverlay({
                 />
                 <Square className="relative size-5" />
               </>
+            ) : micPaused ? (
+              <MicOff className="size-6" />
             ) : (
               <Mic className="size-6" />
             )}

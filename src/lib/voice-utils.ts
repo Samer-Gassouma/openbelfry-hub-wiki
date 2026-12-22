@@ -57,3 +57,81 @@ export function stripMarkdownForSpeech(input: string): string {
   }
   return text;
 }
+
+/** First chunk stays short so the first audio frame can start playing quickly. */
+export const FIRST_TTS_CHUNK_MAX_CHARS = 140;
+/** Subsequent chunks may be longer while still staying snappy. */
+export const NEXT_TTS_CHUNK_MAX_CHARS = 240;
+
+const SENTENCE_END_PATTERN = /[.!?]/;
+const CLAUSE_BOUNDARY_PATTERN = /[,;:—–]/;
+
+/**
+ * Finds a clean cut point at or before `maxChars`: prefers the last sentence
+ * boundary, then a clause boundary, then a word boundary, and only hard-cuts
+ * when no natural boundary exists.
+ */
+function findChunkBoundary(text: string, maxChars: number): number {
+  const window = text.slice(0, maxChars);
+  const minClauseCut = Math.max(1, Math.floor(maxChars * 0.35));
+
+  // 1. Sentence boundary (punctuation followed by whitespace or end of text).
+  for (let index = window.length - 1; index >= 0; index -= 1) {
+    if (!SENTENCE_END_PATTERN.test(window[index] ?? "")) continue;
+    let end = index + 1;
+    while (end < window.length && SENTENCE_END_PATTERN.test(window[end] ?? "")) {
+      end += 1;
+    }
+    const nextChar = text[end];
+    if (nextChar === undefined || /\s/.test(nextChar)) {
+      return end;
+    }
+  }
+
+  // 2. Clause boundary (comma, semicolon, colon, dash).
+  for (let index = window.length - 1; index >= 0; index -= 1) {
+    if (CLAUSE_BOUNDARY_PATTERN.test(window[index] ?? "")) {
+      const end = index + 1;
+      if (end >= minClauseCut) return end;
+    }
+  }
+
+  // 3. Word boundary.
+  for (let index = window.length - 1; index >= 0; index -= 1) {
+    if (/\s/.test(window[index] ?? "")) {
+      if (index >= Math.floor(maxChars * 0.2)) return index;
+      break;
+    }
+  }
+
+  // 4. Hard cut.
+  return maxChars;
+}
+
+/**
+ * Cleans markdown for speech and splits longer replies into sentence chunks for
+ * pipelined TTS playback. The first chunk is kept at or below 140 characters
+ * (when possible at a sentence/clause boundary) so audio starts quickly; later
+ * chunks stay at or below 240 characters.
+ */
+export function splitTextForStreamingTts(input: string): string[] {
+  const cleaned = stripMarkdownForSpeech(input);
+  if (!cleaned) return [];
+
+  const chunks: string[] = [];
+  let remaining = cleaned;
+  while (remaining.length > 0) {
+    const maxChars =
+      chunks.length === 0 ? FIRST_TTS_CHUNK_MAX_CHARS : NEXT_TTS_CHUNK_MAX_CHARS;
+    if (remaining.length <= maxChars) {
+      const chunk = remaining.trim();
+      if (chunk) chunks.push(chunk);
+      break;
+    }
+    const cut = findChunkBoundary(remaining, maxChars);
+    const chunk = remaining.slice(0, cut).trim();
+    if (chunk) chunks.push(chunk);
+    remaining = remaining.slice(cut).trim();
+  }
+  return chunks;
+}

@@ -147,6 +147,7 @@ export function buildGroundedSystemPrompt(
   const liveEventRules = hasLiveEvents
     ? `- You may answer questions about upcoming or live events strictly from the LIVE EVENTS FROM BELFRY feed below. Never use outside knowledge for events.
 - Cite each live event you use by its exact event URL from the LIVE EVENTS FROM BELFRY feed in citedUrls. Never invent or guess an event URL, and only cite URLs listed in that feed.
+- If the user asks about events in a specific timeframe (for example "this week", "today", or "this month") and the feed has upcoming events but none fall in that exact timeframe, do NOT refuse. Set grounded: true, say concisely that there are no events scheduled for that timeframe, and mention the next upcoming event from the feed (its name, dates, and URL), citing that event's exact URL in citedUrls.
 `
     : "";
   const liveEventsSection = hasLiveEvents
@@ -520,6 +521,190 @@ function liveEventFallbackSummary(event: LiveBelfryEvent): string {
   return `${event.title}${details.length > 0 ? ` — ${details.join(", ")}` : ""}.${excerptText ? ` ${excerptText}` : ""}${ticketText}`;
 }
 
+/* --------------------------------------------------------------------------
+   Timeframe-aware event answers ("this week", "today", "this month", ...)
+   -------------------------------------------------------------------------- */
+
+const EVENT_INTENT_PATTERN =
+  /\b(?:events?|happening|happenings|what'?s on|whats on|schedule|calendar|programme|program|gatherings?|meetups?|workshops?|retreats?)\b/i;
+
+const DAY_MS = 86_400_000;
+const FALLBACK_EVENTS_PAGE_URL = "https://valleyofthecommons.com/events";
+
+interface EventTimeframe {
+  label: string;
+  startMs: number;
+  endMs: number;
+}
+
+function parseEventDateMs(value: string, endOfDay = false): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (dateOnly) {
+    const year = Number(dateOnly[1]);
+    const month = Number(dateOnly[2]);
+    const day = Number(dateOnly[3]);
+    const ms = Date.UTC(
+      year,
+      month - 1,
+      day,
+      endOfDay ? 23 : 0,
+      endOfDay ? 59 : 0,
+      endOfDay ? 59 : 0,
+      endOfDay ? 999 : 0,
+    );
+    return Number.isFinite(ms) ? ms : null;
+  }
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function startOfUtcDay(ms: number): number {
+  const date = new Date(ms);
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+}
+
+function detectEventTimeframe(question: string, nowMs: number): EventTimeframe | null {
+  const text = question.toLowerCase();
+  const todayStart = startOfUtcDay(nowMs);
+
+  if (/\btoday\b|\btonight\b/.test(text)) {
+    return { label: "today", startMs: todayStart, endMs: todayStart + DAY_MS - 1 };
+  }
+  if (/\btomorrow\b/.test(text)) {
+    const start = todayStart + DAY_MS;
+    return { label: "tomorrow", startMs: start, endMs: start + DAY_MS - 1 };
+  }
+  if (/\bthis weekend\b/.test(text)) {
+    const weekday = new Date(todayStart).getUTCDay();
+    const start =
+      weekday === 0 ? todayStart : todayStart + (6 - weekday) * DAY_MS;
+    return { label: "this weekend", startMs: start, endMs: start + 2 * DAY_MS - 1 };
+  }
+  if (/\bnext week\b/.test(text)) {
+    const weekday = new Date(todayStart).getUTCDay();
+    const mondayOffset = (weekday + 6) % 7;
+    const thisWeekStart = todayStart - mondayOffset * DAY_MS;
+    const start = thisWeekStart + 7 * DAY_MS;
+    return { label: "next week", startMs: start, endMs: start + 7 * DAY_MS - 1 };
+  }
+  if (/\bthis week\b/.test(text)) {
+    const weekday = new Date(todayStart).getUTCDay();
+    const mondayOffset = (weekday + 6) % 7;
+    const start = todayStart - mondayOffset * DAY_MS;
+    return { label: "this week", startMs: start, endMs: start + 7 * DAY_MS - 1 };
+  }
+  if (/\bnext month\b/.test(text)) {
+    const date = new Date(todayStart);
+    const start = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+    const end = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 2, 1) - 1;
+    return { label: "next month", startMs: start, endMs: end };
+  }
+  if (/\bthis month\b/.test(text)) {
+    const date = new Date(todayStart);
+    const start = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+    const end = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1) - 1;
+    return { label: "this month", startMs: start, endMs: end };
+  }
+  if (/\bthis year\b/.test(text)) {
+    const date = new Date(todayStart);
+    const start = Date.UTC(date.getUTCFullYear(), 0, 1);
+    const end = Date.UTC(date.getUTCFullYear() + 1, 0, 1) - 1;
+    return { label: "this year", startMs: start, endMs: end };
+  }
+  if (/\bupcoming\b/.test(text)) {
+    return { label: "upcoming", startMs: nowMs, endMs: Number.POSITIVE_INFINITY };
+  }
+  return null;
+}
+
+function eventOverlapsTimeframe(event: LiveBelfryEvent, timeframe: EventTimeframe): boolean {
+  const startMs = parseEventDateMs(event.start);
+  if (startMs === null) return false;
+  const endMs =
+    parseEventDateMs(event.end, true) ?? parseEventDateMs(event.start, true) ?? startMs;
+  return startMs <= timeframe.endMs && endMs >= timeframe.startMs;
+}
+
+function findNextUpcomingEvent(
+  events: LiveBelfryEvent[],
+  nowMs: number,
+): LiveBelfryEvent | null {
+  const dated: Array<{ event: LiveBelfryEvent; startMs: number; endMs: number }> = [];
+  for (const event of events) {
+    const startMs = parseEventDateMs(event.start);
+    if (startMs === null) continue;
+    const endMs =
+      parseEventDateMs(event.end, true) ?? parseEventDateMs(event.start, true) ?? startMs;
+    dated.push({ event, startMs, endMs });
+  }
+  dated.sort((a, b) => a.startMs - b.startMs);
+  const next = dated.find((entry) => entry.endMs >= nowMs);
+  return next ? next.event : null;
+}
+
+function eventDateLabel(event: LiveBelfryEvent): string {
+  if (event.end && event.end !== event.start) {
+    return event.start ? `${event.start} – ${event.end}` : event.end;
+  }
+  return event.start || event.end || "";
+}
+
+/**
+ * Answers timeframe-specific event questions ("this week", "today",
+ * "this month", ...) from the live Belfry events feed. When no events fall in
+ * the requested timeframe it says so and points at the next upcoming event
+ * (name, date, URL) instead of refusing. Returns null when the question is not
+ * a timeframe event query or the feed cannot answer it.
+ */
+export function buildEventTimeframeAnswer(
+  question: string,
+  liveEvents: LiveBelfryEvent[],
+  now: Date = new Date(),
+): GroundedChatResult | null {
+  if (typeof question !== "string" || !EVENT_INTENT_PATTERN.test(question)) return null;
+  if (!Array.isArray(liveEvents) || liveEvents.length === 0) return null;
+  const nowMs = now.getTime();
+  const timeframe = detectEventTimeframe(question, nowMs);
+  if (!timeframe) return null;
+
+  const inTimeframe = liveEvents.filter((event) =>
+    eventOverlapsTimeframe(event, timeframe),
+  );
+  if (inTimeframe.length > 0) {
+    const summaries = inTimeframe.slice(0, 3).map(liveEventFallbackSummary);
+    const sources = getLiveEventSources(inTimeframe);
+    return {
+      answer: `Events ${timeframe.label}: ${summaries.join(" ")}`,
+      grounded: true,
+      sources,
+    };
+  }
+
+  const nextEvent = findNextUpcomingEvent(liveEvents, nowMs);
+  if (!nextEvent) return null;
+  const dateText = eventDateLabel(nextEvent);
+  const locationText = nextEvent.location
+    ? ` at ${nextEvent.location}`
+    : nextEvent.online
+      ? " online"
+      : "";
+  const sourceUrl = nextEvent.url?.trim() || FALLBACK_EVENTS_PAGE_URL;
+  const urlText = ` (${sourceUrl})`;
+  return {
+    answer: `There are no events scheduled ${timeframe.label}. The next upcoming event is ${nextEvent.title}${dateText ? ` on ${dateText}` : ""}${locationText}${urlText}.`,
+    grounded: true,
+    sources: [
+      {
+        kind: "website",
+        title: nextEvent.title?.trim() || "Belfry event",
+        url: sourceUrl,
+      },
+    ],
+  };
+}
+
 /**
  * Honest keyword-overlap fallback used when GEMINI_API_KEY is missing or the
  * Gemini request fails. Returns a short grounded summary when there is clear
@@ -532,6 +717,9 @@ export function buildFallbackChatResponse(
   accessiblePages: WikiPage[],
   liveEvents: LiveBelfryEvent[] = [],
 ): GroundedChatResult {
+  const eventTimeframeAnswer = buildEventTimeframeAnswer(question, liveEvents);
+  if (eventTimeframeAnswer) return eventTimeframeAnswer;
+
   const questionTokens = tokenize(question);
 
   const wikiMatches = scoreWikiPages(questionTokens, accessiblePages)

@@ -36,6 +36,21 @@ services:
       retries: 10
       start_period: 30s
 
+  ollama:
+    image: ollama/ollama:latest
+    container_name: openbelfry-hub-wiki-ollama
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: "30m"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
   hub-wiki:
     build:
       context: .
@@ -60,6 +75,8 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
+      OLLAMA_URL: http://ollama:11434
+      LOCAL_AGENT_MODEL: ${LOCAL_AGENT_MODEL:-qwen2.5:1.5b}
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/api/health || exit 1"]
       interval: 15s
@@ -70,3 +87,4 @@ services:
 volumes:
   wiki_data:
   qdrant_data:
+  ollama_data:

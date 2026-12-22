@@ -14,6 +14,7 @@ import {
   type LiveBelfryEvent,
 } from "@/lib/belfry-events";
 import {
+  buildEventTimeframeAnswer,
   buildFallbackChatResponse,
   buildGroundedSystemPrompt,
   parseAndValidateChatResponse,
@@ -102,6 +103,29 @@ const SOURDOUGH_EVENT: LiveBelfryEvent = {
   goingCount: 12,
   hosts: ["Mira"],
   ticketsSummary: "Standard — 15 EUR",
+};
+
+const FAR_FUTURE_EVENT: LiveBelfryEvent = {
+  ...SOURDOUGH_EVENT,
+  id: "future-1",
+  title: "Future Commons Summit",
+  description: "A gathering far ahead in the valley.",
+  start: "2099-06-01",
+  end: "2099-06-03",
+  location: "Commons Hub Austria",
+  url: "https://valleyofthecommons.com/events/future-commons-summit",
+};
+
+const FAR_FUTURE_RAW_EVENT = {
+  d: "future-1",
+  title: "Future Commons Summit",
+  description: "A gathering far ahead in the valley.",
+  start: "2099-06-01",
+  end: "2099-06-03",
+  location: "Commons Hub Austria",
+  online: false,
+  status: "scheduled",
+  url: "https://valleyofthecommons.com/events/future-commons-summit",
 };
 
 afterEach(() => {
@@ -429,6 +453,84 @@ describe("live event grounding, citations, and fallback", () => {
   });
 });
 
+describe("timeframe-aware event answers", () => {
+  const now = new Date("2026-12-22T12:00:00Z");
+
+  it("names the next upcoming event when none fall in the requested timeframe", () => {
+    const result = buildEventTimeframeAnswer(
+      "What events are happening this week?",
+      [SOURDOUGH_EVENT],
+      now,
+    );
+    expect(result).not.toBeNull();
+    expect(result?.grounded).toBe(true);
+    expect(result?.answer).not.toBe(REFUSAL_MESSAGE);
+    expect(result?.answer).toContain("no events scheduled this week");
+    expect(result?.answer).toContain("Sourdough Fermentation Gathering");
+    expect(result?.answer).toContain("2026-12-28");
+    expect(result?.answer).toContain(SOURDOUGH_EVENT.url);
+    expect(result?.sources).toEqual([
+      {
+        kind: "website",
+        title: "Sourdough Fermentation Gathering",
+        url: SOURDOUGH_EVENT.url,
+      },
+    ]);
+  });
+
+  it("lists events that do fall inside the requested timeframe", () => {
+    const result = buildEventTimeframeAnswer(
+      "What events are happening this week?",
+      [SOURDOUGH_EVENT],
+      new Date("2026-12-28T10:00:00Z"),
+    );
+    expect(result).not.toBeNull();
+    expect(result?.grounded).toBe(true);
+    expect(result?.answer).toContain("Sourdough Fermentation Gathering");
+    expect(result?.answer).toContain("2026-12-28");
+    expect(result?.sources).toContainEqual({
+      kind: "website",
+      title: "Sourdough Fermentation Gathering",
+      url: SOURDOUGH_EVENT.url,
+    });
+  });
+
+  it("returns null for non-timeframe or non-event questions", () => {
+    expect(
+      buildEventTimeframeAnswer("Who won the 2022 World Cup?", [SOURDOUGH_EVENT], now),
+    ).toBeNull();
+    expect(
+      buildEventTimeframeAnswer(
+        "Tell me about the Sourdough Fermentation Gathering",
+        [SOURDOUGH_EVENT],
+        now,
+      ),
+    ).toBeNull();
+  });
+
+  it("never refuses a timeframe event question in the keyword fallback", () => {
+    const result = buildFallbackChatResponse(
+      "What events are happening this week?",
+      getWebsiteKnowledgeText(),
+      [],
+      [FAR_FUTURE_EVENT],
+    );
+    expect(result.grounded).toBe(true);
+    expect(result.answer).not.toBe(REFUSAL_MESSAGE);
+    expect(result.answer).toContain("no events scheduled this week");
+    expect(result.answer).toContain("Future Commons Summit");
+    expect(result.answer).toContain("2099-06-01");
+    expect(result.answer).toContain(FAR_FUTURE_EVENT.url);
+    expect(result.sources).toEqual([
+      {
+        kind: "website",
+        title: "Future Commons Summit",
+        url: FAR_FUTURE_EVENT.url,
+      },
+    ]);
+  });
+});
+
 describe("POST /api/chat live events wiring", () => {
   let dataDir = "";
 
@@ -479,6 +581,88 @@ describe("POST /api/chat live events wiring", () => {
       kind: "website",
       title: "Valley of the Commons Summer 2027",
       url: "https://valleyofthecommons.com/events/valley-of-the-commons-summer-2027",
+    });
+  });
+
+  it("answers 'What events are happening this week?' with the next upcoming event instead of refusing", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === EVENTS_URL) {
+          return jsonResponse({ events: [FAR_FUTURE_RAW_EVENT] });
+        }
+        throw new Error("offline");
+      }),
+    );
+
+    const request = new NextRequest(new URL("/api/chat", "http://localhost:3000"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "What events are happening this week?" }),
+    });
+    const response = await chatPost(request);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.grounded).toBe(true);
+    expect(body.answer).not.toBe(REFUSAL_MESSAGE);
+    expect(body.answer).toContain("no events scheduled this week");
+    expect(body.answer).toContain("Future Commons Summit");
+    expect(body.answer).toContain("2099-06-01");
+    expect(body.answer).toContain(FAR_FUTURE_EVENT.url);
+    expect(body.sources).toContainEqual({
+      kind: "website",
+      title: "Future Commons Summit",
+      url: FAR_FUTURE_EVENT.url,
+    });
+  });
+
+  it("overrides an LLM refusal for a timeframe event question using the live feed", async () => {
+    vi.stubEnv("GROQ_API_KEY", "test-groq-key");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === EVENTS_URL) {
+          return jsonResponse({ events: [FAR_FUTURE_RAW_EVENT] });
+        }
+        if (url === "https://api.groq.com/openai/v1/chat/completions") {
+          return jsonResponse({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    answer: REFUSAL_MESSAGE,
+                    grounded: false,
+                    citedSlugs: [],
+                    citedWebsite: false,
+                    citedUrls: [],
+                  }),
+                },
+              },
+            ],
+          });
+        }
+        throw new Error("offline");
+      }),
+    );
+
+    const request = new NextRequest(new URL("/api/chat", "http://localhost:3000"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "What events are happening this week?" }),
+    });
+    const response = await chatPost(request);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.mode).toBe("groq");
+    expect(body.grounded).toBe(true);
+    expect(body.answer).not.toBe(REFUSAL_MESSAGE);
+    expect(body.answer).toContain("Future Commons Summit");
+    expect(body.answer).toContain(FAR_FUTURE_EVENT.url);
+    expect(body.sources).toContainEqual({
+      kind: "website",
+      title: "Future Commons Summit",
+      url: FAR_FUTURE_EVENT.url,
     });
   });
 });

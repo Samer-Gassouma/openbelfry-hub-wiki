@@ -7,6 +7,7 @@ import {
   ExternalLink,
   FileText,
   Mic,
+  MicOff,
   Phone,
   RotateCcw,
   SendHorizontal,
@@ -18,8 +19,9 @@ import {
 
 import type { ChatHistoryItem, ChatResponseBody, ChatSource } from "@/lib/chat-grounding";
 import { cn } from "@/lib/utils";
+import { splitTextForStreamingTts } from "@/lib/voice-utils";
 
-import { CallModeOverlay } from "./CallModeOverlay";
+import { CallModeOverlay, type VoiceUiState } from "./CallModeOverlay";
 import { GuideAvatar, type GuideAvatarState } from "./GuideAvatar";
 
 const STARTER_QUESTIONS = [
@@ -33,11 +35,21 @@ const STORAGE_KEY = "votc_wiki_chat_v1";
 const MAX_STORED_MESSAGES = 50;
 const STT_EMPTY_NOTE = "Didn't catch that — tap mic and try again";
 
-// Hands-free Call Mode voice activity detection tuning.
+// Hands-free voice mode / Call Mode voice activity detection tuning.
 const VAD_SPEECH_THRESHOLD = 0.045;
-const VAD_MIN_SPEECH_MS = 250;
-const VAD_SILENCE_MS = 950;
+// Higher threshold while the guide is speaking to avoid echo false positives.
+const VAD_BARGE_IN_THRESHOLD = 0.09;
+const VAD_MIN_SPEECH_MS = 200;
+const VAD_SILENCE_MS = 900;
 const VAD_MAX_TURN_MS = 20_000;
+// Pipelined sentence-by-sentence TTS: keep at most this many fetches in flight.
+const TTS_PREFETCH_CONCURRENCY = 3;
+const INTERRUPTED_VISIBLE_MS = 1200;
+
+interface TtsChunkPayload {
+  arrayBuffer: ArrayBuffer;
+  contentType: string;
+}
 
 interface ChatMessage {
   id: string;
@@ -190,6 +202,8 @@ export function WikiChatWidget() {
   const [ttsEnabled, setTtsEnabled] = useState(true);
   const [muted, setMuted] = useState(false);
   const [micPaused, setMicPaused] = useState(false);
+  const [voiceMode, setVoiceMode] = useState(false);
+  const [interrupted, setInterrupted] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [listeningMode, setListeningMode] = useState<"idle" | "recording">("idle");
   const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -200,11 +214,15 @@ export function WikiChatWidget() {
   const mutedRef = useRef(false);
   const micPausedRef = useRef(false);
   const callModeRef = useRef(false);
+  const voiceModeRef = useRef(false);
   const loadingRef = useRef(false);
   const speakingIdRef = useRef<string | null>(null);
   const listeningModeRef = useRef<"idle" | "recording">("idle");
   const abortControllerRef = useRef<AbortController | null>(null);
   const sttAbortRef = useRef<AbortController | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const playbackStopRef = useRef<(() => void) | null>(null);
+  const interruptedTimerRef = useRef<number | null>(null);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const playbackAnalyserRef = useRef<AnalyserNode | null>(null);
@@ -214,14 +232,7 @@ export function WikiChatWidget() {
   const playbackRafRef = useRef<number | null>(null);
   const speechGenerationRef = useRef(0);
 
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const micAnalyserRef = useRef<AnalyserNode | null>(null);
-  const micRafRef = useRef<number | null>(null);
-  const discardRecordingRef = useRef(false);
-
-  // Persistent hands-free Call Mode microphone session + VAD state.
+  // Persistent microphone session + always-on VAD state (voice mode and Call Mode).
   const callStreamRef = useRef<MediaStream | null>(null);
   const callMicSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const callAnalyserRef = useRef<AnalyserNode | null>(null);
@@ -233,6 +244,7 @@ export function WikiChatWidget() {
   const vadSpeechDetectedRef = useRef(false);
   const vadSpeechAccumMsRef = useRef(0);
   const vadSilenceAccumMsRef = useRef(0);
+  const vadTurnStartRef = useRef(0);
   const vadTurnIdRef = useRef(0);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -290,6 +302,10 @@ export function WikiChatWidget() {
   }, [callMode]);
 
   useEffect(() => {
+    voiceModeRef.current = voiceMode;
+  }, [voiceMode]);
+
+  useEffect(() => {
     loadingRef.current = loading;
   }, [loading]);
 
@@ -318,8 +334,13 @@ export function WikiChatWidget() {
       speechGenerationRef.current += 1;
       abortControllerRef.current?.abort();
       sttAbortRef.current?.abort();
+      ttsAbortRef.current?.abort();
+      if (interruptedTimerRef.current !== null) {
+        window.clearTimeout(interruptedTimerRef.current);
+        interruptedTimerRef.current = null;
+      }
       stopPlaybackNodes();
-      // Inline Call Mode cleanup to avoid state updates during unmount.
+      // Inline persistent mic/VAD cleanup to avoid state updates during unmount.
       if (vadRafRef.current !== null) {
         cancelAnimationFrame(vadRafRef.current);
         vadRafRef.current = null;
@@ -352,31 +373,6 @@ export function WikiChatWidget() {
       callAnalyserRef.current = null;
       callStreamRef.current?.getTracks().forEach((track) => track.stop());
       callStreamRef.current = null;
-      if (micRafRef.current !== null) {
-        cancelAnimationFrame(micRafRef.current);
-        micRafRef.current = null;
-      }
-      if (micSourceRef.current) {
-        try {
-          micSourceRef.current.disconnect();
-        } catch {
-          // Ignore disconnect errors during shutdown.
-        }
-        micSourceRef.current = null;
-      }
-      micAnalyserRef.current = null;
-      const recorder = mediaRecorderRef.current;
-      if (recorder && recorder.state !== "inactive") {
-        discardRecordingRef.current = true;
-        try {
-          recorder.stop();
-        } catch {
-          // Ignore shutdown errors.
-        }
-      }
-      mediaRecorderRef.current = null;
-      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
-      mediaStreamRef.current = null;
       const ctx = audioCtxRef.current;
       audioCtxRef.current = null;
       if (ctx) {
@@ -434,6 +430,9 @@ export function WikiChatWidget() {
       URL.revokeObjectURL(ttsUrlRef.current);
       ttsUrlRef.current = null;
     }
+    const stopPlayback = playbackStopRef.current;
+    playbackStopRef.current = null;
+    if (stopPlayback) stopPlayback();
   }
 
   function updateSpeakingId(value: string | null) {
@@ -483,6 +482,9 @@ export function WikiChatWidget() {
 
   function stopSpeaking() {
     speechGenerationRef.current += 1;
+    const controller = ttsAbortRef.current;
+    ttsAbortRef.current = null;
+    controller?.abort();
     stopPlaybackNodes();
     updateSpeakingId(null);
     if (listeningModeRef.current !== "recording") {
@@ -490,26 +492,61 @@ export function WikiChatWidget() {
     }
   }
 
-  /** Starts the next hands-free VAD turn when Call Mode is idle and listening. */
-  function maybeStartCallListening() {
-    if (!callModeRef.current) return;
-    if (micPausedRef.current) return;
-    if (loadingRef.current) return;
-    if (speakingIdRef.current !== null) return;
-    if (vadActiveRef.current || vadFinalizingRef.current) return;
-    if (!callStreamRef.current || !callAnalyserRef.current) return;
-    startCallListeningTurn();
+  function markInterrupted() {
+    setInterrupted(true);
+    if (interruptedTimerRef.current !== null) {
+      window.clearTimeout(interruptedTimerRef.current);
+    }
+    interruptedTimerRef.current = window.setTimeout(() => {
+      interruptedTimerRef.current = null;
+      setInterrupted(false);
+    }, INTERRUPTED_VISIBLE_MS);
   }
 
-  /** Cancels any in-flight VAD turn/recorder without closing the call mic stream. */
-  function cancelCallVad() {
-    if (vadRafRef.current !== null) {
-      cancelAnimationFrame(vadRafRef.current);
-      vadRafRef.current = null;
+  function clearInterrupted() {
+    if (interruptedTimerRef.current !== null) {
+      window.clearTimeout(interruptedTimerRef.current);
+      interruptedTimerRef.current = null;
     }
+    setInterrupted(false);
+  }
+
+  /** Immediately stops assistant speech and flashes the Interrupted state. */
+  function interruptAssistantForBargeIn() {
+    stopSpeaking();
+    markInterrupted();
+  }
+
+  function isVoiceSessionActive(): boolean {
+    return callModeRef.current || voiceModeRef.current;
+  }
+
+  /** Updates mic mute state, toggles track capture, and stops/starts the VAD monitor. */
+  function applyMicPaused(next: boolean) {
+    micPausedRef.current = next;
+    setMicPaused(next);
+    const stream = callStreamRef.current;
+    if (stream) {
+      stream.getTracks().forEach((track) => {
+        try {
+          track.enabled = !next;
+        } catch {
+          // Ignore track toggle errors.
+        }
+      });
+    }
+    if (next) {
+      stopVadMonitor();
+    } else if (isVoiceSessionActive() && stream) {
+      startVadMonitor();
+    }
+  }
+
+  /** Stops only the active user utterance recorder (invalidating its callbacks). */
+  function discardVadTurn() {
+    vadTurnIdRef.current += 1;
     vadActiveRef.current = false;
     vadFinalizingRef.current = false;
-    vadTurnIdRef.current += 1;
     vadSpeechDetectedRef.current = false;
     vadSpeechAccumMsRef.current = 0;
     vadSilenceAccumMsRef.current = 0;
@@ -532,9 +569,194 @@ export function WikiChatWidget() {
     if (speakingIdRef.current === null) setAudioLevel(0);
   }
 
-  /** Closes the persistent Call Mode microphone stream and stops all VAD work. */
+  /** Stops the VAD monitor loop and discards any in-progress user utterance. */
+  function stopVadMonitor() {
+    if (vadRafRef.current !== null) {
+      cancelAnimationFrame(vadRafRef.current);
+      vadRafRef.current = null;
+    }
+    discardVadTurn();
+  }
+
+  /** Starts recording one user utterance on the persistent mic stream. */
+  function startVadTurn() {
+    const stream = callStreamRef.current;
+    if (!stream) return;
+    if (typeof MediaRecorder === "undefined") {
+      setVoiceNotice("Hands-free recording is not supported in this browser.");
+      return;
+    }
+    if (vadActiveRef.current || vadFinalizingRef.current) return;
+
+    let recorder: MediaRecorder;
+    try {
+      const mimeType = pickRecorderMimeType();
+      recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+    } catch {
+      setVoiceNotice("Hands-free listening could not start. Tap the mic to retry.");
+      return;
+    }
+
+    const chunks: BlobPart[] = [];
+    vadChunksRef.current = chunks;
+    vadRecorderRef.current = recorder;
+    vadSpeechDetectedRef.current = true;
+    vadSilenceAccumMsRef.current = 0;
+    vadFinalizingRef.current = false;
+    const turnId = vadTurnIdRef.current + 1;
+    vadTurnIdRef.current = turnId;
+    vadTurnStartRef.current = performance.now();
+    vadActiveRef.current = true;
+
+    recorder.ondataavailable = (event) => {
+      if (event.data && event.data.size > 0) chunks.push(event.data);
+    };
+    recorder.onerror = () => {
+      if (turnId !== vadTurnIdRef.current) return;
+      discardVadTurn();
+    };
+    recorder.onstop = () => {
+      if (turnId !== vadTurnIdRef.current) return;
+      const speechDetected = vadSpeechDetectedRef.current;
+      vadFinalizingRef.current = false;
+      vadActiveRef.current = false;
+      if (vadRecorderRef.current === recorder) vadRecorderRef.current = null;
+      vadChunksRef.current = [];
+      updateListeningMode("idle");
+      if (speakingIdRef.current === null) setAudioLevel(0);
+      if (!speechDetected) return;
+      const mime = recorder.mimeType || pickRecorderMimeType() || "audio/webm";
+      const blob = new Blob(chunks, { type: mime });
+      if (blob.size === 0) return;
+      void transcribeAndAsk(blob);
+    };
+
+    try {
+      recorder.start(250);
+    } catch {
+      vadActiveRef.current = false;
+      vadRecorderRef.current = null;
+      vadChunksRef.current = [];
+      setVoiceNotice("Hands-free listening could not start. Tap the mic to retry.");
+      return;
+    }
+    updateListeningMode("recording");
+  }
+
+  /** Stops the active user utterance and optionally sends it to STT. */
+  function finishVadTurn(send: boolean) {
+    const recorder = vadRecorderRef.current;
+    if (!recorder || !vadActiveRef.current) return;
+    if (!send) {
+      discardVadTurn();
+      return;
+    }
+    vadActiveRef.current = false;
+    vadFinalizingRef.current = true;
+    if (recorder.state !== "inactive") {
+      try {
+        recorder.stop();
+      } catch {
+        vadFinalizingRef.current = false;
+        discardVadTurn();
+      }
+    } else {
+      vadFinalizingRef.current = false;
+      discardVadTurn();
+    }
+  }
+
+  /**
+   * Persistent VAD monitor. Runs whenever voice mode or Call Mode is active —
+   * including while the guide is speaking, so user speech triggers barge-in.
+   */
+  function startVadMonitor() {
+    if (!isVoiceSessionActive()) return;
+    if (micPausedRef.current) return;
+    if (!callStreamRef.current || !callAnalyserRef.current) return;
+    if (vadRafRef.current !== null) return;
+
+    let lastTs = performance.now();
+    let lastLevelUpdate = 0;
+    const loop = (now: number) => {
+      if (!isVoiceSessionActive() || micPausedRef.current) {
+        vadRafRef.current = null;
+        return;
+      }
+      vadRafRef.current = requestAnimationFrame(loop);
+      const analyser = callAnalyserRef.current;
+      if (!analyser) return;
+      const dt = Math.min(250, Math.max(0, now - lastTs));
+      lastTs = now;
+      const speakingNow = speakingIdRef.current !== null;
+      const thinkingNow = loadingRef.current;
+
+      if (vadActiveRef.current) {
+        // Recording the user's utterance: track level and detect trailing silence.
+        const rms = readRawRms(analyser);
+        if (now - lastLevelUpdate >= 50) {
+          lastLevelUpdate = now;
+          setAudioLevel(readRmsLevel(analyser));
+        }
+        if (rms >= VAD_SPEECH_THRESHOLD) {
+          vadSpeechDetectedRef.current = true;
+          vadSilenceAccumMsRef.current = 0;
+        } else {
+          vadSilenceAccumMsRef.current += dt;
+          if (
+            now - vadTurnStartRef.current >= 250 &&
+            vadSilenceAccumMsRef.current >= VAD_SILENCE_MS
+          ) {
+            finishVadTurn(true);
+            return;
+          }
+        }
+        if (now - vadTurnStartRef.current >= VAD_MAX_TURN_MS) {
+          finishVadTurn(vadSpeechDetectedRef.current);
+        }
+        return;
+      }
+      if (vadFinalizingRef.current) return;
+
+      if (thinkingNow) {
+        // Ignore speech while the answer is being fetched.
+        vadSpeechAccumMsRef.current = 0;
+        vadSilenceAccumMsRef.current = 0;
+        if (now - lastLevelUpdate >= 50) {
+          lastLevelUpdate = now;
+          setAudioLevel(readRmsLevel(analyser));
+        }
+        return;
+      }
+
+      const threshold = speakingNow ? VAD_BARGE_IN_THRESHOLD : VAD_SPEECH_THRESHOLD;
+      const rms = readRawRms(analyser);
+      if (!speakingNow && now - lastLevelUpdate >= 50) {
+        lastLevelUpdate = now;
+        setAudioLevel(readRmsLevel(analyser));
+      }
+      if (rms >= threshold) {
+        vadSpeechAccumMsRef.current += dt;
+        if (vadSpeechAccumMsRef.current >= VAD_MIN_SPEECH_MS) {
+          vadSpeechAccumMsRef.current = 0;
+          if (speakingNow) {
+            interruptAssistantForBargeIn();
+          }
+          startVadTurn();
+          return;
+        }
+      } else {
+        vadSpeechAccumMsRef.current = 0;
+      }
+    };
+    vadRafRef.current = requestAnimationFrame(loop);
+  }
+
+  /** Closes the persistent microphone stream and stops all VAD work. */
   function stopCallSession() {
-    cancelCallVad();
+    stopVadMonitor();
     if (callMicSourceRef.current) {
       try {
         callMicSourceRef.current.disconnect();
@@ -557,17 +779,35 @@ export function WikiChatWidget() {
     }
   }
 
-  /** Opens the persistent call microphone once and starts hands-free listening. */
-  async function startCallSession() {
-    if (!callModeRef.current) return;
+  /**
+   * Opens the persistent microphone once with echo cancellation / noise
+   * suppression / auto gain, and starts always-on VAD. Used by both the chat
+   * panel voice mode and full-screen Call Mode.
+   */
+  async function startVoiceSession() {
+    if (!isVoiceSessionActive()) return;
     if (callStreamRef.current) {
-      maybeStartCallListening();
+      if (micPausedRef.current) {
+        callStreamRef.current.getTracks().forEach((track) => {
+          try {
+            track.enabled = false;
+          } catch {
+            // Ignore track toggle errors.
+          }
+        });
+      } else {
+        startVadMonitor();
+      }
       return;
     }
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setVoiceNotice(
         "Microphone is unavailable in this browser. Switch to Text chat to type your question.",
       );
+      if (!callModeRef.current) {
+        voiceModeRef.current = false;
+        setVoiceMode(false);
+      }
       return;
     }
     try {
@@ -578,7 +818,7 @@ export function WikiChatWidget() {
           autoGainControl: true,
         },
       });
-      if (!callModeRef.current || callStreamRef.current) {
+      if (!isVoiceSessionActive() || callStreamRef.current) {
         stream.getTracks().forEach((track) => {
           try {
             track.stop();
@@ -587,6 +827,15 @@ export function WikiChatWidget() {
           }
         });
         return;
+      }
+      if (micPausedRef.current) {
+        stream.getTracks().forEach((track) => {
+          try {
+            track.enabled = false;
+          } catch {
+            // Ignore track toggle errors.
+          }
+        });
       }
       callStreamRef.current = stream;
       const ctx = ensureAudioContext();
@@ -608,305 +857,267 @@ export function WikiChatWidget() {
           callAnalyserRef.current = null;
         }
       }
-      maybeStartCallListening();
+      if (!micPausedRef.current) startVadMonitor();
     } catch {
-      if (callModeRef.current) {
+      if (isVoiceSessionActive()) {
         setVoiceNotice(
           "Microphone access is unavailable. Allow microphone access or switch to Text chat.",
         );
       }
+      if (!callModeRef.current) {
+        voiceModeRef.current = false;
+        setVoiceMode(false);
+      }
     }
   }
 
-  /** Starts one hands-free VAD turn on the live Call Mode mic stream. */
-  function startCallListeningTurn() {
-    if (!callModeRef.current) return;
-    if (micPausedRef.current) return;
-    if (loadingRef.current || speakingIdRef.current !== null) return;
-    if (vadActiveRef.current) return;
-    const stream = callStreamRef.current;
-    const analyser = callAnalyserRef.current;
-    if (!stream || !analyser) return;
-    if (typeof MediaRecorder === "undefined") {
-      setVoiceNotice("Hands-free recording is not supported in this browser.");
-      return;
-    }
-
-    let recorder: MediaRecorder;
-    try {
-      const mimeType = pickRecorderMimeType();
-      recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
-    } catch {
-      setVoiceNotice("Hands-free listening could not start. Tap the mic to retry.");
-      return;
-    }
-
-    const chunks: BlobPart[] = [];
-    vadChunksRef.current = chunks;
-    vadRecorderRef.current = recorder;
-    vadSpeechDetectedRef.current = false;
-    vadSpeechAccumMsRef.current = 0;
-    vadSilenceAccumMsRef.current = 0;
-    vadFinalizingRef.current = false;
-    const turnStart = performance.now();
-    const turnId = vadTurnIdRef.current + 1;
-    vadTurnIdRef.current = turnId;
-    let lastTs = turnStart;
-    let lastLevelUpdate = 0;
-    let ended = false;
-    vadActiveRef.current = true;
-
-    const clearVadRaf = () => {
-      if (vadRafRef.current !== null) {
-        cancelAnimationFrame(vadRafRef.current);
-        vadRafRef.current = null;
-      }
-    };
-
-    recorder.ondataavailable = (event) => {
-      if (event.data && event.data.size > 0) chunks.push(event.data);
-    };
-    recorder.onerror = () => {
-      if (turnId !== vadTurnIdRef.current) return;
-      cancelCallVad();
-      maybeStartCallListening();
-    };
-    recorder.onstop = () => {
-      if (turnId !== vadTurnIdRef.current) return;
-      const speechDetected = vadSpeechDetectedRef.current;
-      vadFinalizingRef.current = false;
-      if (vadRecorderRef.current === recorder) vadRecorderRef.current = null;
-      vadChunksRef.current = [];
-      updateListeningMode("idle");
-      if (speakingIdRef.current === null) setAudioLevel(0);
-      if (!speechDetected) {
-        maybeStartCallListening();
-        return;
-      }
-      const mime = recorder.mimeType || pickRecorderMimeType() || "audio/webm";
-      const blob = new Blob(chunks, { type: mime });
-      if (blob.size === 0) {
-        maybeStartCallListening();
-        return;
-      }
-      void transcribeAndAsk(blob);
-    };
-
-    const finishTurn = (send: boolean) => {
-      if (ended || turnId !== vadTurnIdRef.current) return;
-      ended = true;
-      clearVadRaf();
-      if (!send) {
-        cancelCallVad();
-        maybeStartCallListening();
-        return;
-      }
-      vadActiveRef.current = false;
-      vadFinalizingRef.current = true;
-      if (recorder.state !== "inactive") {
-        try {
-          recorder.stop();
-        } catch {
-          vadFinalizingRef.current = false;
-          cancelCallVad();
-          maybeStartCallListening();
-        }
-      } else {
-        vadFinalizingRef.current = false;
-        cancelCallVad();
-        maybeStartCallListening();
-      }
-    };
-
-    try {
-      recorder.start(250);
-    } catch {
-      cancelCallVad();
-      setVoiceNotice("Hands-free listening could not start. Tap the mic to retry.");
-      return;
-    }
-    updateListeningMode("recording");
-
-    const loop = (now: number) => {
-      if (turnId !== vadTurnIdRef.current) return;
-      if (!callModeRef.current || micPausedRef.current) {
-        finishTurn(false);
-        return;
-      }
-      if (loadingRef.current || speakingIdRef.current !== null) {
-        finishTurn(false);
-        return;
-      }
-      const dt = Math.min(250, Math.max(0, now - lastTs));
-      lastTs = now;
-      const activeAnalyser = callAnalyserRef.current;
-      if (!activeAnalyser) {
-        finishTurn(false);
-        return;
-      }
-      const rms = readRawRms(activeAnalyser);
-      if (now - lastLevelUpdate >= 50) {
-        lastLevelUpdate = now;
-        setAudioLevel(readRmsLevel(activeAnalyser));
-      }
-      if (rms >= VAD_SPEECH_THRESHOLD) {
-        vadSpeechAccumMsRef.current += dt;
-        vadSilenceAccumMsRef.current = 0;
-        if (
-          !vadSpeechDetectedRef.current &&
-          vadSpeechAccumMsRef.current >= VAD_MIN_SPEECH_MS
-        ) {
-          vadSpeechDetectedRef.current = true;
-        }
-      } else {
-        vadSpeechAccumMsRef.current = 0;
-        if (vadSpeechDetectedRef.current) {
-          vadSilenceAccumMsRef.current += dt;
-          if (vadSilenceAccumMsRef.current >= VAD_SILENCE_MS) {
-            finishTurn(true);
-            return;
-          }
-        }
-      }
-      if (now - turnStart >= VAD_MAX_TURN_MS) {
-        finishTurn(vadSpeechDetectedRef.current);
-        return;
-      }
-      vadRafRef.current = requestAnimationFrame(loop);
-    };
-    vadRafRef.current = requestAnimationFrame(loop);
-  }
-
-  /** Immediately ends the current VAD turn and sends it when speech was heard. */
-  function stopCallVadTurnAndSend() {
-    if (vadFinalizingRef.current) return;
-    const recorder = vadRecorderRef.current;
-    if (!recorder || !vadActiveRef.current) return;
-    if (!vadSpeechDetectedRef.current) return;
-    vadActiveRef.current = false;
-    vadFinalizingRef.current = true;
-    if (vadRafRef.current !== null) {
-      cancelAnimationFrame(vadRafRef.current);
-      vadRafRef.current = null;
-    }
-    if (recorder.state !== "inactive") {
-      try {
-        recorder.stop();
-      } catch {
-        vadFinalizingRef.current = false;
-        cancelCallVad();
-        maybeStartCallListening();
-      }
-    } else {
-      vadFinalizingRef.current = false;
-      cancelCallVad();
-      maybeStartCallListening();
-    }
-  }
-
-  /** Center mic button in Call Mode: interrupt, finish speaking turn, or listen. */
+  /** Center mic button in Call Mode: interrupt, finish utterance, or resume. */
   function handleCallMicTap() {
     unlockAudio();
     if (speakingIdRef.current !== null) {
       stopSpeaking();
-      maybeStartCallListening();
+      startVadMonitor();
       return;
     }
     if (loadingRef.current) return;
-    if (vadActiveRef.current) {
-      if (vadSpeechDetectedRef.current) {
-        stopCallVadTurnAndSend();
-      }
-      return;
-    }
     if (micPausedRef.current) {
-      micPausedRef.current = false;
-      setMicPaused(false);
-      maybeStartCallListening();
+      applyMicPaused(false);
+      if (!callStreamRef.current) void startVoiceSession();
       return;
     }
     if (!callStreamRef.current) {
-      void startCallSession();
+      void startVoiceSession();
       return;
     }
-    maybeStartCallListening();
+    if (vadActiveRef.current) {
+      if (vadSpeechDetectedRef.current) {
+        finishVadTurn(true);
+      } else {
+        discardVadTurn();
+      }
+      startVadMonitor();
+      return;
+    }
+    startVadMonitor();
   }
 
-  /** Pauses/resumes hands-free listening without ending the call or guide audio. */
+  /** Mutes/unmutes the persistent microphone without closing the media stream. */
   function toggleCallMicPause() {
     unlockAudio();
     const next = !micPausedRef.current;
-    micPausedRef.current = next;
-    setMicPaused(next);
-    if (next) {
-      cancelCallVad();
-    } else {
+    applyMicPaused(next);
+    if (!next) {
       if (!callStreamRef.current) {
-        void startCallSession();
+        if (isVoiceSessionActive()) void startVoiceSession();
       } else {
-        maybeStartCallListening();
+        startVadMonitor();
       }
     }
   }
 
-  /** Fallback playback without createMediaElementSource (never mutes on suspend). */
-  async function playAudioElementFallback(
-    arrayBuffer: ArrayBuffer,
+  /** Chat panel mic button: start hands-free voice mode or toggle mic mute. */
+  function handleChatMicToggle() {
+    unlockAudio();
+    setError(null);
+    setVoiceNotice(null);
+    if (voiceModeRef.current) {
+      toggleCallMicPause();
+      return;
+    }
+    voiceModeRef.current = true;
+    setVoiceMode(true);
+    micPausedRef.current = false;
+    setMicPaused(false);
+    void startVoiceSession();
+  }
+
+  async function fetchTtsChunk(text: string, signal: AbortSignal): Promise<TtsChunkPayload> {
+    const response = await fetch("/api/voice/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+      cache: "no-store",
+      signal,
+    });
+    if (!response.ok) throw new Error(`tts_http_${response.status}`);
+    const contentType = response.headers.get("content-type") || "audio/mpeg";
+    const arrayBuffer = await response.arrayBuffer();
+    if (arrayBuffer.byteLength === 0) throw new Error("tts_empty_audio");
+    return { arrayBuffer, contentType };
+  }
+
+  /** Plays one TTS chunk via Web Audio (or an <audio> fallback) until it ends or is interrupted. */
+  function playAudioPayload(
+    payload: TtsChunkPayload,
     generation: number,
-    contentType = "audio/mpeg",
+    signal: AbortSignal,
   ): Promise<void> {
-    const url = URL.createObjectURL(new Blob([arrayBuffer], { type: contentType }));
-    ttsUrlRef.current = url;
-    const element = new Audio(url);
-    element.preload = "auto";
-    audioElRef.current = element;
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      let currentSource: AudioBufferSourceNode | null = null;
+      let currentElement: HTMLAudioElement | null = null;
+      let currentUrl: string | null = null;
 
-    const cleanup = () => {
-      if (audioElRef.current === element) audioElRef.current = null;
-      if (ttsUrlRef.current === url) {
-        URL.revokeObjectURL(url);
-        ttsUrlRef.current = null;
-      }
-    };
-    const finish = () => {
-      cleanup();
-      if (speechGenerationRef.current === generation) {
-        updateSpeakingId(null);
-        if (listeningModeRef.current !== "recording") setAudioLevel(0);
-        maybeStartCallListening();
-      }
-    };
+      const cleanupOwn = () => {
+        if (playbackRafRef.current !== null) {
+          cancelAnimationFrame(playbackRafRef.current);
+          playbackRafRef.current = null;
+        }
+        if (currentSource) {
+          if (playbackSourceRef.current === currentSource) {
+            playbackSourceRef.current = null;
+          }
+          currentSource.onended = null;
+          try {
+            currentSource.stop();
+          } catch {
+            // Ignore stop errors (already ended or never started).
+          }
+          try {
+            currentSource.disconnect();
+          } catch {
+            // Ignore disconnect errors.
+          }
+          currentSource = null;
+        }
+        if (playbackAnalyserRef.current) {
+          try {
+            playbackAnalyserRef.current.disconnect();
+          } catch {
+            // Ignore disconnect errors.
+          }
+        }
+        if (currentElement) {
+          if (audioElRef.current === currentElement) audioElRef.current = null;
+          currentElement.onended = null;
+          currentElement.onerror = null;
+          try {
+            currentElement.pause();
+          } catch {
+            // Ignore pause errors.
+          }
+          currentElement = null;
+        }
+        if (currentUrl) {
+          if (ttsUrlRef.current === currentUrl) ttsUrlRef.current = null;
+          URL.revokeObjectURL(currentUrl);
+          currentUrl = null;
+        }
+      };
 
-    element.onended = finish;
-    element.onerror = () => {
-      cleanup();
-      if (speechGenerationRef.current === generation) {
-        setVoiceNotice("Spoken audio could not be played. Please try again.");
-        updateSpeakingId(null);
-        if (listeningModeRef.current !== "recording") setAudioLevel(0);
-        maybeStartCallListening();
+      let stop: () => void = () => {};
+      const onAbort = () => stop();
+      const detachAbort = () => signal.removeEventListener("abort", onAbort);
+      const settle = () => {
+        if (settled) return;
+        settled = true;
+        detachAbort();
+        if (playbackStopRef.current === stop) playbackStopRef.current = null;
+        resolve();
+      };
+      stop = () => {
+        cleanupOwn();
+        settle();
+      };
+      playbackStopRef.current = stop;
+      if (signal.aborted) {
+        stop();
+        return;
       }
-    };
+      signal.addEventListener("abort", onAbort, { once: true });
 
-    try {
-      await element.play();
-    } catch (caught) {
-      if (speechGenerationRef.current !== generation) return;
-      cleanup();
-      const name = caught instanceof Error ? caught.name : "";
-      setVoiceNotice(
-        name === "NotAllowedError"
-          ? "Sound was blocked by your browser. Tap once on the page, then tap the speaker icon to hear this answer."
-          : "Spoken audio is unavailable right now. Please try again.",
-      );
-      updateSpeakingId(null);
-      if (listeningModeRef.current !== "recording") setAudioLevel(0);
-      maybeStartCallListening();
-    }
+      const finish = () => {
+        cleanupOwn();
+        settle();
+      };
+
+      const start = async () => {
+        const ctx = ensureAudioContext();
+        if (ctx) {
+          try {
+            if (ctx.state === "suspended") await ctx.resume();
+          } catch {
+            // Fall through to the HTMLAudioElement path below.
+          }
+        }
+        if (settled || speechGenerationRef.current !== generation || signal.aborted) {
+          if (!settled) stop();
+          return;
+        }
+
+        if (ctx && ctx.state === "running" && typeof ctx.decodeAudioData === "function") {
+          try {
+            const audioBuffer = await ctx.decodeAudioData(payload.arrayBuffer.slice(0));
+            if (settled || speechGenerationRef.current !== generation || signal.aborted) {
+              if (!settled) stop();
+              return;
+            }
+            const analyser = ensurePlaybackAnalyser(ctx);
+            const source = ctx.createBufferSource();
+            source.buffer = audioBuffer;
+            source.connect(analyser);
+            analyser.connect(ctx.destination);
+            playbackSourceRef.current = source;
+            currentSource = source;
+            source.onended = () => {
+              if (settled || currentSource !== source) return;
+              finish();
+            };
+            let lastUpdate = 0;
+            const loop = (now: number) => {
+              if (settled || speechGenerationRef.current !== generation) return;
+              if (now - lastUpdate >= 40) {
+                lastUpdate = now;
+                setAudioLevel(readRmsLevel(analyser));
+              }
+              playbackRafRef.current = requestAnimationFrame(loop);
+            };
+            playbackRafRef.current = requestAnimationFrame(loop);
+            source.start(0);
+            return;
+          } catch {
+            cleanupOwn();
+            if (settled || speechGenerationRef.current !== generation || signal.aborted) {
+              if (!settled) stop();
+              return;
+            }
+          }
+        }
+
+        const url = URL.createObjectURL(
+          new Blob([payload.arrayBuffer], { type: payload.contentType }),
+        );
+        currentUrl = url;
+        ttsUrlRef.current = url;
+        const element = new Audio(url);
+        element.preload = "auto";
+        audioElRef.current = element;
+        currentElement = element;
+        element.onended = () => finish();
+        element.onerror = () => finish();
+        try {
+          await element.play();
+        } catch (caught) {
+          if (settled) return;
+          const name = caught instanceof Error ? caught.name : "";
+          setVoiceNotice(
+            name === "NotAllowedError"
+              ? "Sound was blocked by your browser. Tap once on the page, then tap the speaker icon to hear this answer."
+              : "Spoken audio is unavailable right now. Please try again.",
+          );
+          finish();
+        }
+      };
+      void start();
+    });
   }
 
+  /**
+   * Pipelined sentence-by-sentence TTS: chunk 0 is fetched immediately while
+   * later chunks prefetch concurrently (max 3 in flight), and each chunk plays
+   * as soon as it arrives. One AbortController per turn cancels all in-flight
+   * requests and queued/playing audio on any interrupt.
+   */
   async function speak(rawText: string, messageId: string) {
     const text = rawText.trim();
     if (!text) return;
@@ -915,239 +1126,71 @@ export function WikiChatWidget() {
       return;
     }
     stopSpeaking();
-    speechGenerationRef.current += 1;
-    const generation = speechGenerationRef.current;
+    const chunks = splitTextForStreamingTts(text);
+    if (chunks.length === 0) return;
+
+    const generation = speechGenerationRef.current + 1;
+    speechGenerationRef.current = generation;
+    const controller = new AbortController();
+    ttsAbortRef.current = controller;
     updateSpeakingId(messageId);
     setVoiceNotice(null);
+    clearInterrupted();
 
+    const chunkPromises: Array<Promise<TtsChunkPayload | null> | undefined> = [];
+    let nextToStart = 0;
+    let inFlight = 0;
+    let pump: () => void = () => {};
+    const startFetch = (index: number): Promise<TtsChunkPayload | null> => {
+      const chunkText = chunks[index] ?? "";
+      if (!chunkText) return Promise.resolve(null);
+      inFlight += 1;
+      return fetchTtsChunk(chunkText, controller.signal)
+        .catch(() => null)
+        .finally(() => {
+          inFlight -= 1;
+          pump();
+        });
+    };
+    pump = () => {
+      if (controller.signal.aborted || speechGenerationRef.current !== generation) return;
+      while (nextToStart < chunks.length && inFlight < TTS_PREFETCH_CONCURRENCY) {
+        const index = nextToStart;
+        nextToStart += 1;
+        chunkPromises[index] = startFetch(index);
+      }
+    };
+    pump();
+
+    let failed = false;
     try {
-      const response = await fetch("/api/voice/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
-        cache: "no-store",
-      });
-      if (speechGenerationRef.current !== generation) return;
-      if (!response.ok) throw new Error(`tts_http_${response.status}`);
-      const contentType = response.headers.get("content-type") || "audio/mpeg";
-      const arrayBuffer = await response.arrayBuffer();
-      if (speechGenerationRef.current !== generation) return;
-      if (arrayBuffer.byteLength === 0) throw new Error("tts_empty_audio");
-
-      const ctx = ensureAudioContext();
-      if (ctx) {
-        try {
-          if (ctx.state === "suspended") await ctx.resume();
-        } catch {
-          // If resume fails, fall back to the HTMLAudioElement path below.
+      for (let index = 0; index < chunks.length; index += 1) {
+        if (controller.signal.aborted || speechGenerationRef.current !== generation) return;
+        let pending = chunkPromises[index];
+        if (!pending) {
+          chunkPromises[index] = startFetch(index);
+          pending = chunkPromises[index];
         }
-      }
-      if (speechGenerationRef.current !== generation) return;
-
-      if (ctx && ctx.state === "running" && typeof ctx.decodeAudioData === "function") {
-        try {
-          const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
-          if (speechGenerationRef.current !== generation) return;
-          const analyser = ensurePlaybackAnalyser(ctx);
-          const source = ctx.createBufferSource();
-          source.buffer = audioBuffer;
-          source.connect(analyser);
-          analyser.connect(ctx.destination);
-          playbackSourceRef.current = source;
-
-          source.onended = () => {
-            if (playbackSourceRef.current !== source) return;
-            stopPlaybackNodes();
-            if (speechGenerationRef.current === generation) {
-              updateSpeakingId(null);
-              if (listeningModeRef.current !== "recording") setAudioLevel(0);
-              maybeStartCallListening();
-            }
-          };
-
-          let lastUpdate = 0;
-          const loop = (now: number) => {
-            if (speechGenerationRef.current !== generation) return;
-            if (now - lastUpdate >= 40) {
-              lastUpdate = now;
-              setAudioLevel(readRmsLevel(analyser));
-            }
-            playbackRafRef.current = requestAnimationFrame(loop);
-          };
-          playbackRafRef.current = requestAnimationFrame(loop);
-
-          source.start(0);
-          return;
-        } catch {
-          stopPlaybackNodes();
-          if (speechGenerationRef.current !== generation) return;
+        const payload = await pending;
+        if (controller.signal.aborted || speechGenerationRef.current !== generation) return;
+        if (!payload) {
+          failed = true;
+          break;
         }
+        await playAudioPayload(payload, generation, controller.signal);
+        if (controller.signal.aborted || speechGenerationRef.current !== generation) return;
       }
-
-      await playAudioElementFallback(arrayBuffer, generation, contentType);
-    } catch {
-      if (speechGenerationRef.current !== generation) return;
-      stopPlaybackNodes();
-      setVoiceNotice("Spoken audio is unavailable right now. Please try again.");
-      updateSpeakingId(null);
-      if (listeningModeRef.current !== "recording") setAudioLevel(0);
-      maybeStartCallListening();
-    }
-  }
-
-  function cleanupMic() {
-    if (micRafRef.current !== null) {
-      cancelAnimationFrame(micRafRef.current);
-      micRafRef.current = null;
-    }
-    if (micSourceRef.current) {
-      try {
-        micSourceRef.current.disconnect();
-      } catch {
-        // Ignore disconnect errors.
-      }
-      micSourceRef.current = null;
-    }
-    micAnalyserRef.current = null;
-    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
-    mediaStreamRef.current = null;
-    mediaRecorderRef.current = null;
-    updateListeningMode("idle");
-    setAudioLevel(0);
-  }
-
-  async function startRecording() {
-    if (loadingRef.current) return;
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      setError("Voice input is not supported in this browser. You can type your question instead.");
-      return;
-    }
-    stopSpeaking();
-    setError(null);
-    setVoiceNotice(null);
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (mediaRecorderRef.current !== null || loadingRef.current) {
-        stream.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      mediaStreamRef.current = stream;
-
-      // Connect the live mic stream to an AnalyserNode so waves/mouth react live.
-      const ctx = ensureAudioContext();
-      if (ctx) {
-        try {
-          if (ctx.state === "suspended") await ctx.resume();
-        } catch {
-          // Ignore resume errors; recording still proceeds.
+    } finally {
+      if (speechGenerationRef.current === generation && !controller.signal.aborted) {
+        if (ttsAbortRef.current === controller) ttsAbortRef.current = null;
+        updateSpeakingId(null);
+        setAudioLevel(0);
+        if (failed) {
+          setVoiceNotice("Spoken audio is unavailable right now. Please try again.");
         }
-        try {
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 512;
-          analyser.smoothingTimeConstant = 0.4;
-          const source = ctx.createMediaStreamSource(stream);
-          source.connect(analyser);
-          micAnalyserRef.current = analyser;
-          micSourceRef.current = source;
-          let lastUpdate = 0;
-          const loop = (now: number) => {
-            const activeAnalyser = micAnalyserRef.current;
-            if (!activeAnalyser) return;
-            if (now - lastUpdate >= 50) {
-              lastUpdate = now;
-              setAudioLevel(readRmsLevel(activeAnalyser));
-            }
-            micRafRef.current = requestAnimationFrame(loop);
-          };
-          micRafRef.current = requestAnimationFrame(loop);
-        } catch {
-          // Live mic level is optional; MediaRecorder still captures audio.
-        }
+        startVadMonitor();
       }
-
-      const mimeType = pickRecorderMimeType();
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
-      const chunks: BlobPart[] = [];
-      discardRecordingRef.current = false;
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunks.push(event.data);
-      };
-      recorder.onstop = () => {
-        const resolvedMime = recorder.mimeType || mimeType || "audio/webm";
-        const blob = new Blob(chunks, { type: resolvedMime });
-        const shouldDiscard = discardRecordingRef.current;
-        discardRecordingRef.current = false;
-        cleanupMic();
-        if (shouldDiscard) return;
-        if (blob.size === 0) {
-          setError("No audio was recorded. Please try again.");
-          return;
-        }
-        void transcribeAndAsk(blob);
-      };
-      recorder.onerror = () => {
-        cleanupMic();
-        setError("Recording failed. Please try again or type your question.");
-      };
-
-      recorder.start();
-      updateListeningMode("recording");
-    } catch {
-      cleanupMic();
-      setError(
-        "Microphone access was denied. Allow microphone access or type your question instead.",
-      );
     }
-  }
-
-  function stopRecording() {
-    const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== "inactive") {
-      try {
-        recorder.stop();
-      } catch {
-        cleanupMic();
-      }
-    } else {
-      cleanupMic();
-    }
-  }
-
-  function cancelRecording() {
-    const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== "inactive") {
-      discardRecordingRef.current = true;
-      try {
-        recorder.stop();
-      } catch {
-        discardRecordingRef.current = false;
-        cleanupMic();
-        return;
-      }
-      updateListeningMode("idle");
-      if (micRafRef.current !== null) {
-        cancelAnimationFrame(micRafRef.current);
-        micRafRef.current = null;
-      }
-      setAudioLevel(0);
-    } else {
-      discardRecordingRef.current = false;
-      cleanupMic();
-    }
-  }
-
-  function toggleListening() {
-    unlockAudio();
-    if (listeningModeRef.current !== "idle") {
-      stopRecording();
-      return;
-    }
-    void startRecording();
   }
 
   async function transcribeAndAsk(blob: Blob) {
@@ -1201,9 +1244,9 @@ export function WikiChatWidget() {
         sttAbortRef.current = null;
         loadingRef.current = false;
         setLoading(false);
-        if (callModeRef.current && !transcript) {
-          // Empty or failed STT: resume hands-free listening in Call Mode.
-          maybeStartCallListening();
+        if (!transcript && isVoiceSessionActive()) {
+          // Empty or failed STT: resume hands-free listening.
+          startVadMonitor();
         }
       }
     }
@@ -1211,7 +1254,7 @@ export function WikiChatWidget() {
     if (controller.signal.aborted) return;
     // Append the user's message and start /api/chat immediately so Call Mode
     // shows YOU: "<transcript>" + "Guide is thinking..." while the answer loads.
-    await submitQuestion(transcript, { mode: callModeRef.current ? "voice" : "text" });
+    await submitQuestion(transcript, { mode: isVoiceSessionActive() ? "voice" : "text" });
   }
 
   async function submitQuestion(
@@ -1229,7 +1272,7 @@ export function WikiChatWidget() {
     setInput("");
     loadingRef.current = true;
     setLoading(true);
-    const mode = options?.mode ?? (callModeRef.current ? "voice" : "text");
+    const mode = options?.mode ?? (isVoiceSessionActive() ? "voice" : "text");
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -1275,7 +1318,7 @@ export function WikiChatWidget() {
         abortControllerRef.current = null;
         loadingRef.current = false;
         setLoading(false);
-        maybeStartCallListening();
+        startVadMonitor();
       }
     }
   }
@@ -1295,7 +1338,7 @@ export function WikiChatWidget() {
     setMuted(next);
     if (next) {
       stopSpeaking();
-      maybeStartCallListening();
+      startVadMonitor();
     }
   }
 
@@ -1304,21 +1347,25 @@ export function WikiChatWidget() {
     setError(null);
     setVoiceNotice(null);
     stopSpeaking();
-    if (listeningModeRef.current !== "idle") cancelRecording();
+    clearInterrupted();
     stopCallSession();
+    voiceModeRef.current = false;
+    setVoiceMode(false);
     micPausedRef.current = false;
     setMicPaused(false);
     callModeRef.current = true;
     setCallMode(true);
-    void startCallSession();
+    void startVoiceSession();
   }
 
   function endCall() {
     stopSpeaking();
-    if (listeningModeRef.current !== "idle") cancelRecording();
+    clearInterrupted();
     stopCallSession();
     callModeRef.current = false;
     setCallMode(false);
+    voiceModeRef.current = false;
+    setVoiceMode(false);
     micPausedRef.current = false;
     setMicPaused(false);
     setVoiceNotice(null);
@@ -1327,10 +1374,12 @@ export function WikiChatWidget() {
   function switchToText() {
     unlockAudio();
     stopSpeaking();
-    if (listeningModeRef.current !== "idle") cancelRecording();
+    clearInterrupted();
     stopCallSession();
     callModeRef.current = false;
     setCallMode(false);
+    voiceModeRef.current = false;
+    setVoiceMode(false);
     micPausedRef.current = false;
     setMicPaused(false);
     setVoiceNotice(null);
@@ -1343,8 +1392,10 @@ export function WikiChatWidget() {
     sttAbortRef.current?.abort();
     sttAbortRef.current = null;
     stopSpeaking();
-    if (listeningModeRef.current !== "idle") cancelRecording();
+    clearInterrupted();
     stopCallSession();
+    voiceModeRef.current = false;
+    setVoiceMode(false);
     micPausedRef.current = false;
     setMicPaused(false);
     messagesRef.current = [];
@@ -1363,39 +1414,63 @@ export function WikiChatWidget() {
 
   function handleClose() {
     stopSpeaking();
-    if (listeningModeRef.current !== "idle") cancelRecording();
+    clearInterrupted();
     stopCallSession();
+    voiceModeRef.current = false;
+    setVoiceMode(false);
+    micPausedRef.current = false;
+    setMicPaused(false);
     setOpen(false);
   }
 
-  const avatarState: GuideAvatarState =
+  const voiceSessionActive = callMode || voiceMode;
+  const voiceSessionListening = voiceSessionActive && !micPaused;
+  const voiceState: VoiceUiState =
     speakingId !== null
       ? "speaking"
-      : listeningMode !== "idle"
-        ? "listening"
-        : loading
-          ? "thinking"
+      : loading
+        ? "thinking"
+        : interrupted
+          ? "interrupted"
+          : voiceSessionListening || (listeningMode !== "idle" && !micPaused)
+            ? "listening"
+            : "idle";
+  const avatarState: GuideAvatarState =
+    voiceState === "speaking"
+      ? "speaking"
+      : voiceState === "thinking"
+        ? "thinking"
+        : voiceState === "listening" || voiceState === "interrupted"
+          ? "listening"
           : "idle";
   const statusLabel =
-    avatarState === "speaking"
+    voiceState === "speaking"
       ? "Speaking..."
-      : avatarState === "listening"
-        ? "Listening..."
-        : avatarState === "thinking"
-          ? "Thinking..."
-          : "Ready";
-  const micLabel =
-    listeningMode === "idle" ? "Start voice input" : "Stop recording and send";
-  const callListening = listeningMode !== "idle" && !micPaused;
+      : voiceState === "thinking"
+        ? "Thinking..."
+        : voiceState === "interrupted"
+          ? "Interrupted"
+          : voiceState === "listening"
+            ? "Listening..."
+            : "Ready";
+  const micLabel = voiceMode
+    ? micPaused
+      ? "Unmute microphone"
+      : "Mute microphone"
+    : "Start hands-free voice input";
+  const callListening = callMode && !micPaused;
+  const callRecording = listeningMode === "recording";
 
   if (callMode) {
     return (
       <CallModeOverlay
         avatarState={avatarState}
+        voiceState={voiceState}
         audioLevel={audioLevel}
         messages={messages}
         loading={loading}
         listening={callListening}
+        recording={callRecording}
         muted={muted}
         micPaused={micPaused}
         notice={voiceNotice}
@@ -1461,12 +1536,18 @@ export function WikiChatWidget() {
           </p>
           <span
             aria-live="polite"
-            className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary"
+            className={cn(
+              "mt-1 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium",
+              voiceState === "interrupted"
+                ? "bg-terracotta/10 text-terracotta"
+                : "bg-primary/10 text-primary",
+            )}
           >
             <span
               className={cn(
-                "size-1.5 rounded-full bg-primary",
-                avatarState !== "idle" && "animate-pulse",
+                "size-1.5 rounded-full",
+                voiceState === "interrupted" ? "bg-terracotta" : "bg-primary",
+                voiceState !== "idle" && "animate-pulse",
               )}
             />
             {statusLabel}
@@ -1682,7 +1763,7 @@ export function WikiChatWidget() {
               <span className="absolute inline-flex size-full animate-ping rounded-full bg-terracotta opacity-70" />
               <span className="relative inline-flex size-2 rounded-full bg-terracotta" />
             </span>
-            Recording {formatDuration(recordingSeconds)} — tap stop to send
+            Recording {formatDuration(recordingSeconds)} — pause to send
           </div>
         ) : null}
         <form
@@ -1704,7 +1785,11 @@ export function WikiChatWidget() {
               }
             }}
             placeholder={
-              listeningMode === "recording" ? "Listening… tap stop to send" : "Ask in English..."
+              listeningMode === "recording"
+                ? "Listening… speak now"
+                : voiceMode && !micPaused
+                  ? "Listening… speak or type"
+                  : "Ask in English..."
             }
             aria-label="Ask a question in English"
             disabled={listeningMode !== "idle"}
@@ -1712,19 +1797,22 @@ export function WikiChatWidget() {
           />
           <button
             type="button"
-            onClick={toggleListening}
-            disabled={loading}
+            onClick={handleChatMicToggle}
+            disabled={loading && !voiceMode}
             aria-label={micLabel}
             title={micLabel}
+            aria-pressed={voiceMode && !micPaused}
             className={cn(
               "inline-flex size-10 shrink-0 items-center justify-center rounded-full border transition-colors disabled:opacity-50",
-              listeningMode !== "idle"
+              voiceMode && !micPaused
                 ? "border-terracotta bg-terracotta text-white"
-                : "border-border bg-card text-foreground hover:bg-secondary",
+                : voiceMode && micPaused
+                  ? "border-terracotta/50 bg-terracotta/15 text-terracotta"
+                  : "border-border bg-card text-foreground hover:bg-secondary",
             )}
           >
-            {listeningMode !== "idle" ? (
-              <Square className="size-4" />
+            {voiceMode && micPaused ? (
+              <MicOff className="size-4" />
             ) : (
               <Mic className="size-4" />
             )}

@@ -41,11 +41,11 @@ ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
+    && apt-get install -y --no-install-recommends curl ffmpeg python3 python3-pil fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 1001 nodejs \
     && useradd --system --uid 1001 --gid nodejs --home-dir /app nextjs \
-    && install -d -o nextjs -g nodejs /app /data /data/uploads
+    && install -d -o nextjs -g nodejs /app /data /data/uploads /data/media /data/media/jobs
 
 COPY --from=prod-deps --chown=nextjs:nodejs /app/node_modules ./node_modules
 COPY --from=builder --chown=nextjs:nodejs /app/.next ./.next

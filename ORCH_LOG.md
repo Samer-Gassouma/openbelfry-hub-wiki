@@ -468,3 +468,63 @@ Status: **complete** (`npm run typecheck`, `npm run lint`, `npm test` 159/159 ac
 
 - `tests/belfry-events.test.ts` (new, 14 tests): snake_case parsing + odd/missing fields, custom URL, malformed/non-OK payloads, TTL caching + expiry, stale-on-error, `AbortSignal.timeout(3000)` timeout resilience, cache clearing, knowledge text/source formatting, prompt placement + `citedUrls` schema, live-event citation validation (live-only valid, unknown/duplicate dropped, refusal), fallback title/location matching, and `POST /api/chat` live-feed integration.
 - `npm run typecheck` → exits 0; `npm run lint` → exits 0; `npm test` → 8 test files, 159 tests passing; `npm run build` → exits 0.
+
+## 2026-12-22 — Low-Latency Voice + Barge-In, Smart Post Composer & Background Jobs, Local Ollama Curator
+
+Status: **complete** (`npm run typecheck` exits 0; `npm test` → 10 test files, 197 tests passing). Not committed.
+
+### Voice low-latency + barge-in upgrade
+
+- `src/lib/voice-utils.ts`: added `splitTextForStreamingTts()` so replies are synthesized sentence-by-sentence in a pipelined queue (`WikiChatWidget` keeps a bounded number of TTS fetches in flight and plays chunks back-to-back), cutting time-to-first-audio.
+- `src/app/api/voice/tts/route.ts`: upstream synthesis now aborts via `AbortSignal.any([request.signal, timeout])` when the client interrupts playback.
+- `voice-engine/app.py`: Edge-TTS primary with a tighter 2.2s timeout; local fallback synthesizes in-memory through a preloaded `PiperVoice` (no per-request subprocess, lock-guarded) for faster offline TTS.
+- `src/components/WikiChatWidget.tsx` + `CallModeOverlay.tsx`: real-time VAD barge-in while the guide is speaking (higher speech threshold `0.09`), immediate TTS/source abort on user speech or center-mic tap, visible `interrupted` voice state (1.2s), auto re-listen after playback, and mic pause/resume kept distinct from guide audio mute.
+- `src/lib/chat-grounding.ts` + `src/app/api/chat/route.ts`: timeframe event-question refusal override (`buildEventTimeframeAnswer`) returns grounded "next upcoming event" answers from the live Belfry feed instead of a flat refusal.
+- `tests/voice-api.test.ts` + `tests/belfry-events.test.ts`: added coverage for abort propagation, streaming TTS splitting, and live-event timeframe answers.
+
+### 3-mode Smart Post Composer + persistent background jobs
+
+- `src/components/SmartPostComposer.tsx` + `src/app/create/page.tsx`: Text / Voice / Video composer with Markdown Write|Preview editor, attachment upload, voice MediaRecorder capture/upload/pause, camera or upload walk-and-talk video, job hydration from `?jobId=`, annotated screenshot gallery, transcript panel, Smart Assist (`POST /api/posts/assist`), related-post cards, and Curator-driven Space & Category placement.
+- `src/lib/post-jobs.ts`: SQLite `post_jobs` table (queued/processing/ready/failed, stage, progress, room/author, media path/URL, result JSON, error, seen-at) with `serializePostJob` emitting camelCase + snake_case aliases; `getMediaRoot()` under `${DATA_DIR}/media`.
+- `src/lib/smart-post.ts`: detached voice pipeline (STT → structured Markdown draft → related posts) and video pipeline (ffmpeg audio extract → STT → keyframe extraction → Gemini vision analysis → Pillow-annotated screenshots → narrative Markdown → related posts), with deterministic fallbacks.
+- Routes: `POST /api/posts/from-voice`, `POST /api/posts/from-video` (202 + background enqueue), `POST /api/posts/assist`, `GET /api/posts/jobs`, `GET /api/posts/jobs/[id]`, `POST /api/posts/jobs/[id]/seen`, `POST /api/posts/jobs/[id]/retry`, and `GET/HEAD /api/media/[...path]` with HTTP Range support and traversal guards.
+- `src/components/PostJobsContext.tsx` + `PostJobsBell.tsx`: provider wired in `WikiShell`, 3s/20s adaptive polling, toast + browser notifications on ready/failed, unseen badge, mark-seen, retry, and shared job field helpers.
+- `tests/smart-posts.test.ts`: job lifecycle, media range serving, assist, and voice/video pipeline tests.
+
+### Local Dockerized Ollama Space & Category Curator agent
+
+- `docker-compose.yml`: added `ollama` service (`ollama/ollama:latest`, `ollama_data` volume, healthcheck) and wired `hub-wiki` with `OLLAMA_URL=http://ollama:11434` and `LOCAL_AGENT_MODEL` (default `qwen2.5:1.5b`).
+- `src/lib/curator.ts`: `categories` + `curator_actions` tables, lazy `wiki_pages.category_id` migration, five seeded starter categories, Ollama `/api/tags` status with background model pull, JSON chat classification with deterministic keyword fallback, taxonomy organizer (merge duplicates, refine descriptions, file uncategorized posts), and action logging.
+- Routes: `GET /api/categories`, `GET /api/curator/status`, `POST /api/curator/classify`, `POST /api/curator/organize`, `GET /api/curator/logs`.
+- `src/components/CuratorDrawer.tsx` (mounted in `TopBar`) shows model state, counts, taxonomy lists, organization pass with apply toggle, and recent actions; `SidebarNav` lists categories; composer auto-suggests space/category and calls `/api/curator/classify` after publish.
+- `tests/curator.test.ts`: schema/seeding, model + fallback classification, organize pass, and API route tests.
+
+### Integration audit fixes
+
+- Verified JSON field alignment across posts/jobs APIs ↔ `PostJobsContext`/`PostJobsBell`/`SmartPostComposer` and curator/categories APIs ↔ `CuratorDrawer`/`SmartPostComposer`/`SidebarNav` (all matched; post jobs serialize both camelCase and snake_case).
+- `SmartPostComposer` now sends `categoryId` on publish; `src/lib/wiki-input.ts` accepts optional `categoryId`/`category_id`, and `src/lib/db.ts` lazily persists it to `category_id` via `setWikiPageCategoryId()` (column created only when a categoryId is supplied, so `/api/wiki` POST behavior without it is unchanged).
+
+### Verification
+
+- `npm run typecheck` → `tsc --noEmit` exits 0.
+- `npm test` → 10 test files, 197 tests passing.
+
+## 2026-12-22 — Live E2E Verification & 3 Fixes
+
+Status: **complete** (`npm run typecheck` exits 0; `npm test` → 10 test files, 200 tests passing). Not committed.
+
+### Live E2E results
+
+- Streams A–D complete.
+- Docker image rebuilt; used `docker build --network=host` workaround for build-time DNS failure.
+- Pulled local Ollama model `qwen2.5:1.5b`; curator status reports `ready`.
+- Live checks passed: TTS ~2.5s (down from ~8s before), "events this week" question answered from live Belfry feed, voice/video post jobs reach `ready`, `/api/media` Range serving OK, curator status/classify/organize OK.
+
+### Fixes
+
+- `src/lib/smart-post.ts`: annotated frame labels/captions now deduplicate repeated adjacent words/phrases and strip a leading duplicate label from captions, producing clean headings like `### 2. Red control box — shown during the ongoing system demonstration.`; normalized label/caption stored on frames; related-post markdown uses the full title and `[Title](/wiki/slug)` links.
+- `src/lib/curator.ts`: classify calls Ollama first with 20s timeout and JSON-format output, parses JSON tolerantly (fences/prose), returns `engine: "ollama" | "heuristic"`, and the heuristic fallback derives clean short topic names (e.g. `Solar Water Pump`) instead of suffixing titles with `Notes`/`Space` fragments.
+- `tests/smart-posts.test.ts` + `tests/curator.test.ts`: added coverage for caption deduplication, full related-post links, clean fallback category naming, tolerant Ollama JSON parsing, and `engine` reporting.
+- TTS latency fix: `voice-engine/app.py` now defaults to preloaded in-memory local Piper (`piper-local`, `audio/wav`) first with streaming chunk support preserved; Edge-TTS is opt-in via `TTS_ENGINE=edge-tts` (primary) or `TTS_EDGE_ENABLED=1` (fallback), `/health` reports the active engine order, and `tests/voice-api.test.ts` covers the Piper-first default; `npm run typecheck && npm test` → 10 files, 202 tests passing.
+- Post-E2E regressions fixed: curator classify now uses a compact prompt with `keep_alive: "30m"`, `num_predict: 120`, JSON format, 45s timeout and a status-triggered warmup (plus `OLLAMA_KEEP_ALIVE=30m` on the ollama service; direct generate timed at 9.4s), and video frame sanitization preserves LLM labels/captions when vision indices are duplicated/out-of-range while retrying transient Gemini failures (with dedup intact); `npm run typecheck && npm test` → 10 files, 203 tests passing.
+- Live-only regressions fixed (verified live): Ollama classify was truncated at `num_predict: 120` (`done_reason: "length"`) so JSON parsing returned `null` → heuristic; raised to 220 with truncated-JSON repair and id/slug matching in `findCategory`/`findSpace` (live `engine: "ollama"`, ~11.3s, category `Events & Gatherings`), and Gemini vision fell back because `gemini-3.5-flash-lite` returned HTTP 503 while the fallback `gemini-2.5-flash` is retired (404); switched vision fallback to `gemini-3-flash-preview` (live `analysis_source: "gemini"`, captions like `Red control box — housing the battery and controller is displayed.`); `npm run typecheck && npm test` → 10 files, 203 tests passing.

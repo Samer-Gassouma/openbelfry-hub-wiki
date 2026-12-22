@@ -9,11 +9,13 @@ import {
   type LiveEventSource,
 } from "@/lib/belfry-events";
 import {
+  buildEventTimeframeAnswer,
   buildFallbackChatResponse,
   buildGroundedSystemPrompt,
   buildRetrievalQuery,
   findKeywordMatchedPages,
   parseAndValidateChatResponse,
+  REFUSAL_MESSAGE,
   sanitizeHistory,
   type ChatHistoryItem,
   type ChatMode,
@@ -299,6 +301,21 @@ async function answerWithGemini(
   return parseAndValidateChatResponse(rawText, retrievedPages, liveEventSources);
 }
 
+/**
+ * If the model refused a timeframe-specific event question ("What events are
+ * happening this week?") but the live feed has upcoming events, replace the
+ * refusal with a grounded "none in that timeframe, next upcoming event is ..."
+ * answer instead.
+ */
+function overrideEventTimeframeRefusal(
+  result: GroundedChatResult,
+  question: string,
+  liveEvents: LiveBelfryEvent[],
+): GroundedChatResult {
+  if (result.grounded && result.answer !== REFUSAL_MESSAGE) return result;
+  return buildEventTimeframeAnswer(question, liveEvents) ?? result;
+}
+
 function fallbackBody(
   question: string,
   websiteText: string,
@@ -394,13 +411,17 @@ export async function POST(request: NextRequest) {
         mode,
         liveEventsText,
       );
-      const result = await answerWithGroq(
-        groqKey,
-        systemPrompt,
+      const result = overrideEventTimeframeRefusal(
+        await answerWithGroq(
+          groqKey,
+          systemPrompt,
+          question,
+          history,
+          retrievedPages,
+          liveEventSources,
+        ),
         question,
-        history,
-        retrievedPages,
-        liveEventSources,
+        liveEvents,
       );
       const body: ChatResponseBody = {
         ...result,
@@ -422,14 +443,18 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const result = await answerWithGemini(
-      geminiKey,
+    const result = overrideEventTimeframeRefusal(
+      await answerWithGemini(
+        geminiKey,
+        question,
+        history,
+        retrievedPages,
+        mode,
+        liveEventsText,
+        liveEventSources,
+      ),
       question,
-      history,
-      retrievedPages,
-      mode,
-      liveEventsText,
-      liveEventSources,
+      liveEvents,
     );
     const body: ChatResponseBody = {
       ...result,

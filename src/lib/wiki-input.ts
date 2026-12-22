@@ -16,6 +16,7 @@ export interface ParsedWikiFields {
   summary?: string;
   markdownBody?: string;
   category?: string;
+  categoryId?: string | null;
   status?: string;
   entryType?: EntryType;
   parentSlug?: string | null;
@@ -126,6 +127,17 @@ export function parseWikiBody(body: Record<string, unknown>): WikiBodyParseResul
   if (category !== undefined) {
     if (!category.trim()) return { fields, error: "Category cannot be empty." };
     fields.category = category.trim();
+  }
+
+  const categoryIdRaw = pickField(body, "categoryId", "category_id");
+  if (categoryIdRaw !== undefined) {
+    if (categoryIdRaw === null || categoryIdRaw === "") {
+      fields.categoryId = null;
+    } else if (typeof categoryIdRaw === "string") {
+      fields.categoryId = categoryIdRaw.trim() || null;
+    } else {
+      return { fields, error: "category_id must be a string or null." };
+    }
   }
 
   const status = toTrimmedString(body.status);

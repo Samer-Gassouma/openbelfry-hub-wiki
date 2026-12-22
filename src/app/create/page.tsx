@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 
-import { WikiEditorClient } from "@/components/WikiEditorClient";
+import { SmartPostComposer, type ComposerTab } from "@/components/SmartPostComposer";
 import { WikiShell } from "@/components/WikiShell";
-import { isEntryType, listRooms, listWikiPages } from "@/lib/db";
+import { listRooms, listWikiPages } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -20,11 +21,9 @@ function firstParam(value: string | string[] | undefined): string | undefined {
   return undefined;
 }
 
-type CreateMode = "type" | "voice" | "video";
-
-function parseMode(value: string | undefined): CreateMode {
-  if (value === "voice" || value === "video" || value === "type") return value;
-  return "type";
+function parseMode(value: string | undefined): ComposerTab {
+  if (value === "voice" || value === "video") return value;
+  return "text";
 }
 
 export default async function CreatePage({
@@ -33,7 +32,6 @@ export default async function CreatePage({
   searchParams: SearchParams;
 }) {
   const params = await searchParams;
-  const typeRaw = firstParam(params.type)?.trim();
   const parentRaw = firstParam(params.parent)?.trim();
   const modeRaw = firstParam(params.mode)?.trim();
 
@@ -42,14 +40,20 @@ export default async function CreatePage({
 
   return (
     <WikiShell rooms={rooms} pages={pages}>
-      <WikiEditorClient
-        mode="create"
-        rooms={rooms}
-        pages={pages}
-        initialEntryType={isEntryType(typeRaw) ? typeRaw : undefined}
-        initialParentSlug={parentRaw || null}
-        initialMode={parseMode(modeRaw)}
-      />
+      <Suspense
+        fallback={
+          <div className="mx-auto max-w-3xl rounded-xl border border-border bg-card p-6 text-center text-sm text-muted-foreground">
+            Loading composer…
+          </div>
+        }
+      >
+        <SmartPostComposer
+          rooms={rooms}
+          pages={pages}
+          initialParentSlug={parentRaw || null}
+          initialMode={parseMode(modeRaw)}
+        />
+      </Suspense>
     </WikiShell>
   );
 }

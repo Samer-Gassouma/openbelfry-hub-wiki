@@ -3,8 +3,8 @@
 import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useMemo, useState } from "react";
-import { ChevronRight, DoorOpen, Home, MessagesSquare } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ChevronRight, DoorOpen, Home, MessagesSquare, Tags } from "lucide-react";
 
 import type { Room, WikiPage } from "@/lib/db";
 import { groupPagesByCategory } from "@/lib/hub-constants";
@@ -25,6 +25,14 @@ const countPill =
   "relative z-10 inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-card/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground";
 
 const springTransition = { duration: 0.18, ease: "easeOut" as const };
+
+interface SidebarCategory {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  color: string;
+}
 
 export function SidebarNav({
   pages,
@@ -53,6 +61,35 @@ export function SidebarNav({
 
   const [treeOpen, setTreeOpen] = useState(true);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [categories, setCategories] = useState<SidebarCategory[]>([]);
+  const [categoriesOpen, setCategoriesOpen] = useState(true);
+  const [categoriesLoading, setCategoriesLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch("/api/categories", {
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        if (!response.ok) return;
+        const data = (await response.json().catch(() => null)) as
+          | { categories?: SidebarCategory[] }
+          | null;
+        if (!cancelled && Array.isArray(data?.categories)) {
+          setCategories(data.categories);
+        }
+      } catch {
+        // Leave the categories list empty when the request fails.
+      } finally {
+        if (!cancelled) setCategoriesLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   function toggleGroup(key: string) {
     setCollapsed((previous) => ({ ...previous, [key]: !previous[key] }));
@@ -104,6 +141,78 @@ export function SidebarNav({
               </span>
             </Link>
           </div>
+
+          <section aria-label="Categories">
+            <button
+              type="button"
+              onClick={() => setCategoriesOpen((open) => !open)}
+              aria-expanded={categoriesOpen}
+              className="flex w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-xs font-semibold tracking-wide text-muted-foreground uppercase transition-colors hover:text-heading"
+            >
+              <motion.span
+                className="inline-flex shrink-0"
+                animate={{ rotate: categoriesOpen ? 90 : 0 }}
+                transition={{ duration: 0.16, ease: "easeOut" }}
+                aria-hidden="true"
+              >
+                <ChevronRight className="size-3.5" />
+              </motion.span>
+              <Tags className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>Categories</span>
+              <span className="ml-auto text-[11px] font-normal normal-case tabular-nums">
+                {categoriesLoading ? "…" : categories.length}
+              </span>
+            </button>
+
+            <AnimatePresence initial={false}>
+              {categoriesOpen ? (
+                <motion.div
+                  key="categories-list"
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: "auto", opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.2, ease: "easeOut" }}
+                  className="overflow-hidden"
+                >
+                  <div className="mt-2 space-y-0.5">
+                    {categoriesLoading ? (
+                      <div
+                        className="space-y-1.5 px-2 py-1"
+                        aria-hidden="true"
+                      >
+                        <div className="h-4 animate-pulse rounded bg-sidebar-accent" />
+                        <div className="h-4 w-3/4 animate-pulse rounded bg-sidebar-accent" />
+                        <div className="h-4 w-2/3 animate-pulse rounded bg-sidebar-accent" />
+                      </div>
+                    ) : categories.length === 0 ? (
+                      <p className="px-2 text-xs text-muted-foreground">
+                        No categories yet.
+                      </p>
+                    ) : (
+                      categories.map((category) => (
+                        <div
+                          key={category.id}
+                          title={category.description || category.name}
+                          className="flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-sm text-sidebar-foreground/85"
+                        >
+                          <span
+                            className="mt-1.5 size-2 shrink-0 rounded-full"
+                            style={{
+                              backgroundColor: category.color || "var(--sage)",
+                            }}
+                            aria-hidden="true"
+                          />
+                          <span className="min-w-0 flex-1 truncate leading-snug">
+                            {category.name}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>
+          </section>
 
           <section aria-label="Posts">
             <button

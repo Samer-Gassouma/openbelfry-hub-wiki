@@ -112,6 +112,7 @@ export interface WikiPageInput {
   summary?: string;
   markdownBody?: string;
   category: string;
+  categoryId?: string | null;
   status?: string;
   entryType?: EntryType;
   parentSlug?: string | null;
@@ -1447,6 +1448,21 @@ export function updateRoom(id: string, patch: Partial<RoomInput>): Room | null {
   return next;
 }
 
+/** Idempotently adds the curator-owned `category_id` column when first needed. */
+function ensureWikiPageCategoryIdColumn(db: Db): void {
+  const columns = db.prepare("PRAGMA table_info(wiki_pages)").all() as Array<{ name: string }>;
+  if (!columns.some((column) => column.name === "category_id")) {
+    db.exec("ALTER TABLE wiki_pages ADD COLUMN category_id TEXT");
+  }
+}
+
+/** Persists the curated category link on a page (no-op until a category is sent). */
+export function setWikiPageCategoryId(pageId: string, categoryId: string | null): void {
+  const db = getDb();
+  ensureWikiPageCategoryIdColumn(db);
+  db.prepare("UPDATE wiki_pages SET category_id = ? WHERE id = ?").run(categoryId, pageId);
+}
+
 // ---------------------------------------------------------------------------
 // Wiki pages CRUD
 // ---------------------------------------------------------------------------
@@ -1577,6 +1593,9 @@ export function createWikiPage(input: WikiPageInput): WikiPage {
     insertRevisionRow(db, page, 1, page.authorPubkey, page.authorName, now);
   });
   insert();
+  if (input.categoryId !== undefined) {
+    setWikiPageCategoryId(page.id, input.categoryId?.trim() || null);
+  }
   return page;
 }
 
@@ -1677,6 +1696,9 @@ export function updateWikiPage(slug: string, patch: WikiPagePatch): WikiPage | n
     insertRevisionRow(db, next, nextVersion, authorPubkey, authorName, now);
   });
   update();
+  if (patch.categoryId !== undefined) {
+    setWikiPageCategoryId(next.id, patch.categoryId?.trim() || null);
+  }
 
   return next;
 }

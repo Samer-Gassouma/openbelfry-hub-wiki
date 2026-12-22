@@ -23,6 +23,8 @@ import { displayNameForUser, roleLabel } from "@/lib/hub-constants";
 import type { HubRole } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+import { CuratorDrawer } from "./CuratorDrawer";
+import { PostJobsBell } from "./PostJobsBell";
 import { SearchModal } from "./SearchModal";
 import { SidebarNav } from "./SidebarNav";
 import { type Theme, useTheme } from "./ThemeProvider";
@@ -258,6 +260,9 @@ export function TopBar({ rooms, pages }: TopBarProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <CuratorDrawer />
+          <PostJobsBell />
+
           {session?.canEdit ? (
             <Button
               asChild
