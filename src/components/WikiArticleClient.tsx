@@ -11,7 +11,6 @@ import {
   FileText,
   Link2,
   ListChecks,
-  Lock,
   MessagesSquare,
   Mic,
   Paperclip,
@@ -151,9 +150,11 @@ function RevisionSnapshot({ snapshot }: { snapshot: unknown }) {
 function SubPostList({
   parentSlug,
   subPosts,
+  canCreate,
 }: {
   parentSlug: string;
   subPosts: WikiPage[];
+  canCreate: boolean;
 }) {
   if (subPosts.length === 0) {
     return (
@@ -166,29 +167,32 @@ function SubPostList({
           No sub-posts on this post yet
         </p>
         <p className="mt-1 text-sm text-muted-foreground">
-          Add a note, a voice memo, or a walk-and-talk video under this post —
-          pick Type, Voice, or Video above.
+          {canCreate
+            ? "Add a note, a voice memo, or a walk-and-talk video under this post — pick Type, Voice, or Video above."
+            : "No notes, voice memos, or videos have been attached to this post yet."}
         </p>
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-          <Button asChild size="sm" variant="outline">
-            <Link href={`/create?parent=${parentSlug}&mode=type`}>
-              <PenLine aria-hidden="true" />
-              Type
-            </Link>
-          </Button>
-          <Button asChild size="sm" variant="outline">
-            <Link href={`/create?parent=${parentSlug}&mode=voice`}>
-              <Mic aria-hidden="true" />
-              Voice
-            </Link>
-          </Button>
-          <Button asChild size="sm" variant="outline">
-            <Link href={`/create?parent=${parentSlug}&mode=video`}>
-              <Video aria-hidden="true" />
-              Video
-            </Link>
-          </Button>
-        </div>
+        {canCreate ? (
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <Button asChild size="sm" variant="outline">
+              <Link href={`/create?parent=${parentSlug}&mode=type`}>
+                <PenLine aria-hidden="true" />
+                Type
+              </Link>
+            </Button>
+            <Button asChild size="sm" variant="outline">
+              <Link href={`/create?parent=${parentSlug}&mode=voice`}>
+                <Mic aria-hidden="true" />
+                Voice
+              </Link>
+            </Button>
+            <Button asChild size="sm" variant="outline">
+              <Link href={`/create?parent=${parentSlug}&mode=video`}>
+                <Video aria-hidden="true" />
+                Video
+              </Link>
+            </Button>
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -243,7 +247,8 @@ export function WikiArticleClient({
   parentPage,
 }: WikiArticleClientProps) {
   const router = useRouter();
-  const { session, loading: sessionLoading } = useHubSession();
+  const { session } = useHubSession();
+  const canEdit = Boolean(session?.authenticated && session?.canEdit);
   const [tab, setTab] = useState("read");
   const [revisions, setRevisions] = useState<WikiRevision[] | null>(null);
   const [revLoading, setRevLoading] = useState(false);
@@ -327,13 +332,13 @@ export function WikiArticleClient({
   }, [tab, revLoaded, page.slug]);
 
   useEffect(() => {
-    if (tab === "edit" && session?.canEdit) {
+    if (tab === "edit" && canEdit) {
       router.push(`/wiki/${page.slug}/edit`);
     }
-  }, [tab, session?.canEdit, page.slug, router]);
+  }, [tab, canEdit, page.slug, router]);
 
   function handleTabChange(next: string) {
-    if (next === "edit" && session?.canEdit) {
+    if (next === "edit" && canEdit) {
       router.push(`/wiki/${page.slug}/edit`);
       return;
     }
@@ -444,9 +449,11 @@ export function WikiArticleClient({
               <ArticleTabTrigger value="subposts" active={tab === "subposts"}>
                 Sub-posts ({threads.length})
               </ArticleTabTrigger>
-              <ArticleTabTrigger value="edit" active={tab === "edit"}>
-                Edit
-              </ArticleTabTrigger>
+              {canEdit ? (
+                <ArticleTabTrigger value="edit" active={tab === "edit"}>
+                  Edit
+                </ArticleTabTrigger>
+              ) : null}
               <ArticleTabTrigger value="history" active={tab === "history"}>
                 History
               </ArticleTabTrigger>
@@ -574,33 +581,39 @@ export function WikiArticleClient({
                   </div>
                 </div>
 
-                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-sidebar px-3 py-2.5">
-                  <span className="mr-1 inline-flex items-center gap-1.5 text-sm font-medium text-heading">
-                    <Plus className="size-4 text-primary" aria-hidden="true" />
-                    Add sub-post
-                  </span>
-                  <Button asChild size="sm" variant="outline">
-                    <Link href={`/create?parent=${page.slug}&mode=type`}>
-                      <PenLine aria-hidden="true" />
-                      Type
-                    </Link>
-                  </Button>
-                  <Button asChild size="sm" variant="outline">
-                    <Link href={`/create?parent=${page.slug}&mode=voice`}>
-                      <Mic aria-hidden="true" />
-                      Voice
-                    </Link>
-                  </Button>
-                  <Button asChild size="sm" variant="outline">
-                    <Link href={`/create?parent=${page.slug}&mode=video`}>
-                      <Video aria-hidden="true" />
-                      Video
-                    </Link>
-                  </Button>
-                </div>
+                {canEdit ? (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-sidebar px-3 py-2.5">
+                    <span className="mr-1 inline-flex items-center gap-1.5 text-sm font-medium text-heading">
+                      <Plus className="size-4 text-primary" aria-hidden="true" />
+                      Add sub-post
+                    </span>
+                    <Button asChild size="sm" variant="outline">
+                      <Link href={`/create?parent=${page.slug}&mode=type`}>
+                        <PenLine aria-hidden="true" />
+                        Type
+                      </Link>
+                    </Button>
+                    <Button asChild size="sm" variant="outline">
+                      <Link href={`/create?parent=${page.slug}&mode=voice`}>
+                        <Mic aria-hidden="true" />
+                        Voice
+                      </Link>
+                    </Button>
+                    <Button asChild size="sm" variant="outline">
+                      <Link href={`/create?parent=${page.slug}&mode=video`}>
+                        <Video aria-hidden="true" />
+                        Video
+                      </Link>
+                    </Button>
+                  </div>
+                ) : null}
 
                 <div className="mt-4">
-                  <SubPostList parentSlug={page.slug} subPosts={threads} />
+                  <SubPostList
+                    parentSlug={page.slug}
+                    subPosts={threads}
+                    canCreate={canEdit}
+                  />
                 </div>
               </section>
             </TabsContent>
@@ -616,37 +629,39 @@ export function WikiArticleClient({
                     this post.
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button asChild size="sm" variant="outline">
-                    <Link href={`/create?parent=${page.slug}&mode=type`}>
-                      <PenLine aria-hidden="true" />
-                      Type
-                    </Link>
-                  </Button>
-                  <Button asChild size="sm" variant="outline">
-                    <Link href={`/create?parent=${page.slug}&mode=voice`}>
-                      <Mic aria-hidden="true" />
-                      Voice
-                    </Link>
-                  </Button>
-                  <Button asChild size="sm">
-                    <Link href={`/create?parent=${page.slug}&mode=video`}>
-                      <Video aria-hidden="true" />
-                      Video
-                    </Link>
-                  </Button>
-                </div>
+                {canEdit ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button asChild size="sm" variant="outline">
+                      <Link href={`/create?parent=${page.slug}&mode=type`}>
+                        <PenLine aria-hidden="true" />
+                        Type
+                      </Link>
+                    </Button>
+                    <Button asChild size="sm" variant="outline">
+                      <Link href={`/create?parent=${page.slug}&mode=voice`}>
+                        <Mic aria-hidden="true" />
+                        Voice
+                      </Link>
+                    </Button>
+                    <Button asChild size="sm">
+                      <Link href={`/create?parent=${page.slug}&mode=video`}>
+                        <Video aria-hidden="true" />
+                        Video
+                      </Link>
+                    </Button>
+                  </div>
+                ) : null}
               </div>
 
-              <SubPostList parentSlug={page.slug} subPosts={threads} />
+              <SubPostList
+                parentSlug={page.slug}
+                subPosts={threads}
+                canCreate={canEdit}
+              />
             </TabsContent>
 
-            <TabsContent value="edit">
-              {sessionLoading ? (
-                <div className="rounded-xl border border-border bg-sidebar p-6 text-center text-sm text-muted-foreground">
-                  Checking your account…
-                </div>
-              ) : session?.canEdit ? (
+            {canEdit ? (
+              <TabsContent value="edit">
                 <div className="rounded-xl border border-border bg-sidebar p-6 text-center">
                   <p className="text-sm text-muted-foreground">
                     You have permission to edit this post.
@@ -655,26 +670,8 @@ export function WikiArticleClient({
                     <Link href={`/wiki/${page.slug}/edit`}>Open editor</Link>
                   </Button>
                 </div>
-              ) : (
-                <div className="rounded-xl border border-border bg-sidebar p-6 text-center">
-                  <Lock
-                    className="mx-auto size-5 text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                  <p className="mt-3 text-sm font-medium text-heading">
-                    Sign in with a Belfry member account to edit this post
-                  </p>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    Members, hosts, and admins can update posts and sub-posts.
-                  </p>
-                  <div className="mt-4 flex justify-center">
-                    <Button asChild size="sm">
-                      <a href="/api/auth/login">Sign in with Belfry</a>
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </TabsContent>
+              </TabsContent>
+            ) : null}
 
             <TabsContent value="history">
               <div className="space-y-3">

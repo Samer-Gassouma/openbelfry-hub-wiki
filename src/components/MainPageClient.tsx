@@ -23,6 +23,16 @@ import {
 
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+import { useHubSession } from "./useHubSession";
+
+/** Newest-first ordering: createdAt DESC, falling back to updatedAt DESC. */
+function newestFirst(a: WikiPage, b: WikiPage): number {
+  const createdCompare = (b.createdAt ?? "").localeCompare(a.createdAt ?? "");
+  if (createdCompare !== 0) return createdCompare;
+  const updatedCompare = (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
+  if (updatedCompare !== 0) return updatedCompare;
+  return a.title.localeCompare(b.title);
+}
 
 interface MainPageClientProps {
   rooms: Room[];
@@ -166,12 +176,24 @@ function QuickStartCard({
 }
 
 export function MainPageClient({ rooms, pages }: MainPageClientProps) {
+  const { session } = useHubSession();
+  const canCreate = Boolean(session?.authenticated && session?.canEdit);
   const [activeCategory, setActiveCategory] = useState<string>("all");
   const posts = useMemo(
-    () => pages.filter((page) => page.entryType !== "thread"),
+    () =>
+      pages
+        .filter((page) => page.entryType !== "thread")
+        .sort(newestFirst),
     [pages],
   );
-  const groups = useMemo(() => groupPagesByCategory(posts), [posts]);
+  const groups = useMemo(
+    () =>
+      groupPagesByCategory(posts).map((group) => ({
+        ...group,
+        pages: [...group.pages].sort(newestFirst),
+      })),
+    [posts],
+  );
 
   const subPostCountByParent = useMemo(() => {
     const counts = new Map<string, number>();
@@ -239,12 +261,14 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <Button asChild className="shadow-sm">
-              <Link href="/create" className="no-underline">
-                <Plus aria-hidden="true" />
-                New post
-              </Link>
-            </Button>
+            {canCreate ? (
+              <Button asChild className="shadow-sm">
+                <Link href="/create" className="no-underline">
+                  <Plus aria-hidden="true" />
+                  New post
+                </Link>
+              </Button>
+            ) : null}
             <Button asChild variant="outline">
               <Link href="/rooms" className="no-underline">
                 <DoorOpen aria-hidden="true" />
@@ -282,7 +306,7 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
           Posts Directory
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          Every published post, grouped by category.
+          Every published post, newest first and grouped by category.
         </p>
 
         <div

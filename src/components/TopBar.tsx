@@ -260,10 +260,12 @@ export function TopBar({ rooms, pages }: TopBarProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <CuratorDrawer />
-          <PostJobsBell />
+          {session?.authenticated && session.canManageRooms ? (
+            <CuratorDrawer />
+          ) : null}
+          {session?.authenticated && session.canEdit ? <PostJobsBell /> : null}
 
-          {session?.canEdit ? (
+          {session?.authenticated && session.canEdit ? (
             <Button
               asChild
               size="sm"

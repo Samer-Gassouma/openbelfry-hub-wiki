@@ -65,6 +65,26 @@ export function SidebarNav({
   const [categoriesOpen, setCategoriesOpen] = useState(true);
   const [categoriesLoading, setCategoriesLoading] = useState(true);
 
+  // Top-level post counts per curated category (categoryId or legacy string).
+  const categoryPostCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const category of categories) {
+      const slug = category.slug.trim().toLowerCase();
+      const name = category.name.trim().toLowerCase();
+      let count = 0;
+      for (const page of posts) {
+        if (page.categoryId && page.categoryId === category.id) {
+          count += 1;
+          continue;
+        }
+        const legacy = (page.category ?? "").trim().toLowerCase();
+        if (legacy && (legacy === slug || legacy === name)) count += 1;
+      }
+      counts.set(category.id, count);
+    }
+    return counts;
+  }, [categories, posts]);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -199,24 +219,48 @@ export function SidebarNav({
                         No categories yet.
                       </p>
                     ) : (
-                      categories.map((category) => (
-                        <div
-                          key={category.id}
-                          title={category.description || category.name}
-                          className="flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-sm text-sidebar-foreground/85"
-                        >
-                          <span
-                            className="mt-1.5 size-2 shrink-0 rounded-full"
-                            style={{
-                              backgroundColor: category.color || "var(--sage)",
-                            }}
-                            aria-hidden="true"
-                          />
-                          <span className="min-w-0 flex-1 truncate leading-snug">
-                            {category.name}
-                          </span>
-                        </div>
-                      ))
+                      categories.map((category) => {
+                        const slug = category.slug;
+                        const href = `/categories/${encodeURIComponent(slug)}`;
+                        const active =
+                          pathname === href ||
+                          pathname === `/categories/${slug}` ||
+                          pathname === `/categories/${encodeURIComponent(slug.toLowerCase())}`;
+                        const count = categoryPostCounts.get(category.id) ?? 0;
+                        return (
+                          <Link
+                            key={category.id}
+                            href={href}
+                            onClick={onNavigate}
+                            title={category.description || category.name}
+                            aria-current={active ? "page" : undefined}
+                            className={cn(
+                              linkBase,
+                              active ? "font-medium text-primary" : linkIdle,
+                            )}
+                          >
+                            {active ? activePill() : null}
+                            <span className="relative z-10 flex min-w-0 flex-1 items-start gap-2">
+                              <span
+                                className="mt-1.5 size-2 shrink-0 rounded-full"
+                                style={{
+                                  backgroundColor: category.color || "var(--sage)",
+                                }}
+                                aria-hidden="true"
+                              />
+                              <span className="min-w-0 flex-1 truncate leading-snug">
+                                {category.name}
+                              </span>
+                            </span>
+                            <span
+                              className={cn(countPill, "tabular-nums")}
+                              aria-label={`${count} post${count === 1 ? "" : "s"}`}
+                            >
+                              {count}
+                            </span>
+                          </Link>
+                        );
+                      })
                     )}
                   </div>
                 </motion.div>

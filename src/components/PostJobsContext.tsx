@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "./ui/button";
+import { useHubSession } from "./useHubSession";
 
 export type PostJobMode = "voice" | "video";
 export type PostJobStatus = "queued" | "processing" | "ready" | "failed";
@@ -202,6 +203,8 @@ function notifyBrowser(title: string, message: string, jobId: string, isReady: b
 }
 
 export function PostJobsProvider({ children }: { children: ReactNode }) {
+  const { session } = useHubSession();
+  const canUseJobs = Boolean(session?.authenticated && session?.canEdit);
   const [jobs, setJobs] = useState<PostJob[]>([]);
   const [unseenCount, setUnseenCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -245,6 +248,7 @@ export function PostJobsProvider({ children }: { children: ReactNode }) {
   );
 
   const refresh = useCallback(async () => {
+    if (!canUseJobs) return;
     try {
       const response = await fetch("/api/posts/jobs", {
         cache: "no-store",
@@ -314,21 +318,23 @@ export function PostJobsProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [applyJobs, pushNotification]);
+  }, [applyJobs, pushNotification, canUseJobs]);
 
   const trackJob = useCallback(
     (job: PostJob) => {
+      if (!canUseJobs) return;
       statusMapRef.current.set(job.id, job.status);
       const current = jobsRef.current;
       const next = [job, ...current.filter((existing) => existing.id !== job.id)];
       applyJobs(next);
       void refresh();
     },
-    [applyJobs, refresh],
+    [applyJobs, refresh, canUseJobs],
   );
 
   const markSeen = useCallback(
     async (id: string) => {
+      if (!canUseJobs) return;
       const now = new Date().toISOString();
       const current = jobsRef.current;
       const target = current.find((job) => job.id === id);
@@ -362,11 +368,12 @@ export function PostJobsProvider({ children }: { children: ReactNode }) {
         // The optimistic state remains if the request fails.
       }
     },
-    [applyJobs],
+    [applyJobs, canUseJobs],
   );
 
   const retryJob = useCallback(
     async (id: string) => {
+      if (!canUseJobs) return;
       try {
         const response = await fetch(
           `/api/posts/jobs/${encodeURIComponent(id)}/retry`,
@@ -397,7 +404,7 @@ export function PostJobsProvider({ children }: { children: ReactNode }) {
         void refresh();
       }
     },
-    [applyJobs, refresh],
+    [applyJobs, refresh, canUseJobs],
   );
 
   const requestNotificationPermission = useCallback(async () => {
@@ -412,13 +419,23 @@ export function PostJobsProvider({ children }: { children: ReactNode }) {
 
   // Initial fetch plus polling: 3s while jobs are active, 20s otherwise.
   useEffect(() => {
+    if (!canUseJobs) {
+      jobsRef.current = [];
+      statusMapRef.current = new Map();
+      initializedRef.current = false;
+      setJobs([]);
+      setUnseenCount(0);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     void refresh();
-  }, [refresh]);
+  }, [canUseJobs, refresh]);
 
   const hasActive = useMemo(() => jobs.some(isPostJobActive), [jobs]);
 
   useEffect(() => {
-    if (loading) return;
+    if (!canUseJobs || loading) return;
     const interval = window.setInterval(
       () => {
         void refresh();
@@ -426,16 +443,17 @@ export function PostJobsProvider({ children }: { children: ReactNode }) {
       hasActive ? 3000 : 20000,
     );
     return () => window.clearInterval(interval);
-  }, [hasActive, loading, refresh]);
+  }, [canUseJobs, hasActive, loading, refresh]);
 
   // Refresh promptly when the tab becomes visible again.
   useEffect(() => {
+    if (!canUseJobs) return;
     function handleVisibility() {
       if (!document.hidden) void refresh();
     }
     document.addEventListener("visibilitychange", handleVisibility);
     return () => document.removeEventListener("visibilitychange", handleVisibility);
-  }, [refresh]);
+  }, [canUseJobs, refresh]);
 
   const value = useMemo<PostJobsContextValue>(
     () => ({

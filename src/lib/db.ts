@@ -78,6 +78,7 @@ export interface WikiPage {
   summary: string;
   markdownBody: string;
   category: string;
+  categoryId?: string | null;
   status: string;
   entryType: EntryType;
   parentSlug: string | null;
@@ -156,6 +157,7 @@ export interface WikiRevision {
 
 export interface WikiPageFilters {
   category?: string;
+  categoryId?: string;
   roomId?: string;
   status?: string;
   entryType?: EntryType;
@@ -231,6 +233,7 @@ type PageRow = {
   summary: string;
   markdown_body: string;
   category: string;
+  category_id?: string | null;
   status: string;
   entry_type: string;
   parent_slug: string | null;
@@ -293,6 +296,7 @@ function mapPage(row: PageRow): WikiPage {
     summary: row.summary,
     markdownBody: row.markdown_body,
     category: row.category,
+    categoryId: row.category_id ?? null,
     status: row.status,
     entryType: normalizeEntryType(row.entry_type),
     parentSlug: row.parent_slug ?? null,
@@ -1517,6 +1521,11 @@ export function listWikiPages(filters: WikiPageFilters = {}): WikiPage[] {
     where.push("category = ?");
     params.push(filters.category);
   }
+  if (filters.categoryId) {
+    ensureWikiPageCategoryIdColumn(getDb());
+    where.push("category_id = ?");
+    params.push(filters.categoryId);
+  }
   if (filters.roomId) {
     where.push("room_id = ?");
     params.push(filters.roomId);
@@ -1545,7 +1554,9 @@ export function listWikiPages(filters: WikiPageFilters = {}): WikiPage[] {
 
   const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
   const rows = getDb()
-    .prepare(`SELECT * FROM wiki_pages ${clause} ORDER BY updated_at DESC, title ASC`)
+    .prepare(
+      `SELECT * FROM wiki_pages ${clause} ORDER BY created_at DESC, updated_at DESC, title ASC`,
+    )
     .all(...params) as PageRow[];
   return rows.map(mapPage);
 }
@@ -1602,6 +1613,7 @@ export function createWikiPage(input: WikiPageInput): WikiPage {
     summary: input.summary ?? "",
     markdownBody: input.markdownBody ?? "",
     category: input.category.trim(),
+    categoryId: input.categoryId?.trim() || null,
     status: input.status ?? "published",
     entryType: normalizeEntryType(input.entryType),
     parentSlug: input.parentSlug?.trim() || null,

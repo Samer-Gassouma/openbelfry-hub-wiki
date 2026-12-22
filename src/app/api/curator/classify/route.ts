@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { errorJson, NO_STORE, readJsonObject } from "@/lib/api-helpers";
+import {
+  errorJson,
+  getRequestAuth,
+  NO_STORE,
+  readJsonObject,
+} from "@/lib/api-helpers";
 import { classifyAndCuratePost } from "@/lib/curator";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +26,18 @@ function deriveTitle(content: string): string {
 
 /** POST /api/curator/classify — classify a post into a space and category. */
 export async function POST(request: NextRequest) {
+  const auth = getRequestAuth(request);
+  if (!auth.session) {
+    return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
+  }
+  if (!auth.canEdit) {
+    return errorJson(
+      403,
+      "forbidden",
+      "Only members, hosts, and admins can classify posts.",
+    );
+  }
+
   const body = await readJsonObject(request);
   if (!body) {
     return errorJson(400, "invalid_body", "Expected a JSON object.");
@@ -36,6 +53,13 @@ export async function POST(request: NextRequest) {
   const summary = optionalString(body.summary);
   const postSlug = optionalString(body.postSlug ?? body.post_slug ?? body.slug);
   const apply = body.apply === true;
+  if (apply && !auth.canManageRooms) {
+    return errorJson(
+      403,
+      "forbidden",
+      "Only hosts and admins can apply classification changes.",
+    );
+  }
 
   try {
     const result = await classifyAndCuratePost({

@@ -29,6 +29,7 @@ import {
 } from "./PostJobsContext";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+import { useHubSession } from "./useHubSession";
 
 function jobTitle(job: PostJob): string {
   const result = postJobResult(job);
@@ -61,6 +62,7 @@ function statusLine(job: PostJob): string {
 }
 
 export function PostJobsBell() {
+  const { session } = useHubSession();
   const { jobs, unseenCount, refresh, markSeen, retryJob } = usePostJobs();
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -151,6 +153,8 @@ export function PostJobsBell() {
       : unseenCount > 0
         ? `Background post jobs (${unseenCount} unseen)`
         : "Background post jobs";
+
+  if (!session?.authenticated || !session?.canEdit) return null;
 
   return (
     <div className="relative" ref={containerRef}>

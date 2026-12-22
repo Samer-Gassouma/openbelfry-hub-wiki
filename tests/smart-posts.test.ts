@@ -15,6 +15,7 @@ import { POST as jobRetryPost } from "@/app/api/posts/jobs/[id]/retry/route";
 import { POST as jobSeenPost } from "@/app/api/posts/jobs/[id]/seen/route";
 import { GET as jobsListGet } from "@/app/api/posts/jobs/route";
 import { closeDb, getDb } from "@/lib/db";
+import { createDemoSession } from "@/lib/demo-data";
 import {
   createPostJob,
   getMediaRoot,
@@ -24,9 +25,23 @@ import {
   resetPostJobForRetry,
   updatePostJob,
 } from "@/lib/post-jobs";
+import { SESSION_COOKIE_NAME, sealSession } from "@/lib/session";
 
 const BASE = "http://localhost:3000";
 const SECRET = "smart-post-test-secret-0123456789abcdef0123456789abcdef";
+
+type Role = "member" | "host" | "admin";
+
+function cookieFor(role: Role): string {
+  const base = createDemoSession("valleyofthecommons.com");
+  const session =
+    role === "host"
+      ? { ...base, steward: true }
+      : role === "admin"
+        ? { ...base, email: "dev@belfry.local" }
+        : base;
+  return `${SESSION_COOKIE_NAME}=${sealSession(session)}`;
+}
 
 let sampleVideo: Buffer | null = null;
 let silentVideo: Buffer | null = null;
@@ -106,9 +121,12 @@ async function pollJob(
   const deadline = Date.now() + timeoutMs;
   let lastJob: Record<string, unknown> | null = null;
   while (Date.now() < deadline) {
-    const response = await jobGet(makeRequest(`/api/posts/jobs/${id}`), {
-      params: Promise.resolve({ id }),
-    });
+    const response = await jobGet(
+      makeRequest(`/api/posts/jobs/${id}`, { headers: { cookie: cookieFor("member") } }),
+      {
+        params: Promise.resolve({ id }),
+      },
+    );
     expect(response.status).toBe(200);
     const body = (await response.json()) as { job: Record<string, unknown> };
     lastJob = body.job;
@@ -543,7 +561,10 @@ describe("voice post jobs", () => {
     expect(result.related_posts.length).toBeLessThanOrEqual(5);
     expect(fetchMock).toHaveBeenCalled();
 
-    const listResponse = await jobsListGet(makeRequest("/api/posts/jobs"));
+    const member = cookieFor("member");
+    const listResponse = await jobsListGet(
+      makeRequest("/api/posts/jobs", { headers: { cookie: member } }),
+    );
     expect(listResponse.status).toBe(200);
     const listBody = (await listResponse.json()) as {
       jobs: Array<{ id: string }>;
@@ -553,7 +574,10 @@ describe("voice post jobs", () => {
     expect(listBody.unseenCount).toBe(1);
 
     const seenResponse = await jobSeenPost(
-      makeRequest(`/api/posts/jobs/${created.jobId}/seen`, { method: "POST" }),
+      makeRequest(`/api/posts/jobs/${created.jobId}/seen`, {
+        method: "POST",
+        headers: { cookie: member },
+      }),
       jobParams(created.jobId),
     );
     expect(seenResponse.status).toBe(200);
@@ -564,12 +588,15 @@ describe("voice post jobs", () => {
     expect(seenBody.job.seenAt).toBe(seenBody.job.seen_at);
 
     const listAfterSeen = (await (
-      await jobsListGet(makeRequest("/api/posts/jobs"))
+      await jobsListGet(makeRequest("/api/posts/jobs", { headers: { cookie: member } }))
     ).json()) as { unseenCount: number };
     expect(listAfterSeen.unseenCount).toBe(0);
 
     const retryResponse = await jobRetryPost(
-      makeRequest(`/api/posts/jobs/${created.jobId}/retry`, { method: "POST" }),
+      makeRequest(`/api/posts/jobs/${created.jobId}/retry`, {
+        method: "POST",
+        headers: { cookie: member },
+      }),
       jobParams(created.jobId),
     );
     expect(retryResponse.status).toBe(202);
@@ -585,15 +612,24 @@ describe("voice post jobs", () => {
     expect(retried.status).toBe("ready");
     expect(retried.progress).toBe(100);
 
-    const missing = await jobGet(makeRequest("/api/posts/jobs/missing"), jobParams("missing"));
+    const missing = await jobGet(
+      makeRequest("/api/posts/jobs/missing", { headers: { cookie: member } }),
+      jobParams("missing"),
+    );
     expect(missing.status).toBe(404);
     const missingSeen = await jobSeenPost(
-      makeRequest("/api/posts/jobs/missing/seen", { method: "POST" }),
+      makeRequest("/api/posts/jobs/missing/seen", {
+        method: "POST",
+        headers: { cookie: member },
+      }),
       jobParams("missing"),
     );
     expect(missingSeen.status).toBe(404);
     const missingRetry = await jobRetryPost(
-      makeRequest("/api/posts/jobs/missing/retry", { method: "POST" }),
+      makeRequest("/api/posts/jobs/missing/retry", {
+        method: "POST",
+        headers: { cookie: member },
+      }),
       jobParams("missing"),
     );
     expect(missingRetry.status).toBe(404);
@@ -965,5 +1001,36 @@ describe("video post jobs", () => {
     );
     expect(empty.status).toBe(400);
     expect((await empty.json()).error).toBe("empty_video");
+  });
+});
+
+describe("RBAC for post job routes", () => {
+  it("enforces session and canEdit on job list and job endpoints", async () => {
+    const unauthList = await jobsListGet(makeRequest("/api/posts/jobs"));
+    expect(unauthList.status).toBe(401);
+    expect(((await unauthList.json()) as { error: string }).error).toBe("unauthenticated");
+
+    const memberList = await jobsListGet(
+      makeRequest("/api/posts/jobs", { headers: { cookie: cookieFor("member") } }),
+    );
+    expect(memberList.status).toBe(200);
+
+    const unauthGet = await jobGet(
+      makeRequest("/api/posts/jobs/missing"),
+      jobParams("missing"),
+    );
+    expect(unauthGet.status).toBe(401);
+
+    const unauthSeen = await jobSeenPost(
+      makeRequest("/api/posts/jobs/missing/seen", { method: "POST" }),
+      jobParams("missing"),
+    );
+    expect(unauthSeen.status).toBe(401);
+
+    const unauthRetry = await jobRetryPost(
+      makeRequest("/api/posts/jobs/missing/retry", { method: "POST" }),
+      jobParams("missing"),
+    );
+    expect(unauthRetry.status).toBe(401);
   });
 });

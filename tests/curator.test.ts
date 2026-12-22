@@ -23,8 +23,24 @@ import {
   listCuratorLogs,
   organizeTaxonomy,
 } from "@/lib/curator";
+import { createDemoSession } from "@/lib/demo-data";
+import { SESSION_COOKIE_NAME, sealSession } from "@/lib/session";
 
 const BASE = "http://localhost:3000";
+const SECRET = "curator-test-secret-0123456789abcdef0123456789abcdef";
+
+type Role = "member" | "host" | "admin";
+
+function cookieFor(role: Role): string {
+  const base = createDemoSession("valleyofthecommons.com");
+  const session =
+    role === "host"
+      ? { ...base, steward: true }
+      : role === "admin"
+        ? { ...base, email: "dev@belfry.local" }
+        : base;
+  return `${SESSION_COOKIE_NAME}=${sealSession(session)}`;
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -69,16 +85,27 @@ function offlineFetch(): ReturnType<typeof vi.fn> {
 function makeRequest(
   pathname: string,
   init: ConstructorParameters<typeof NextRequest>[1] = {},
+  cookie?: string,
 ): NextRequest {
-  return new NextRequest(new URL(pathname, BASE), init);
+  const headers = new Headers(init?.headers);
+  if (cookie) headers.set("cookie", cookie);
+  return new NextRequest(new URL(pathname, BASE), { ...init, headers });
 }
 
-function makeJsonPost(pathname: string, body: unknown): NextRequest {
-  return makeRequest(pathname, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+function makeJsonPost(
+  pathname: string,
+  body: unknown,
+  cookie?: string,
+): NextRequest {
+  return makeRequest(
+    pathname,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+    cookie,
+  );
 }
 
 function columnNames(table: string): string[] {
@@ -88,6 +115,9 @@ function columnNames(table: string): string[] {
 
 beforeEach(() => {
   vi.stubEnv("NODE_ENV", "test");
+  vi.stubEnv("SESSION_SECRET", SECRET);
+  vi.stubEnv("NEXT_PUBLIC_BELFRY_DOMAIN", "valleyofthecommons.com");
+  vi.stubEnv("NEXT_PUBLIC_BELFRY_DEMO_MODE", "true");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hub-wiki-curator-"));
   vi.stubEnv("DATA_DIR", dir);
   vi.stubEnv("OLLAMA_URL", "http://127.0.0.1:11434");
@@ -631,7 +661,8 @@ describe("curator API routes", () => {
   });
 
   it("POST /api/curator/classify validates input and returns local-embeddings classification", async () => {
-    const invalid = await classifyPost(makeJsonPost("/api/curator/classify", {}));
+    const host = cookieFor("host");
+    const invalid = await classifyPost(makeJsonPost("/api/curator/classify", {}, host));
     expect(invalid.status).toBe(400);
 
     createWikiPage({
@@ -647,12 +678,16 @@ describe("curator API routes", () => {
     );
 
     const response = await classifyPost(
-      makeJsonPost("/api/curator/classify", {
-        title: "Weekly lightning talks",
-        content: "Short community demos in the main hall.",
-        postSlug: "weekly-lightning-talks",
-        apply: true,
-      }),
+      makeJsonPost(
+        "/api/curator/classify",
+        {
+          title: "Weekly lightning talks",
+          content: "Short community demos in the main hall.",
+          postSlug: "weekly-lightning-talks",
+          apply: true,
+        },
+        host,
+      ),
     );
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
@@ -674,14 +709,19 @@ describe("curator API routes", () => {
     expect(body.applied).toBe(true);
     expect(body.actions.length).toBeGreaterThan(0);
 
-    const logsResponse = await logsGet(makeRequest("/api/curator/logs?limit=10"));
+    const logsResponse = await logsGet(
+      makeRequest("/api/curator/logs?limit=10", {}, host),
+    );
     expect(logsResponse.status).toBe(200);
     const logsBody = (await logsResponse.json()) as { logs: Array<{ action: string }> };
     expect(logsBody.logs.length).toBeGreaterThan(0);
   });
 
   it("POST /api/curator/organize runs a dry-run by default and logs on apply", async () => {
-    const dry = await organizePost(makeRequest("/api/curator/organize", { method: "POST" }));
+    const host = cookieFor("host");
+    const dry = await organizePost(
+      makeRequest("/api/curator/organize", { method: "POST" }, host),
+    );
     expect(dry.status).toBe(200);
     const dryBody = (await dry.json()) as {
       summary: string;
@@ -693,7 +733,7 @@ describe("curator API routes", () => {
     expect(dryBody.applied).toBe(false);
 
     const applied = await organizePost(
-      makeJsonPost("/api/curator/organize", { apply: true }),
+      makeJsonPost("/api/curator/organize", { apply: true }, host),
     );
     expect(applied.status).toBe(200);
     const appliedBody = (await applied.json()) as {
@@ -706,12 +746,96 @@ describe("curator API routes", () => {
     expect(listCuratorLogs().length).toBeGreaterThan(0);
 
     const bad = await organizePost(
-      makeRequest("/api/curator/organize", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "[]",
-      }),
+      makeRequest(
+        "/api/curator/organize",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "[]",
+        },
+        host,
+      ),
     );
     expect(bad.status).toBe(400);
+  });
+});
+
+describe("RBAC for curator API routes", () => {
+  it("POST /api/curator/organize returns 401 unauth, 403 member, 200 host/admin", async () => {
+    const unauth = await organizePost(
+      makeRequest("/api/curator/organize", { method: "POST" }),
+    );
+    expect(unauth.status).toBe(401);
+    expect(((await unauth.json()) as { error: string }).error).toBe("unauthenticated");
+
+    const member = await organizePost(
+      makeRequest("/api/curator/organize", { method: "POST" }, cookieFor("member")),
+    );
+    expect(member.status).toBe(403);
+    expect(((await member.json()) as { error: string }).error).toBe("forbidden");
+
+    const host = await organizePost(
+      makeRequest("/api/curator/organize", { method: "POST" }, cookieFor("host")),
+    );
+    expect(host.status).toBe(200);
+
+    const admin = await organizePost(
+      makeRequest("/api/curator/organize", { method: "POST" }, cookieFor("admin")),
+    );
+    expect(admin.status).toBe(200);
+  });
+
+  it("POST /api/curator/classify enforces session, canEdit, and canManageRooms on apply", async () => {
+    const body = {
+      title: "Solar water pump for the garden",
+      content: "A solar water pump irrigates the garden beds.",
+    };
+
+    const unauth = await classifyPost(makeJsonPost("/api/curator/classify", body));
+    expect(unauth.status).toBe(401);
+    expect(((await unauth.json()) as { error: string }).error).toBe("unauthenticated");
+
+    const memberPreview = await classifyPost(
+      makeJsonPost("/api/curator/classify", { ...body, apply: false }, cookieFor("member")),
+    );
+    expect(memberPreview.status).toBe(200);
+
+    const memberApply = await classifyPost(
+      makeJsonPost("/api/curator/classify", { ...body, apply: true }, cookieFor("member")),
+    );
+    expect(memberApply.status).toBe(403);
+    expect(((await memberApply.json()) as { error: string }).error).toBe("forbidden");
+
+    const host = await classifyPost(
+      makeJsonPost("/api/curator/classify", { ...body, apply: true }, cookieFor("host")),
+    );
+    expect(host.status).toBe(200);
+
+    const admin = await classifyPost(
+      makeJsonPost("/api/curator/classify", { ...body, apply: false }, cookieFor("admin")),
+    );
+    expect(admin.status).toBe(200);
+  });
+
+  it("GET /api/curator/logs returns 401 unauth, 403 member, 200 host/admin", async () => {
+    const unauth = await logsGet(makeRequest("/api/curator/logs"));
+    expect(unauth.status).toBe(401);
+    expect(((await unauth.json()) as { error: string }).error).toBe("unauthenticated");
+
+    const member = await logsGet(
+      makeRequest("/api/curator/logs", {}, cookieFor("member")),
+    );
+    expect(member.status).toBe(403);
+    expect(((await member.json()) as { error: string }).error).toBe("forbidden");
+
+    const host = await logsGet(
+      makeRequest("/api/curator/logs", {}, cookieFor("host")),
+    );
+    expect(host.status).toBe(200);
+
+    const admin = await logsGet(
+      makeRequest("/api/curator/logs", {}, cookieFor("admin")),
+    );
+    expect(admin.status).toBe(200);
   });
 });

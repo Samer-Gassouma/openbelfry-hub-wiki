@@ -120,8 +120,9 @@ interface UploadedImage {
   name: string;
 }
 
-const NO_SPACE = "__none__";
-const NO_CATEGORY = "__none__";
+const AUTO_VALUE = "__auto__";
+const NO_SPACE = AUTO_VALUE;
+const NO_CATEGORY = AUTO_VALUE;
 
 const TAB_OPTIONS: Array<{
   value: ComposerTab;
@@ -138,16 +139,6 @@ const TAB_HINTS: Record<ComposerTab, string> = {
   voice: "Speak your post and transform the recording into a draft.",
   video: "Walk and talk, then review annotated screenshots and captions.",
 };
-
-function fallbackSlug(value: string): string {
-  return (
-    value
-      .replace(/^cat-/, "")
-      .replace(/[^a-z0-9]+/gi, "-")
-      .replace(/^-+|-+$/g, "")
-      .toLowerCase() || "general"
-  );
-}
 
 function VoiceWaveform({ active }: { active: boolean }) {
   const bars = useMemo(
@@ -263,6 +254,7 @@ export function SmartPostComposer({
   const router = useRouter();
   const searchParams = useSearchParams();
   const jobIdParam = searchParams.get("jobId");
+  const categoryIdParam = searchParams.get("categoryId");
   const { session, loading: sessionLoading } = useHubSession();
   const { toast } = useToast();
   const {
@@ -277,8 +269,9 @@ export function SmartPostComposer({
     initialParentSlug ?? null,
   );
 
-  // Curator categories
+  // Curator categories & spaces
   const [categories, setCategories] = useState<CuratorCategory[]>([]);
+  const [spaceList, setSpaceList] = useState<Room[]>(rooms);
 
   // Shared draft form
   const [title, setTitle] = useState("");
@@ -385,6 +378,46 @@ export function SmartPostComposer({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch("/api/spaces", {
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        if (!response.ok) return;
+        const data = (await response.json().catch(() => null)) as
+          | { spaces?: Room[] }
+          | null;
+        if (!cancelled && Array.isArray(data?.spaces) && data.spaces.length > 0) {
+          setSpaceList(data.spaces);
+        }
+      } catch {
+        // Keep the rooms passed in as props when the request fails.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Preselect a category when arriving from a category feed (?categoryId=...).
+  useEffect(() => {
+    if (!categoryIdParam) return;
+    const wanted = categoryIdParam.trim();
+    if (!wanted || wanted === AUTO_VALUE) return;
+    const match = categories.find(
+      (category) =>
+        category.id === wanted ||
+        category.slug.toLowerCase() === wanted.toLowerCase(),
+    );
+    if (match) {
+      categoryTouchedRef.current = true;
+      setCategoryId(match.id);
+    }
+  }, [categoryIdParam, categories]);
 
   useEffect(() => {
     return () => {
@@ -622,12 +655,6 @@ export function SmartPostComposer({
       if (requestId !== curatorRequestIdRef.current) return;
       setCuratorSuggestion(data);
       setCuratorError(null);
-      if (!spaceTouchedRef.current && data.space?.id) {
-        setRoomId(data.space.id);
-      }
-      if (!categoryTouchedRef.current && data.category?.id) {
-        setCategoryId(data.category.id);
-      }
     } catch (caught) {
       if (requestId === curatorRequestIdRef.current) {
         setCuratorError(
@@ -857,7 +884,7 @@ export function SmartPostComposer({
     try {
       const form = new FormData();
       form.append("audio", voiceFile, voiceFile.name);
-      const existingRoomId = rooms.some((room) => room.id === roomId)
+      const existingRoomId = spaceList.some((room) => room.id === roomId)
         ? roomId
         : null;
       if (existingRoomId) form.append("roomId", existingRoomId);
@@ -1027,7 +1054,7 @@ export function SmartPostComposer({
     try {
       const form = new FormData();
       form.append("video", videoFile, videoFile.name);
-      const existingRoomId = rooms.some((room) => room.id === roomId)
+      const existingRoomId = spaceList.some((room) => room.id === roomId)
         ? roomId
         : null;
       if (existingRoomId) form.append("roomId", existingRoomId);
@@ -1150,7 +1177,7 @@ export function SmartPostComposer({
         body: JSON.stringify({
           content: body.trim() || content,
           title: title.trim() || undefined,
-          roomId: rooms.some((room) => room.id === roomId) ? roomId : null,
+          roomId: spaceList.some((room) => room.id === roomId) ? roomId : null,
           mediaNames: uploadedImages.map((image) => image.name),
         }),
       });
@@ -1197,17 +1224,26 @@ export function SmartPostComposer({
       return;
     }
     setSaving(true);
-    const existingRoomId = rooms.some((room) => room.id === roomId)
-      ? roomId
-      : null;
-    const categorySlug = selectedCategoryOption?.slug?.trim() || "general";
-    const existingCategory = categories.find((category) => category.id === categoryId);
+    const explicitRoomId =
+      roomId !== NO_SPACE && spaceList.some((room) => room.id === roomId)
+        ? roomId
+        : null;
+    const existingCategory =
+      categoryId !== NO_CATEGORY && selectedCategoryOption
+        ? selectedCategoryOption
+        : null;
     const payload = {
       title: trimmedTitle,
       summary: summary.trim(),
-      category: categorySlug,
-      categoryId: existingCategory?.id ?? null,
-      roomId: existingRoomId,
+      ...(existingCategory
+        ? {
+            category:
+              existingCategory.slug?.trim() || existingCategory.name?.trim(),
+            categoryId: existingCategory.id,
+          }
+        : {}),
+      ...(explicitRoomId ? { roomId: explicitRoomId } : {}),
+      ...(!existingCategory || !explicitRoomId ? { autoClassify: true } : {}),
       requiredRole: "viewer",
       stewardContact: "",
       rules: [],
@@ -1241,19 +1277,6 @@ export function SmartPostComposer({
         return;
       }
       const createdSlug = data?.page?.slug;
-      if (createdSlug) {
-        void fetch("/api/curator/classify", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify({
-            title: trimmedTitle,
-            summary: summary.trim(),
-            content: body,
-            postSlug: createdSlug,
-            apply: true,
-          }),
-        }).catch(() => undefined);
-      }
       toast("Published", { description: trimmedTitle, variant: "success" });
       router.push(createdSlug ? `/wiki/${createdSlug}` : "/");
       router.refresh();
@@ -1269,93 +1292,26 @@ export function SmartPostComposer({
 
   const selectedCategoryOption = useMemo(() => {
     if (categoryId === NO_CATEGORY) return null;
-    const existing = categories.find((category) => category.id === categoryId);
-    if (existing) return existing;
-    if (curatorSuggestion && curatorSuggestion.category.id === categoryId) {
-      return curatorSuggestion.category;
-    }
-    return null;
-  }, [categoryId, categories, curatorSuggestion]);
+    return categories.find((category) => category.id === categoryId) ?? null;
+  }, [categoryId, categories]);
 
   const spaceOptions = useMemo(() => {
-    const list: Array<{
-      id: string;
-      name: string;
-      zoneType: string;
-      isNew: boolean;
-    }> = rooms.map((room) => ({
+    return spaceList.map((room) => ({
       id: room.id,
       name: room.name,
       zoneType: room.zoneType,
       isNew: false,
     }));
-    if (
-      curatorSuggestion?.space?.id &&
-      !list.some((option) => option.id === curatorSuggestion.space.id)
-    ) {
-      list.push({
-        id: curatorSuggestion.space.id,
-        name: curatorSuggestion.space.name,
-        zoneType: curatorSuggestion.space.zoneType ?? "indoor",
-        isNew: true,
-      });
-    }
-    if (roomId !== NO_SPACE && !list.some((option) => option.id === roomId)) {
-      list.push({
-        id: roomId,
-        name:
-          curatorSuggestion?.space.id === roomId
-            ? curatorSuggestion.space.name
-            : "Selected space",
-        zoneType: "indoor",
-        isNew: true,
-      });
-    }
-    return list;
-  }, [rooms, curatorSuggestion, roomId]);
+  }, [spaceList]);
 
   const categoryOptions = useMemo(() => {
-    const list: Array<{
-      id: string;
-      name: string;
-      slug: string;
-      isNew: boolean;
-    }> = categories.map((category) => ({
+    return categories.map((category) => ({
       id: category.id,
       name: category.name,
       slug: category.slug,
       isNew: false,
     }));
-    if (
-      curatorSuggestion?.category?.id &&
-      !list.some((option) => option.id === curatorSuggestion.category.id)
-    ) {
-      list.push({
-        id: curatorSuggestion.category.id,
-        name: curatorSuggestion.category.name,
-        slug: curatorSuggestion.category.slug,
-        isNew: true,
-      });
-    }
-    if (
-      categoryId !== NO_CATEGORY &&
-      !list.some((option) => option.id === categoryId)
-    ) {
-      list.push({
-        id: categoryId,
-        name:
-          curatorSuggestion?.category.id === categoryId
-            ? curatorSuggestion.category.name
-            : "Selected category",
-        slug:
-          curatorSuggestion?.category.id === categoryId
-            ? curatorSuggestion.category.slug
-            : fallbackSlug(categoryId),
-        isNew: true,
-      });
-    }
-    return list;
-  }, [categories, curatorSuggestion, categoryId]);
+  }, [categories]);
 
   const parentTitle = useMemo(() => {
     if (!parentSlug) return null;
@@ -1366,10 +1322,15 @@ export function SmartPostComposer({
   }, [pages, parentSlug]);
 
   const selectedSpaceLabel =
-    spaceOptions.find((option) => option.id === roomId)?.name ?? "No space";
+    roomId === NO_SPACE
+      ? "Auto (AI classify)"
+      : (spaceOptions.find((option) => option.id === roomId)?.name ??
+        "Selected space");
   const selectedCategoryLabel =
-    categoryOptions.find((option) => option.id === categoryId)?.name ??
-    "No category";
+    categoryId === NO_CATEGORY
+      ? "Auto (AI classify)"
+      : (categoryOptions.find((option) => option.id === categoryId)?.name ??
+        "Selected category");
 
   // -------------------------------------------------------------------------
   // Auth gates (after all hooks)
@@ -1498,7 +1459,7 @@ export function SmartPostComposer({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={NO_SPACE}>No specific space</SelectItem>
+              <SelectItem value={NO_SPACE}>Auto (AI classify)</SelectItem>
               {spaceOptions.map((option) => (
                 <SelectItem key={option.id} value={option.id}>
                   {option.name}
@@ -1528,7 +1489,7 @@ export function SmartPostComposer({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={NO_CATEGORY}>No category yet</SelectItem>
+              <SelectItem value={NO_CATEGORY}>Auto (AI classify)</SelectItem>
               {categoryOptions.map((option) => (
                 <SelectItem key={option.id} value={option.id}>
                   {option.name}
@@ -1539,6 +1500,11 @@ export function SmartPostComposer({
           </Select>
         </div>
       </div>
+
+      <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+        Leave Space or Category on “Auto” and the local bge-small classifier
+        will file your post on publish.
+      </p>
 
       <div className="mt-3 flex items-start gap-2 rounded-xl border border-border bg-background/60 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
         <Sparkles

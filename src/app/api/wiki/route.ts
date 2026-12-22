@@ -4,22 +4,27 @@ import {
   errorJson,
   getRequestAuth,
   NO_STORE,
+  pickField,
   readJsonObject,
   slugify,
 } from "@/lib/api-helpers";
 import {
+  countThreadsByParentSlug,
   createWikiPage,
+  getRoom,
   getWikiPageBySlug,
   isEntryType,
   listWikiPages,
   type EntryType,
 } from "@/lib/db";
-import { countThreadsByParentSlug } from "@/lib/db";
+import { classifyAndCuratePost, listCategories } from "@/lib/curator";
 import { upsertWikiPageInQdrant } from "@/lib/qdrant";
 import type { BelfrySession } from "@/lib/types";
 import { parsedFieldsToInput, parseWikiBody } from "@/lib/wiki-input";
 
 export const dynamic = "force-dynamic";
+
+const AUTO_VALUE = "__auto__";
 
 function authorFromSession(session: BelfrySession): { pubkey: string; name: string } {
   const profileName = session.profile.displayName ?? session.profile.name ?? null;
@@ -29,10 +34,19 @@ function authorFromSession(session: BelfrySession): { pubkey: string; name: stri
   };
 }
 
-/** GET /api/wiki?category=&room_id=&status=&type=&parent= — list wiki pages. */
+function isAutoValue(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  return trimmed === "" || trimmed === AUTO_VALUE;
+}
+
+/** GET /api/wiki?category=&category_id=&room_id=&status=&type=&parent= — list wiki pages. */
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const category = params.get("category")?.trim() || undefined;
+  const categoryId =
+    (params.get("categoryId") ?? params.get("category_id"))?.trim() || undefined;
   const roomId = (params.get("room_id") ?? params.get("roomId"))?.trim() || undefined;
   const status = params.get("status")?.trim() || undefined;
   const typeRaw = params.get("type")?.trim() || undefined;
@@ -54,6 +68,7 @@ export async function GET(request: NextRequest) {
 
   const pages = listWikiPages({
     category,
+    categoryId,
     roomId,
     status,
     entryType,
@@ -78,14 +93,43 @@ export async function POST(request: NextRequest) {
     return errorJson(403, "forbidden", "Only members, hosts, and admins can create wiki pages.");
   }
 
-  const body = await readJsonObject(request);
-  if (!body) {
+  const rawBody = await readJsonObject(request);
+  if (!rawBody) {
     return errorJson(400, "invalid_body", "Expected a JSON object.");
+  }
+  const body: Record<string, unknown> = { ...rawBody };
+
+  const rawCategoryId = pickField(body, "categoryId", "category_id");
+  const categoryIdAuto = isAutoValue(rawCategoryId);
+  const rawRoomId = pickField(body, "roomId", "room_id");
+  const roomIdAuto = isAutoValue(rawRoomId);
+
+  // Normalise explicit "Auto" markers so legacy validation (which requires a
+  // category string) and the room lookup do not choke on "__auto__".
+  if (
+    typeof body.category === "string" &&
+    (body.category.trim() === "" || body.category.trim() === AUTO_VALUE)
+  ) {
+    delete body.category;
+  }
+  if (categoryIdAuto) {
+    if (body.categoryId !== undefined) delete body.categoryId;
+    if (body.category_id !== undefined) delete body.category_id;
+  } else if (typeof rawCategoryId === "string") {
+    body.categoryId = rawCategoryId.trim();
+    delete body.category_id;
+  }
+  if (roomIdAuto) {
+    if (body.roomId !== undefined) delete body.roomId;
+    if (body.room_id !== undefined) delete body.room_id;
   }
 
   const parsed = parseWikiBody(body);
   if (parsed.error) {
     return errorJson(400, "invalid_input", parsed.error);
+  }
+  if (!parsed.fields.title) {
+    return errorJson(400, "invalid_input", "title is required.");
   }
 
   const author = authorFromSession(auth.session);
@@ -95,11 +139,75 @@ export async function POST(request: NextRequest) {
       ? body.author_name.trim()
       : author.name;
 
-  if (!parsed.fields.title || !parsed.fields.category) {
-    return errorJson(400, "invalid_input", "title and category are required.");
+  // Explicit category choices are validated and preserved as-is.
+  let explicitCategory: { id: string; slug: string; name: string } | null = null;
+  if (!categoryIdAuto) {
+    const categories = listCategories();
+    const found = categories.find((category) => category.id === parsed.fields.categoryId);
+    if (!found) {
+      return errorJson(
+        400,
+        "invalid_input",
+        `Unknown categoryId "${String(rawCategoryId)}".`,
+      );
+    }
+    explicitCategory = found;
+    parsed.fields.categoryId = found.id;
+    if (!parsed.fields.category) {
+      parsed.fields.category = found.slug;
+    }
   }
 
-  const input = parsedFieldsToInput(parsed.fields, { pubkey: author.pubkey, name: authorName });
+  // Auto-classify ONLY the fields the author left on Auto / omitted.
+  let classification:
+    | Awaited<ReturnType<typeof classifyAndCuratePost>>
+    | null = null;
+  if (categoryIdAuto || roomIdAuto) {
+    try {
+      classification = await classifyAndCuratePost({
+        title: parsed.fields.title,
+        summary: parsed.fields.summary ?? "",
+        content: parsed.fields.markdownBody ?? "",
+        apply: false,
+      });
+    } catch {
+      classification = null;
+    }
+  }
+
+  let resolvedCategoryId: string | null = explicitCategory?.id ?? null;
+  let resolvedRoomId: string | null = parsed.fields.roomId ?? null;
+  let legacyCategory = parsed.fields.category;
+
+  if (categoryIdAuto && classification?.category) {
+    resolvedCategoryId = classification.category.id;
+    if (!legacyCategory) {
+      legacyCategory =
+        classification.category.slug ||
+        (classification.category.name ? slugify(classification.category.name) : "") ||
+        "general";
+    }
+  }
+  if (roomIdAuto && classification?.space?.id && getRoom(classification.space.id)) {
+    resolvedRoomId = classification.space.id;
+  }
+  if (!legacyCategory) {
+    if (resolvedCategoryId) {
+      const resolved = listCategories().find((category) => category.id === resolvedCategoryId);
+      legacyCategory = resolved?.slug;
+    }
+    if (!legacyCategory) legacyCategory = "general";
+  }
+
+  const input = parsedFieldsToInput(
+    {
+      ...parsed.fields,
+      category: legacyCategory,
+      categoryId: resolvedCategoryId,
+      roomId: resolvedRoomId,
+    },
+    { pubkey: author.pubkey, name: authorName },
+  );
   if (!input) {
     return errorJson(400, "invalid_input", "title and category are required.");
   }

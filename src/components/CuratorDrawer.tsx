@@ -157,7 +157,7 @@ function actionLabel(action: string): string {
 export function CuratorDrawer() {
   const router = useRouter();
   const { session } = useHubSession();
-  const canManage = Boolean(session?.canManageRooms);
+  const canManage = Boolean(session?.authenticated && session?.canManageRooms);
 
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<CuratorStatus | null>(null);
@@ -283,7 +283,7 @@ export function CuratorDrawer() {
   }, [loadTaxonomy, loadLogs, loadStatus, router]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!canManage || !open) return;
     setStatusLoading(true);
     void loadStatus();
     void loadLogs();
@@ -292,7 +292,9 @@ export function CuratorDrawer() {
       void loadStatus();
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [open, loadStatus, loadLogs, loadTaxonomy]);
+  }, [canManage, open, loadStatus, loadLogs, loadTaxonomy]);
+
+  if (!canManage) return null;
 
   async function runOrganize() {
     if (organizing) return;

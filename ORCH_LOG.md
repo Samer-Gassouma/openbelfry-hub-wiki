@@ -558,3 +558,33 @@ Status: **complete** (`npm run typecheck` exits 0; `npm test` → 11 test files,
 - `npm test` → 11 test files, 217/217 tests passing.
 - 3-container lean stack healthy (`qdrant`, `voice-engine`, `hub-wiki`; `ollama` stopped).
 - Live CRUD and classify verified end-to-end; 1920x1080 light/dark UI verified with 0 console errors.
+
+## 2026-12-22 — Auth-Gated UI, API RBAC, Auto-Classification, Category Feed
+
+Status: **complete** (`npm run typecheck` exits 0; `npm test` → 12 test files, 225/225 tests passing). Not committed.
+
+### Auth-gated UI visibility
+
+- Logged-out visitors get a clean Reddit-style public wiki: `CuratorDrawer`, `PostJobsBell`, `+ New post`, the Edit tab, and sub-post creation are hidden.
+- Zero `/api/posts/jobs` polling when logged out (`PostJobsContext` gated on auth).
+- Members see `+ New post` and the jobs bell but not Curator; hosts/admins see all Curator and taxonomy controls.
+
+### Backend API RBAC alignment
+
+- `/api/curator/{organize,classify,logs}` and `/api/posts/jobs*` now return 401 unauthenticated and 403 for unauthorized roles; public GET routes unchanged.
+
+### Author-chosen or auto-classified Category & Space
+
+- `SmartPostComposer` lets authors pick Category & Space, or leave them to auto-classification.
+- `POST /api/wiki` defaults to local `bge-small-en-v1.5` auto-classification when omitted while preserving explicit author choices.
+
+### Category feed & ordering
+
+- Fixed left sidebar Categories are clickable and open a Reddit-style newest-first feed at `/categories/[slug]` (`CategoryFeedClient`).
+- Posts Directory defaults to newest-first ordering.
+
+### Verification
+
+- `npm run typecheck` clean; `npm test` → 225/225 tests across 12 test files.
+- `hub-wiki` Docker image rebuilt; all 3 containers healthy.
+- 1920x1080 Playwright checks passed for light/dark, category, member, and owner flows with 0 console errors.
