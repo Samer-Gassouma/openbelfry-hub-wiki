@@ -7,7 +7,14 @@ import {
   readJsonObject,
   slugify,
 } from "@/lib/api-helpers";
-import { getWikiPageBySlug, updateWikiPage, type WikiPagePatch } from "@/lib/db";
+import {
+  getWikiPageBySlug,
+  listThreadsByParentSlug,
+  listWikiPages,
+  updateWikiPage,
+  type WikiPage,
+  type WikiPagePatch,
+} from "@/lib/db";
 import { upsertWikiPageInQdrant } from "@/lib/qdrant";
 import { parseWikiBody } from "@/lib/wiki-input";
 
@@ -17,14 +24,54 @@ interface RouteContext {
   params: Promise<{ slug: string }>;
 }
 
-/** GET /api/wiki/[slug] — fetch a single wiki page. */
+interface RelatedPageMeta {
+  slug: string;
+  title: string;
+  category: string;
+  summary: string;
+  entryType: string;
+}
+
+function relatedMeta(page: WikiPage): RelatedPageMeta {
+  return {
+    slug: page.slug,
+    title: page.title,
+    category: page.category,
+    summary: page.summary,
+    entryType: page.entryType,
+  };
+}
+
+/** GET /api/wiki/[slug] — fetch a page with its threads and related pages. */
 export async function GET(_request: NextRequest, context: RouteContext) {
   const { slug } = await context.params;
   const page = getWikiPageBySlug(slug);
   if (!page) {
     return errorJson(404, "not_found", `Wiki page "${slug}" was not found.`);
   }
-  return NextResponse.json({ page }, { status: 200, headers: NO_STORE });
+
+  const threads = listThreadsByParentSlug(page.slug);
+  const relatedPages: RelatedPageMeta[] = [];
+  const seen = new Set<string>([page.slug]);
+
+  for (const relatedSlug of page.relatedSlugs) {
+    if (seen.has(relatedSlug)) continue;
+    const related = getWikiPageBySlug(relatedSlug);
+    if (!related) continue;
+    seen.add(related.slug);
+    relatedPages.push(relatedMeta(related));
+  }
+
+  // Backlinks: pages that explicitly list this page in their related_slugs.
+  const allPages = listWikiPages();
+  for (const candidate of allPages) {
+    if (seen.has(candidate.slug)) continue;
+    if (!candidate.relatedSlugs.includes(page.slug)) continue;
+    seen.add(candidate.slug);
+    relatedPages.push(relatedMeta(candidate));
+  }
+
+  return NextResponse.json({ page, threads, relatedPages }, { status: 200, headers: NO_STORE });
 }
 
 /** PATCH /api/wiki/[slug] — update page + create a new revision + Qdrant upsert (member+). */

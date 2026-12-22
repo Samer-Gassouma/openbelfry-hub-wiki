@@ -10,6 +10,18 @@ type Db = InstanceType<typeof Database>;
 
 export type LocationMode = "indoor" | "outdoor";
 
+export type EntryType = "wiki" | "blog" | "thread";
+
+export const ENTRY_TYPES: readonly EntryType[] = ["wiki", "blog", "thread"] as const;
+
+export function isEntryType(value: unknown): value is EntryType {
+  return typeof value === "string" && (ENTRY_TYPES as readonly string[]).includes(value);
+}
+
+function normalizeEntryType(value: unknown): EntryType {
+  return isEntryType(value) ? value : "wiki";
+}
+
 export interface Room {
   id: string;
   name: string;
@@ -64,6 +76,11 @@ export interface WikiPage {
   markdownBody: string;
   category: string;
   status: string;
+  entryType: EntryType;
+  parentSlug: string | null;
+  relatedSlugs: string[];
+  videoUrl: string | null;
+  audioUrl: string | null;
   roomId: string | null;
   locationMode: LocationMode;
   lat: number | null;
@@ -78,6 +95,7 @@ export interface WikiPage {
   rules: string[];
   media: WikiMedia[];
   highlights: WikiHighlight[];
+  videoHighlights: WikiHighlight[];
   authorPubkey: string;
   authorName: string;
   createdAt: string;
@@ -92,6 +110,11 @@ export interface WikiPageInput {
   markdownBody?: string;
   category: string;
   status?: string;
+  entryType?: EntryType;
+  parentSlug?: string | null;
+  relatedSlugs?: string[];
+  videoUrl?: string | null;
+  audioUrl?: string | null;
   roomId?: string | null;
   locationMode?: LocationMode;
   lat?: number | null;
@@ -106,6 +129,7 @@ export interface WikiPageInput {
   rules?: string[];
   media?: WikiMedia[];
   highlights?: WikiHighlight[];
+  videoHighlights?: WikiHighlight[];
   authorPubkey?: string;
   authorName?: string;
 }
@@ -130,6 +154,8 @@ export interface WikiPageFilters {
   category?: string;
   roomId?: string;
   status?: string;
+  entryType?: EntryType;
+  parentSlug?: string | null;
 }
 
 export function getDataDir(): string {
@@ -200,6 +226,12 @@ type PageRow = {
   markdown_body: string;
   category: string;
   status: string;
+  entry_type: string;
+  parent_slug: string | null;
+  related_slugs: string;
+  video_url: string | null;
+  audio_url: string | null;
+  video_highlights: string;
   room_id: string | null;
   location_mode: string;
   lat: number | null;
@@ -256,6 +288,11 @@ function mapPage(row: PageRow): WikiPage {
     markdownBody: row.markdown_body,
     category: row.category,
     status: row.status,
+    entryType: normalizeEntryType(row.entry_type),
+    parentSlug: row.parent_slug ?? null,
+    relatedSlugs: parseStringArray(row.related_slugs),
+    videoUrl: row.video_url ?? null,
+    audioUrl: row.audio_url ?? null,
     roomId: row.room_id,
     locationMode: row.location_mode === "outdoor" ? "outdoor" : "indoor",
     lat: row.lat,
@@ -272,6 +309,7 @@ function mapPage(row: PageRow): WikiPage {
     rules: parseStringArray(row.rules_json),
     media: parseJsonArray<WikiMedia>(row.media_json),
     highlights: parseJsonArray<WikiHighlight>(row.highlights_json),
+    videoHighlights: parseJsonArray<WikiHighlight>(row.video_highlights),
     authorPubkey: row.author_pubkey,
     authorName: row.author_name,
     createdAt: row.created_at,
@@ -406,6 +444,11 @@ Members and hosts can create and edit guides. Click **Create** in the navigation
 Spotted an out-of-date rule, a broken link, or a hazard? Ping \`@hub-hosts\` in the community chat or leave a note in the steward log at the front desk. For urgent safety issues, contact a host on duty immediately rather than editing the page alone.`,
       category: "guide",
       status: "published",
+      entryType: "wiki",
+      parentSlug: null,
+      relatedSlugs: [],
+      videoUrl: null,
+      audioUrl: null,
       roomId: "main-hall",
       locationMode: "indoor",
       lat: null,
@@ -425,6 +468,7 @@ Spotted an out-of-date rule, a broken link, or a hazard? Ping \`@hub-hosts\` in 
       ],
       media: [],
       highlights: [],
+      videoHighlights: [],
       authorPubkey: "hub-seed-stewards",
       authorName: "Hack the Hub Stewards",
       createdAt: now,
@@ -476,6 +520,11 @@ Keep unopened bags sealed in the drawer under the grinder and note the roast dat
 Oat milk on the labelled upper shelf is for guests and anyone who prefers it; dairy milk stays on the lower shelf. Rotate stock so the oldest carton is used first, and discard anything past its date. Refill the kettle and wipe the counter before you leave.`,
       category: "equipment",
       status: "published",
+      entryType: "wiki",
+      parentSlug: null,
+      relatedSlugs: [],
+      videoUrl: null,
+      audioUrl: null,
       roomId: "kitchen-coffee",
       locationMode: "indoor",
       lat: null,
@@ -496,6 +545,7 @@ Oat milk on the labelled upper shelf is for guests and anyone who prefers it; da
       ],
       media: [],
       highlights: [],
+      videoHighlights: [],
       authorPubkey: "hub-seed-stewards",
       authorName: "Hack the Hub Stewards",
       createdAt: now,
@@ -556,6 +606,11 @@ Calipers, hex keys, wire cutters, the multimeter, and the hot-air station each h
 Clear the build plate, sweep scraps and wire clippings into the bin, wipe the bench, and switch off the iron and fume extractor. Close the lab door and make sure the coffee pot is not left running.`,
       category: "equipment",
       status: "published",
+      entryType: "wiki",
+      parentSlug: null,
+      relatedSlugs: [],
+      videoUrl: null,
+      audioUrl: null,
       roomId: "hardware-lab",
       locationMode: "indoor",
       lat: null,
@@ -577,6 +632,7 @@ Clear the build plate, sweep scraps and wire clippings into the bin, wipe the be
       ],
       media: [],
       highlights: [],
+      videoHighlights: [],
       authorPubkey: "hub-seed-stewards",
       authorName: "Hack the Hub Stewards",
       createdAt: now,
@@ -628,6 +684,11 @@ Close the door fully, use headphones, and keep your voice at a normal conversati
 If someone is being disruptive, ping \`@hub-hosts\` instead of confronting them directly. For urgent building or safety issues, contact the host on duty. Lost and found items are held at the front desk for one week.`,
       category: "space",
       status: "published",
+      entryType: "wiki",
+      parentSlug: null,
+      relatedSlugs: [],
+      videoUrl: null,
+      audioUrl: null,
       roomId: "quiet-coworking",
       locationMode: "indoor",
       lat: null,
@@ -649,6 +710,7 @@ If someone is being disruptive, ping \`@hub-hosts\` instead of confronting them 
       ],
       media: [],
       highlights: [],
+      videoHighlights: [],
       authorPubkey: "hub-seed-stewards",
       authorName: "Hack the Hub Stewards",
       createdAt: now,
@@ -700,6 +762,11 @@ Close the gas valve at the bottle first, then let the grill burn off and cool co
 The courtyard borders residential gardens, so quiet hours run from 22:00 to 07:00. After 22:00 there is no amplified music or speaker use in the courtyard, and voices should stay low. Move evening conversations inside the Main Hall or to the Kitchen; close the courtyard gate gently and make sure the string lights are switched off.`,
       category: "activity-outside",
       status: "published",
+      entryType: "wiki",
+      parentSlug: null,
+      relatedSlugs: [],
+      videoUrl: null,
+      audioUrl: null,
       roomId: "outdoor-courtyard",
       locationMode: "outdoor",
       lat: 48.2082,
@@ -721,6 +788,7 @@ The courtyard borders residential gardens, so quiet hours run from 22:00 to 07:0
       ],
       media: [],
       highlights: [],
+      videoHighlights: [],
       authorPubkey: "hub-seed-stewards",
       authorName: "Hack the Hub Stewards",
       createdAt: now,
@@ -775,6 +843,11 @@ If you are the last person in the building, run the closing checklist before lea
 Log any damage, missing supply, or broken equipment in the steward log and tag the relevant steward. If something is unsafe, do not leave it for the next day — contact the host on duty.`,
       category: "rule",
       status: "published",
+      entryType: "wiki",
+      parentSlug: null,
+      relatedSlugs: [],
+      videoUrl: null,
+      audioUrl: null,
       roomId: "main-hall",
       locationMode: "indoor",
       lat: null,
@@ -796,6 +869,7 @@ Log any damage, missing supply, or broken equipment in the steward log and tag t
       ],
       media: [],
       highlights: [],
+      videoHighlights: [],
       authorPubkey: "hub-seed-stewards",
       authorName: "Hack the Hub Stewards",
       createdAt: now,
@@ -853,6 +927,11 @@ After an event, return chairs to the posted six-row layout (the diagram is on th
 Wipe the lectern, coil cables and hang them on the blue hook behind the curtain, clear the whiteboard, and return the mixer to its home settings. Switch off the projector via the wall panel, turn off the stage lights, and confirm the mics are docked. Walk the hall once more before locking up.`,
       category: "space",
       status: "published",
+      entryType: "wiki",
+      parentSlug: null,
+      relatedSlugs: [],
+      videoUrl: null,
+      audioUrl: null,
       roomId: "main-hall",
       locationMode: "indoor",
       lat: null,
@@ -873,6 +952,134 @@ Wipe the lectern, coil cables and hang them on the blue hook behind the curtain,
       ],
       media: [],
       highlights: [],
+      videoHighlights: [],
+      authorPubkey: "hub-seed-stewards",
+      authorName: "Hack the Hub Stewards",
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+}
+
+function seedExampleEntries(now: string): WikiPage[] {
+  return [
+    {
+      id: "page-dialing-in-light-roast-espresso-beans",
+      slug: "dialing-in-light-roast-espresso-beans",
+      title: "Dialing in the new Ethiopian light roast beans",
+      summary:
+        "Quick grind-setting notes and extraction timing for the batch currently in the hopper.",
+      markdownBody: `The new Ethiopian light roast batch is now in the hopper. Light roasts are denser and a little harder to extract, so expect to grind noticeably finer and pull slightly longer than the previous house blend. This thread collects the settings the baristas have landed on so far — add a reply if you find a better recipe.
+
+## Starting recipe
+
+### Dose and yield
+Start at 18 g in and aim for 36–38 g out. Light roasts tolerate a touch more water, so do not be afraid to let the shot run a few seconds longer.
+
+### Grind setting
+Begin about two clicks finer than the green tape line on the collar and adjust from there. The grinder collar is currently marked "Ethiopia — 2 clicks finer" on the whiteboard.
+
+## Reading the shot
+
+### Fast and sour
+If the shot runs under 25 seconds and tastes sharp or grassy, grind finer in small steps. Light roasts can channel easily — give the puck a quick WDT stir before tamping.
+
+### Slow and bitter
+If it chokes past 38 seconds and tastes dry, back off a click. Check that the beans have rested at least five days after roast; very fresh beans degas and pull erratically.
+
+## Notes for the next person
+
+### Keep the log updated
+Write any successful setting on the whiteboard beside the grinder and mention the roast date. When the bag gets low, ping \`@barista-steward\` so a fresh batch is ordered before the weekend.
+
+### Milk drinks
+For flat whites, these beans stay bright through oat milk at 60–65 °C. Keep the milk slightly less sweet than usual — stopping a degree earlier helps the berry notes come through.`,
+      category: "equipment",
+      status: "published",
+      entryType: "thread",
+      parentSlug: "espresso-machine-coffee-bar",
+      relatedSlugs: ["espresso-machine-coffee-bar"],
+      videoUrl: null,
+      audioUrl: null,
+      roomId: "kitchen-coffee",
+      locationMode: "indoor",
+      lat: null,
+      lng: null,
+      altitude: null,
+      heading: null,
+      pinX: -4.2,
+      pinY: 0.9,
+      pinZ: 4.1,
+      requiredRole: "viewer",
+      stewardContact: "@barista-steward",
+      rules: [
+        "Adjust the grinder only while dialling in the new beans and mark the setting on the whiteboard.",
+        "Leave the bar clean and ready for the next person after each session.",
+      ],
+      media: [],
+      highlights: [],
+      videoHighlights: [],
+      authorPubkey: "hub-seed-stewards",
+      authorName: "Hack the Hub Stewards",
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "page-hack-the-hub-week-one-recap",
+      slug: "hack-the-hub-week-one-recap",
+      title: "Hack the Hub: Week One Recap & New Builds",
+      summary:
+        "Highlights from the first demo night, hardware lab projects, and upcoming courtyard sessions.",
+      markdownBody: `Week one at Hack the Hub wrapped up with a packed Main Hall for our first demo night. Here is a quick recap of what people built and what is coming up next.
+
+## Demo night highlights
+
+### Hardware Lab builds
+Three teams showed off their first builds: a solar-powered weather station, a custom mechanical keyboard with hot-swap sockets, and a motion-activated courtyard lamp. The weather station logs readings to the shared dashboard and is mounted near the rooftop stairwell.
+
+### Kitchen experiments
+The coffee bar crew dialled in the new Ethiopian light roast and served pour-overs during the break. Notes for the current batch live in the espresso thread on the wiki.
+
+## Upcoming sessions
+
+### Courtyard evenings
+Thursday sunset BBQs continue through the month, weather permitting. Bring a dish to share and remember neighbor quiet hours start at 22:00.
+
+### Workshops to watch for
+The Hardware Lab is planning a soldering 101 refresher and a 3D-printing finishing workshop. Dates will be posted on the community calendar and in the Main Hall.
+
+## How to get involved
+
+### Join a build
+Anyone with a Belfry sign-in can start a thread on a room page or add a guide to the wiki. Share your project notes, photos, or a short walk-and-talk clip so others can learn from it.
+
+### Keep the hub tidy
+Reset the stage chairs after events, wipe the coffee bar, and log anything broken with \`@hub-hosts\`.`,
+      category: "guide",
+      status: "published",
+      entryType: "blog",
+      parentSlug: null,
+      relatedSlugs: ["welcome-to-the-hub", "main-hall-av-demo-stage"],
+      videoUrl: null,
+      audioUrl: null,
+      roomId: "main-hall",
+      locationMode: "indoor",
+      lat: null,
+      lng: null,
+      altitude: null,
+      heading: null,
+      pinX: -4.5,
+      pinY: 0.4,
+      pinZ: -3.2,
+      requiredRole: "viewer",
+      stewardContact: "@hub-hosts",
+      rules: [
+        "Reset the Main Hall chairs and tables after community events.",
+        "Report damaged equipment or missing tools to @hub-hosts the same day.",
+      ],
+      media: [],
+      highlights: [],
+      videoHighlights: [],
       authorPubkey: "hub-seed-stewards",
       authorName: "Hack the Hub Stewards",
       createdAt: now,
@@ -884,15 +1091,17 @@ Wipe the lectern, coil cables and hang them on the blue hook behind the curtain,
 function insertPageRow(db: Db, page: WikiPage): void {
   db.prepare(
     `INSERT INTO wiki_pages (
-      id, slug, title, summary, markdown_body, category, status, room_id,
+      id, slug, title, summary, markdown_body, category, status, entry_type,
+      parent_slug, related_slugs, video_url, audio_url, room_id,
       location_mode, lat, lng, altitude, heading, pin_x, pin_y, pin_z,
       required_role, steward_contact, rules_json, media_json, highlights_json,
-      author_pubkey, author_name, created_at, updated_at
+      video_highlights, author_pubkey, author_name, created_at, updated_at
     ) VALUES (
-      @id, @slug, @title, @summary, @markdownBody, @category, @status, @roomId,
+      @id, @slug, @title, @summary, @markdownBody, @category, @status, @entryType,
+      @parentSlug, @relatedSlugs, @videoUrl, @audioUrl, @roomId,
       @locationMode, @lat, @lng, @altitude, @heading, @pinX, @pinY, @pinZ,
       @requiredRole, @stewardContact, @rulesJson, @mediaJson, @highlightsJson,
-      @authorPubkey, @authorName, @createdAt, @updatedAt
+      @videoHighlights, @authorPubkey, @authorName, @createdAt, @updatedAt
     )`,
   ).run({
     id: page.id,
@@ -902,6 +1111,11 @@ function insertPageRow(db: Db, page: WikiPage): void {
     markdownBody: page.markdownBody,
     category: page.category,
     status: page.status,
+    entryType: page.entryType,
+    parentSlug: page.parentSlug,
+    relatedSlugs: JSON.stringify(page.relatedSlugs),
+    videoUrl: page.videoUrl,
+    audioUrl: page.audioUrl,
     roomId: page.roomId,
     locationMode: page.locationMode,
     lat: page.lat,
@@ -916,6 +1130,7 @@ function insertPageRow(db: Db, page: WikiPage): void {
     rulesJson: JSON.stringify(page.rules),
     mediaJson: JSON.stringify(page.media),
     highlightsJson: JSON.stringify(page.highlights),
+    videoHighlights: JSON.stringify(page.videoHighlights),
     authorPubkey: page.authorPubkey,
     authorName: page.authorName,
     createdAt: page.createdAt,
@@ -965,6 +1180,11 @@ function createSchema(db: Db): void {
       markdown_body TEXT NOT NULL DEFAULT '',
       category TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'published',
+      entry_type TEXT NOT NULL DEFAULT 'wiki',
+      parent_slug TEXT,
+      related_slugs TEXT NOT NULL DEFAULT '[]',
+      video_url TEXT,
+      audio_url TEXT,
       room_id TEXT REFERENCES rooms(id) ON DELETE SET NULL,
       location_mode TEXT NOT NULL DEFAULT 'indoor',
       lat REAL,
@@ -979,6 +1199,7 @@ function createSchema(db: Db): void {
       rules_json TEXT NOT NULL DEFAULT '[]',
       media_json TEXT NOT NULL DEFAULT '[]',
       highlights_json TEXT NOT NULL DEFAULT '[]',
+      video_highlights TEXT NOT NULL DEFAULT '[]',
       author_pubkey TEXT NOT NULL DEFAULT '',
       author_name TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
@@ -998,6 +1219,41 @@ function createSchema(db: Db): void {
     CREATE INDEX IF NOT EXISTS idx_wiki_pages_category ON wiki_pages(category);
     CREATE INDEX IF NOT EXISTS idx_wiki_pages_room ON wiki_pages(room_id);
     CREATE INDEX IF NOT EXISTS idx_wiki_revisions_page ON wiki_revisions(page_id);
+  `);
+
+  migrateSchema(db);
+}
+
+const PAGE_COLUMN_MIGRATIONS: Array<{ column: string; ddl: string }> = [
+  {
+    column: "entry_type",
+    ddl: "ALTER TABLE wiki_pages ADD COLUMN entry_type TEXT NOT NULL DEFAULT 'wiki'",
+  },
+  { column: "parent_slug", ddl: "ALTER TABLE wiki_pages ADD COLUMN parent_slug TEXT" },
+  {
+    column: "related_slugs",
+    ddl: "ALTER TABLE wiki_pages ADD COLUMN related_slugs TEXT NOT NULL DEFAULT '[]'",
+  },
+  { column: "video_url", ddl: "ALTER TABLE wiki_pages ADD COLUMN video_url TEXT" },
+  { column: "audio_url", ddl: "ALTER TABLE wiki_pages ADD COLUMN audio_url TEXT" },
+  {
+    column: "video_highlights",
+    ddl: "ALTER TABLE wiki_pages ADD COLUMN video_highlights TEXT NOT NULL DEFAULT '[]'",
+  },
+];
+
+/** Idempotently adds any wiki_pages columns missing from an older database. */
+function migrateSchema(db: Db): void {
+  const rows = db.prepare("PRAGMA table_info(wiki_pages)").all() as Array<{ name: string }>;
+  const existing = new Set(rows.map((row) => row.name));
+  for (const migration of PAGE_COLUMN_MIGRATIONS) {
+    if (!existing.has(migration.column)) {
+      db.exec(migration.ddl);
+    }
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_wiki_pages_entry_type ON wiki_pages(entry_type);
+    CREATE INDEX IF NOT EXISTS idx_wiki_pages_parent_slug ON wiki_pages(parent_slug);
   `);
 }
 
@@ -1028,6 +1284,21 @@ function seedDatabase(db: Db): void {
     });
     insertAll(pages);
   }
+
+  // Idempotently seed the example blog/thread entries even on existing databases.
+  const now = new Date().toISOString();
+  const examplePages = seedExampleEntries(now);
+  const seedExtras = db.transaction((items: WikiPage[]) => {
+    for (const page of items) {
+      const existing = db
+        .prepare("SELECT id FROM wiki_pages WHERE slug = ?")
+        .get(page.slug) as { id: string } | undefined;
+      if (existing) continue;
+      insertPageRow(db, page);
+      insertRevisionRow(db, page, 1, page.authorPubkey, page.authorName, page.createdAt);
+    }
+  });
+  seedExtras(examplePages);
 }
 
 function initDb(): Db {
@@ -1148,11 +1419,52 @@ export function listWikiPages(filters: WikiPageFilters = {}): WikiPage[] {
     where.push("status = ?");
     params.push(filters.status);
   }
+  if (filters.entryType) {
+    where.push("entry_type = ?");
+    params.push(filters.entryType);
+  }
+  if (filters.parentSlug !== undefined) {
+    if (filters.parentSlug === null) {
+      where.push("parent_slug IS NULL");
+    } else {
+      where.push("parent_slug = ?");
+      params.push(filters.parentSlug);
+    }
+  }
 
   const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
   const rows = getDb()
     .prepare(`SELECT * FROM wiki_pages ${clause} ORDER BY updated_at DESC, title ASC`)
     .all(...params) as PageRow[];
+  return rows.map(mapPage);
+}
+
+/** Returns the number of threads attached to each parent slug. */
+export function countThreadsByParentSlug(): Record<string, number> {
+  const rows = getDb()
+    .prepare(
+      `SELECT parent_slug AS parent_slug, COUNT(*) AS count
+       FROM wiki_pages
+       WHERE entry_type = 'thread' AND parent_slug IS NOT NULL
+       GROUP BY parent_slug`,
+    )
+    .all() as Array<{ parent_slug: string; count: number }>;
+  const counts: Record<string, number> = {};
+  for (const row of rows) {
+    counts[row.parent_slug] = row.count;
+  }
+  return counts;
+}
+
+/** Lists threads attached to a parent slug in chronological order. */
+export function listThreadsByParentSlug(parentSlug: string): WikiPage[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT * FROM wiki_pages
+       WHERE parent_slug = ?
+       ORDER BY created_at ASC, id ASC`,
+    )
+    .all(parentSlug) as PageRow[];
   return rows.map(mapPage);
 }
 
@@ -1180,6 +1492,11 @@ export function createWikiPage(input: WikiPageInput): WikiPage {
     markdownBody: input.markdownBody ?? "",
     category: input.category.trim(),
     status: input.status ?? "published",
+    entryType: normalizeEntryType(input.entryType),
+    parentSlug: input.parentSlug?.trim() || null,
+    relatedSlugs: input.relatedSlugs ?? [],
+    videoUrl: input.videoUrl?.trim() || null,
+    audioUrl: input.audioUrl?.trim() || null,
     roomId: input.roomId ?? null,
     locationMode: input.locationMode === "outdoor" ? "outdoor" : "indoor",
     lat: input.lat ?? null,
@@ -1194,6 +1511,7 @@ export function createWikiPage(input: WikiPageInput): WikiPage {
     rules: input.rules ?? [],
     media: input.media ?? [],
     highlights: input.highlights ?? [],
+    videoHighlights: input.videoHighlights ?? [],
     authorPubkey: input.authorPubkey ?? "",
     authorName: input.authorName ?? "",
     createdAt: now,
@@ -1222,6 +1540,11 @@ export function updateWikiPage(slug: string, patch: WikiPagePatch): WikiPage | n
     markdownBody: patch.markdownBody ?? existing.markdownBody,
     category: patch.category !== undefined ? patch.category.trim() : existing.category,
     status: patch.status ?? existing.status,
+    entryType: patch.entryType ?? existing.entryType,
+    parentSlug: patch.parentSlug !== undefined ? patch.parentSlug : existing.parentSlug,
+    relatedSlugs: patch.relatedSlugs ?? existing.relatedSlugs,
+    videoUrl: patch.videoUrl !== undefined ? patch.videoUrl : existing.videoUrl,
+    audioUrl: patch.audioUrl !== undefined ? patch.audioUrl : existing.audioUrl,
     roomId: patch.roomId !== undefined ? patch.roomId : existing.roomId,
     locationMode: patch.locationMode ?? existing.locationMode,
     lat: patch.lat !== undefined ? patch.lat : existing.lat,
@@ -1236,6 +1559,7 @@ export function updateWikiPage(slug: string, patch: WikiPagePatch): WikiPage | n
     rules: patch.rules ?? existing.rules,
     media: patch.media ?? existing.media,
     highlights: patch.highlights ?? existing.highlights,
+    videoHighlights: patch.videoHighlights ?? existing.videoHighlights,
     authorPubkey: patch.authorPubkey ?? existing.authorPubkey,
     authorName: patch.authorName ?? existing.authorName,
     createdAt: existing.createdAt,
@@ -1254,11 +1578,15 @@ export function updateWikiPage(slug: string, patch: WikiPagePatch): WikiPage | n
     db.prepare(
       `UPDATE wiki_pages SET
         slug = @slug, title = @title, summary = @summary, markdown_body = @markdownBody,
-        category = @category, status = @status, room_id = @roomId, location_mode = @locationMode,
+        category = @category, status = @status, entry_type = @entryType,
+        parent_slug = @parentSlug, related_slugs = @relatedSlugs,
+        video_url = @videoUrl, audio_url = @audioUrl, room_id = @roomId,
+        location_mode = @locationMode,
         lat = @lat, lng = @lng, altitude = @altitude, heading = @heading,
         pin_x = @pinX, pin_y = @pinY, pin_z = @pinZ, required_role = @requiredRole,
         steward_contact = @stewardContact, rules_json = @rulesJson, media_json = @mediaJson,
-        highlights_json = @highlightsJson, author_pubkey = @authorPubkey, author_name = @authorName,
+        highlights_json = @highlightsJson, video_highlights = @videoHighlights,
+        author_pubkey = @authorPubkey, author_name = @authorName,
         updated_at = @updatedAt
        WHERE id = @id`,
     ).run({
@@ -1269,6 +1597,11 @@ export function updateWikiPage(slug: string, patch: WikiPagePatch): WikiPage | n
       markdownBody: next.markdownBody,
       category: next.category,
       status: next.status,
+      entryType: next.entryType,
+      parentSlug: next.parentSlug,
+      relatedSlugs: JSON.stringify(next.relatedSlugs),
+      videoUrl: next.videoUrl,
+      audioUrl: next.audioUrl,
       roomId: next.roomId,
       locationMode: next.locationMode,
       lat: next.lat,
@@ -1283,6 +1616,7 @@ export function updateWikiPage(slug: string, patch: WikiPagePatch): WikiPage | n
       rulesJson: JSON.stringify(next.rules),
       mediaJson: JSON.stringify(next.media),
       highlightsJson: JSON.stringify(next.highlights),
+      videoHighlights: JSON.stringify(next.videoHighlights),
       authorPubkey: next.authorPubkey,
       authorName: next.authorName,
       updatedAt: next.updatedAt,

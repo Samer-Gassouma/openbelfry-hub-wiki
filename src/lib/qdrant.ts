@@ -19,6 +19,8 @@ export interface QdrantPointPayload {
   room_id: string | null;
   location_mode: string;
   required_role: string;
+  entry_type: string;
+  parent_slug: string | null;
   updated_at: string;
   [key: string]: unknown;
 }
@@ -180,6 +182,8 @@ function pageToPayload(page: WikiPage): QdrantPointPayload {
     room_id: page.roomId,
     location_mode: page.locationMode,
     required_role: page.requiredRole,
+    entry_type: page.entryType,
+    parent_slug: page.parentSlug,
     updated_at: page.updatedAt,
   };
 }

@@ -210,3 +210,39 @@ Status: **complete** (`npm run typecheck`, `npm test`, and `npm run build` all e
 - `npm run typecheck` → `tsc --noEmit` exits 0.
 - `npm test` → 4 test files, 84 tests passing.
 - `npm run build` → Next.js 15.5.31 production build exits 0.
+
+## Pass 2 — Frontend UI for Wiki / Blog / Thread + Voice & Video AI
+
+Status: **complete** (`npm run typecheck`, `npm test`, and `npm run build` all exit 0; 5 test files, 88 tests passing).
+
+### Media players
+
+- `src/components/VideoHighlightPlayer.tsx` — shadcn Card + HTML5 `<video controls playsInline>` in a `relative aspect-video` wrapper; `timeupdate`/`seeked` tracking; pointer-events-none SVG overlay (`viewBox="0 0 1000 1000" preserveAspectRatio="none"`) drawing active `box_2d` outlines with non-scaling strokes; floating label/note pill per active highlight; "Highlights (N)" bar with Show/Hide boxes toggle; clickable timestamp chips (`0:08 · Label`) that seek and play. Also exports compact `VoiceNotePlayer` Card (Mic icon, "Voice recording" label, native `<audio controls className="w-full">`).
+
+### Composer (create/edit)
+
+- `src/app/create/page.tsx` reads `?type=` and `?parent=` server-side and passes initial entry type/parent to `WikiEditorClient`; `src/app/wiki/[slug]/edit/page.tsx` passes canonical wiki pages.
+- `src/components/WikiEditorClient.tsx`:
+  - Member+ Belfry gate preserved; Entry Type segmented selector (Wiki Page | Blog Post | Thread) with Parent Wiki Page Select when Thread is chosen.
+  - Create mode 3 input-method tabs: **Write** (Markdown Write | Preview, rules list, Attach photo/file), **Voice / Mic** (MediaRecorder mic capture with live timer/pulsing dot/Stop/Retake, or audio upload `.webm/.mp3/.m4a/.wav/.ogg`, "Analyze Voice with AI"), **Video Walk-and-Talk** (camera+mic MediaRecorder with live muted video preview, timer, Stop/Retake, or video upload `.mp4/.webm/.mov`, "Analyze Video with AI").
+  - Both analysis buttons POST FormData (`file`, `mode`, `entryType`, `parentSlug`) to `/api/media/analyze`, populate title/summary/body/category/room/requiredRole/rules, set `audioUrl` or `videoUrl` + `videoHighlights`, show an honest Gemini/fallback status banner and player preview, and populate the related panel.
+  - Smart Related Existing Wiki Pages panel: auto-populated by analysis, manual "Check related pages" button, 700ms debounced check via `POST /api/wiki/related`, similarity % badges, 1-click "Post as Thread on this page" and "Link as Related", removable linked-slug badges.
+  - Persists `entryType`, `parentSlug`, `relatedSlugs`, `videoUrl`, `audioUrl`, `videoHighlights` on POST/PATCH with toast confirmation; edit mode shows existing media previews.
+- `src/lib/hub-constants.ts`: added client-safe response types (`RelatedMatchSummary`, `RelatedResponse`, `RelatedPageMeta`, `MediaAnalyzeDraft`, `MediaAnalyzeResponse`).
+
+### Article view
+
+- `src/app/wiki/[slug]/page.tsx`: passes `threads` (`listThreadsByParentSlug`), `relatedPages` (linked + backlinked), and `parentPage` to the article client.
+- `src/components/WikiArticleClient.tsx`: thread parent banner linking to `/wiki/[parentSlug]`; tabs Read | Threads (N) | Edit | History with `layoutId="article-tab-pill"`; Read tab renders `VideoHighlightPlayer` / `VoiceNotePlayer` above prose, plus a compact "Related threads & links" footer; Threads tab has "+ Add thread (Video / Voice / Text)" to `/create?parent=<slug>&type=thread` and lists threads with Video/Voice badges, author, date, or a calm empty state.
+
+### Feed & navigation
+
+- `src/app/feed/page.tsx` + `src/components/FeedClient.tsx`: editorial list of blogs & threads with All | Blogs | Threads filters, entry-type and Video/Voice badges, summaries, parent wiki links, author/date, and "+ New post" (`/create?type=blog`).
+- `src/components/SidebarNav.tsx`: category tree limited to canonical `entryType === 'wiki'` pages; added "Blogs & Threads" (`/feed`, `MessageSquareText` icon) under Main Page and Spaces.
+- `src/components/MainPageClient.tsx`: Directory and Recently updated limited to canonical wiki pages; added compact "Recent Blogs & Threads" section with "View all" link when present.
+
+### Verification
+
+- `npm run typecheck` → `tsc --noEmit` exits 0.
+- `npm test` → 5 test files, 88 tests passing.
+- `npm run build` → Next.js 15.5.31 production build exits 0 (includes `/feed`).

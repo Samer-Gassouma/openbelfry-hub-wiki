@@ -1,4 +1,11 @@
-import type { Room, WikiHighlight, WikiMedia, WikiPage, WikiRevision } from "./db";
+import type {
+  EntryType,
+  Room,
+  WikiHighlight,
+  WikiMedia,
+  WikiPage,
+  WikiRevision,
+} from "./db";
 import type { HubRole } from "./types";
 
 export interface CategoryMeta {
@@ -275,6 +282,56 @@ export interface RevisionsResponse {
   page_id: string;
   slug: string;
   revisions: WikiRevision[];
+}
+
+export interface RelatedMatchSummary {
+  slug: string;
+  title: string;
+  category: string;
+  entryType: EntryType;
+  summary: string;
+  score: number;
+  matchReason: string;
+}
+
+export interface RelatedResponse {
+  matches: RelatedMatchSummary[];
+  suggestedAction: "thread" | "link" | "new";
+  source: "qdrant" | "sqlite-fallback";
+}
+
+export interface RelatedPageMeta {
+  slug: string;
+  title: string;
+  category: string;
+  summary: string;
+  entryType: EntryType;
+}
+
+export interface MediaAnalyzeDraft {
+  title: string;
+  summary: string;
+  content_markdown: string;
+  category: string;
+  room_id: string | null;
+  required_role: HubRole;
+  rules: string[];
+  entry_type_suggestion: EntryType;
+  video_highlights: WikiHighlight[];
+}
+
+export interface MediaAnalyzeResponse {
+  ok: boolean;
+  mode: "video" | "audio";
+  mediaUrl: string;
+  videoUrl: string | null;
+  audioUrl: string | null;
+  aiMode: "gemini" | "fallback";
+  notice: string;
+  draft: MediaAnalyzeDraft;
+  relatedMatches: RelatedMatchSummary[];
+  suggestedAction: "thread" | "link" | "new";
+  relatedSource: "qdrant" | "sqlite-fallback";
 }
 
 export interface UploadResponse {

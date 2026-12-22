@@ -9,9 +9,14 @@ import {
   ChevronDown,
   ChevronUp,
   FileText,
+  Link2,
   ListChecks,
   Lock,
+  MessagesSquare,
+  Mic,
   Paperclip,
+  Plus,
+  Video,
 } from "lucide-react";
 
 import type { Room, WikiPage, WikiRevision } from "@/lib/db";
@@ -22,12 +27,14 @@ import {
   formatDate,
   formatDateTime,
   isImageMedia,
+  type RelatedPageMeta,
   type RevisionsResponse,
 } from "@/lib/hub-constants";
 import { cn } from "@/lib/utils";
 
 import { extractHeadings, Markdown } from "./Markdown";
 import { Badge } from "./ui/badge";
+import { VideoHighlightPlayer, VoiceNotePlayer } from "./VideoHighlightPlayer";
 import { Button } from "./ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { useHubSession } from "./useHubSession";
@@ -35,6 +42,9 @@ import { useHubSession } from "./useHubSession";
 interface WikiArticleClientProps {
   page: WikiPage;
   room: Room | null;
+  threads: WikiPage[];
+  relatedPages: RelatedPageMeta[];
+  parentPage: WikiPage | null;
 }
 
 interface SnapshotData {
@@ -137,7 +147,13 @@ function RevisionSnapshot({ snapshot }: { snapshot: unknown }) {
   );
 }
 
-export function WikiArticleClient({ page, room }: WikiArticleClientProps) {
+export function WikiArticleClient({
+  page,
+  room,
+  threads,
+  relatedPages,
+  parentPage,
+}: WikiArticleClientProps) {
   const router = useRouter();
   const { session, loading: sessionLoading } = useHubSession();
   const [tab, setTab] = useState("read");
@@ -292,6 +308,21 @@ export function WikiArticleClient({ page, room }: WikiArticleClientProps) {
                 {page.summary}
               </p>
             ) : null}
+            {page.entryType === "thread" && page.parentSlug ? (
+              <div className="mt-4 flex items-center gap-2 rounded-lg border border-border bg-[var(--sidebar)] px-3 py-2 text-sm">
+                <MessagesSquare
+                  className="size-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <span className="text-muted-foreground">Thread on</span>
+                <Link
+                  href={`/wiki/${page.parentSlug}`}
+                  className="min-w-0 truncate font-medium text-brand hover:underline"
+                >
+                  {parentPage?.title ?? page.parentSlug}
+                </Link>
+              </div>
+            ) : null}
           </header>
 
           <Tabs
@@ -303,6 +334,9 @@ export function WikiArticleClient({ page, room }: WikiArticleClientProps) {
               <ArticleTabTrigger value="read" active={tab === "read"}>
                 Read
               </ArticleTabTrigger>
+              <ArticleTabTrigger value="threads" active={tab === "threads"}>
+                Threads ({threads.length})
+              </ArticleTabTrigger>
               <ArticleTabTrigger value="edit" active={tab === "edit"}>
                 Edit
               </ArticleTabTrigger>
@@ -312,6 +346,15 @@ export function WikiArticleClient({ page, room }: WikiArticleClientProps) {
             </TabsList>
 
             <TabsContent value="read" className="space-y-6">
+              {page.videoUrl ? (
+                <VideoHighlightPlayer
+                  videoUrl={page.videoUrl}
+                  highlights={page.videoHighlights}
+                  title="Walk-and-talk video"
+                />
+              ) : null}
+              {page.audioUrl ? <VoiceNotePlayer audioUrl={page.audioUrl} /> : null}
+
               {page.markdownBody.trim() ? (
                 <Markdown source={page.markdownBody} />
               ) : (
@@ -403,6 +446,147 @@ export function WikiArticleClient({ page, room }: WikiArticleClientProps) {
                   </div>
                 </section>
               ) : null}
+
+              <section
+                aria-labelledby="related-footer-heading"
+                className="border-t border-border pt-6"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2
+                    id="related-footer-heading"
+                    className="flex items-center gap-2 text-base font-semibold text-foreground"
+                  >
+                    <Link2
+                      className="size-4 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    Related threads &amp; links
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setTab("threads")}
+                    >
+                      <MessagesSquare aria-hidden="true" />
+                      Threads ({threads.length})
+                    </Button>
+                    <Button asChild variant="outline" size="sm">
+                      <Link href={`/create?parent=${page.slug}&type=thread`}>
+                        <Plus aria-hidden="true" />
+                        Add thread
+                      </Link>
+                    </Button>
+                  </div>
+                </div>
+
+                {relatedPages.length > 0 ? (
+                  <div className="mt-3 grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2">
+                    {relatedPages.map((related) => (
+                      <Link
+                        key={related.slug}
+                        href={`/wiki/${related.slug}`}
+                        className="group block bg-card p-3 transition-colors duration-150 hover:bg-muted/60"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-sm font-medium text-foreground transition-colors group-hover:text-brand">
+                            {related.title}
+                          </span>
+                          <Badge variant="outline" className="shrink-0 text-[11px] capitalize">
+                            {related.entryType}
+                          </Badge>
+                        </div>
+                        {related.summary ? (
+                          <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">
+                            {related.summary}
+                          </p>
+                        ) : null}
+                      </Link>
+                    ))}
+                    {relatedPages.length % 2 === 1 ? (
+                      <div className="hidden bg-card sm:block" aria-hidden="true" />
+                    ) : null}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    No linked or backlinked pages yet.
+                  </p>
+                )}
+              </section>
+            </TabsContent>
+
+            <TabsContent value="threads" className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold text-foreground">Threads</h2>
+                  <p className="text-sm text-muted-foreground">
+                    Walk-and-talk videos, voice notes, and replies attached to this
+                    page.
+                  </p>
+                </div>
+                <Button asChild size="sm">
+                  <Link href={`/create?parent=${page.slug}&type=thread`}>
+                    <Plus aria-hidden="true" />
+                    Add thread (Video / Voice / Text)
+                  </Link>
+                </Button>
+              </div>
+
+              {threads.length === 0 ? (
+                <div className="rounded-lg border border-border bg-[var(--sidebar)] p-6 text-center">
+                  <MessagesSquare
+                    className="mx-auto size-5 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <p className="mt-3 text-sm font-medium text-foreground">
+                    No threads on this page yet
+                  </p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Start a conversation with a video walk-and-talk, a voice note,
+                    or plain text.
+                  </p>
+                </div>
+              ) : (
+                <ul className="space-y-3">
+                  {threads.map((thread) => (
+                    <li key={thread.id}>
+                      <article className="rounded-lg border border-border bg-card p-4 transition-colors duration-150 hover:bg-muted/30">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            href={`/wiki/${thread.slug}`}
+                            className="text-sm font-medium text-brand hover:underline"
+                          >
+                            {thread.title}
+                          </Link>
+                          {thread.videoUrl ? (
+                            <Badge variant="secondary" className="gap-1 text-[11px]">
+                              <Video className="size-3" aria-hidden="true" />
+                              Video
+                            </Badge>
+                          ) : null}
+                          {thread.audioUrl ? (
+                            <Badge variant="secondary" className="gap-1 text-[11px]">
+                              <Mic className="size-3" aria-hidden="true" />
+                              Voice
+                            </Badge>
+                          ) : null}
+                        </div>
+                        {thread.summary ? (
+                          <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
+                            {thread.summary}
+                          </p>
+                        ) : null}
+                        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                          <span>{thread.authorName || "Unknown author"}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{formatDate(thread.updatedAt)}</span>
+                        </div>
+                      </article>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </TabsContent>
 
             <TabsContent value="edit">

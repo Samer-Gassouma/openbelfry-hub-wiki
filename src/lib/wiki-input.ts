@@ -7,7 +7,7 @@ import {
   toStringArray,
   toTrimmedString,
 } from "./api-helpers";
-import { getRoom, type LocationMode, type WikiHighlight, type WikiMedia, type WikiPageInput } from "./db";
+import { getRoom, isEntryType, type EntryType, type LocationMode, type WikiHighlight, type WikiMedia, type WikiPageInput } from "./db";
 import type { HubRole } from "./types";
 
 export interface ParsedWikiFields {
@@ -17,6 +17,11 @@ export interface ParsedWikiFields {
   markdownBody?: string;
   category?: string;
   status?: string;
+  entryType?: EntryType;
+  parentSlug?: string | null;
+  relatedSlugs?: string[];
+  videoUrl?: string | null;
+  audioUrl?: string | null;
   roomId?: string | null;
   locationMode?: LocationMode;
   lat?: number | null;
@@ -31,6 +36,7 @@ export interface ParsedWikiFields {
   rules?: string[];
   media?: WikiMedia[];
   highlights?: WikiHighlight[];
+  videoHighlights?: WikiHighlight[];
 }
 
 export interface WikiBodyParseResult {
@@ -38,7 +44,7 @@ export interface WikiBodyParseResult {
   error?: string;
 }
 
-function parseHighlights(value: unknown): WikiHighlight[] | undefined {
+export function parseHighlights(value: unknown): WikiHighlight[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const result: WikiHighlight[] = [];
   for (const item of value) {
@@ -51,14 +57,18 @@ function parseHighlights(value: unknown): WikiHighlight[] | undefined {
     const boxRaw = pickField(record, "box_2d", "box2d");
     const box = Array.isArray(boxRaw)
       ? boxRaw.filter((n): n is number => typeof n === "number" && Number.isFinite(n))
-      : null;
+      : [];
+    const normalizedBox =
+      box.length === 4
+        ? box.map((value) => Math.min(1000, Math.max(0, value)))
+        : null;
     const thumbnail = toTrimmedString(pickField(record, "thumbnail_url", "thumbnailUrl"))?.trim();
     result.push({
       start_sec: Math.max(0, start),
       end_sec: Math.max(start, end),
       label,
       ...(note !== undefined ? { note } : {}),
-      ...(box && box.length > 0 ? { box_2d: box } : {}),
+      ...(normalizedBox ? { box_2d: normalizedBox } : {}),
       ...(thumbnail ? { thumbnail_url: thumbnail } : {}),
     });
   }
@@ -120,6 +130,66 @@ export function parseWikiBody(body: Record<string, unknown>): WikiBodyParseResul
 
   const status = toTrimmedString(body.status);
   if (status !== undefined && status.trim()) fields.status = status.trim();
+
+  const entryTypeRaw = pickField(body, "entryType", "entry_type");
+  if (entryTypeRaw !== undefined) {
+    if (!isEntryType(entryTypeRaw)) {
+      return { fields, error: 'entry_type must be one of: wiki, blog, thread.' };
+    }
+    fields.entryType = entryTypeRaw;
+  }
+
+  const parentSlugRaw = pickField(body, "parentSlug", "parent_slug");
+  if (parentSlugRaw !== undefined) {
+    if (parentSlugRaw === null || parentSlugRaw === "") {
+      fields.parentSlug = null;
+    } else if (typeof parentSlugRaw === "string") {
+      const trimmed = parentSlugRaw.trim();
+      fields.parentSlug = trimmed ? slugify(trimmed) : null;
+    } else {
+      return { fields, error: "parent_slug must be a string or null." };
+    }
+  }
+
+  const relatedSlugsRaw = pickField(body, "relatedSlugs", "related_slugs");
+  if (relatedSlugsRaw !== undefined) {
+    let list: unknown = relatedSlugsRaw;
+    if (typeof relatedSlugsRaw === "string") {
+      try {
+        list = JSON.parse(relatedSlugsRaw);
+      } catch {
+        return { fields, error: "related_slugs must be an array of slugs." };
+      }
+    }
+    if (!Array.isArray(list)) {
+      return { fields, error: "related_slugs must be an array of slugs." };
+    }
+    const seen = new Set<string>();
+    const relatedSlugs: string[] = [];
+    for (const item of list) {
+      if (typeof item !== "string" || !item.trim()) continue;
+      const slug = slugify(item);
+      if (!slug || seen.has(slug)) continue;
+      seen.add(slug);
+      relatedSlugs.push(slug);
+    }
+    fields.relatedSlugs = relatedSlugs;
+  }
+
+  for (const [keys, target] of [
+    [["videoUrl", "video_url"], "videoUrl"],
+    [["audioUrl", "audio_url"], "audioUrl"],
+  ] as const) {
+    const raw = pickField(body, ...keys);
+    if (raw === undefined) continue;
+    if (raw === null || raw === "") {
+      fields[target] = null;
+    } else if (typeof raw === "string") {
+      fields[target] = raw.trim() || null;
+    } else {
+      return { fields, error: `${target} must be a string or null.` };
+    }
+  }
 
   const roomRaw = pickField(body, "roomId", "room_id");
   if (roomRaw !== undefined) {
@@ -197,6 +267,14 @@ export function parseWikiBody(body: Record<string, unknown>): WikiBodyParseResul
   if (highlightsRaw !== undefined) {
     if (!Array.isArray(highlightsRaw)) return { fields, error: "highlights must be an array." };
     fields.highlights = parseHighlights(highlightsRaw) ?? [];
+  }
+
+  const videoHighlightsRaw = pickField(body, "videoHighlights", "video_highlights");
+  if (videoHighlightsRaw !== undefined) {
+    if (!Array.isArray(videoHighlightsRaw)) {
+      return { fields, error: "video_highlights must be an array." };
+    }
+    fields.videoHighlights = parseHighlights(videoHighlightsRaw) ?? [];
   }
 
   return { fields };

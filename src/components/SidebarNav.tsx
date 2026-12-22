@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useMemo, useState } from "react";
-import { ChevronRight, DoorOpen, Home } from "lucide-react";
+import { ChevronRight, DoorOpen, Home, MessageSquareText } from "lucide-react";
 
 import type { Room, WikiPage } from "@/lib/db";
 import { groupPagesByCategory } from "@/lib/hub-constants";
@@ -32,8 +32,20 @@ export function SidebarNav({
   layoutId = "sidebar-active-pill",
 }: SidebarNavProps) {
   const pathname = usePathname();
-  const groups = useMemo(() => groupPagesByCategory(pages), [pages]);
+  const wikiPages = useMemo(
+    () => pages.filter((page) => page.entryType === "wiki"),
+    [pages],
+  );
+  const groups = useMemo(() => groupPagesByCategory(wikiPages), [wikiPages]);
+  const feedCount = useMemo(
+    () =>
+      pages.filter(
+        (page) => page.entryType === "blog" || page.entryType === "thread",
+      ).length,
+    [pages],
+  );
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const feedActive = pathname === "/feed" || pathname.startsWith("/feed/");
 
   function toggleGroup(key: string) {
     setCollapsed((previous) => ({ ...previous, [key]: !previous[key] }));
@@ -88,6 +100,21 @@ export function SidebarNav({
               <span className="relative z-10 ml-auto text-xs font-normal text-muted-foreground">
                 {rooms.length}
               </span>
+            </Link>
+            <Link
+              href="/feed"
+              onClick={onNavigate}
+              className={cn(linkBase, feedActive ? "text-brand" : linkIdle)}
+              aria-current={feedActive ? "page" : undefined}
+            >
+              {feedActive ? activePill() : null}
+              <MessageSquareText className="relative z-10 size-4 shrink-0" />
+              <span className="relative z-10">Blogs &amp; Threads</span>
+              {feedCount > 0 ? (
+                <span className="relative z-10 ml-auto text-xs font-normal text-muted-foreground">
+                  {feedCount}
+                </span>
+              ) : null}
             </Link>
           </div>
 

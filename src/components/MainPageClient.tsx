@@ -10,16 +10,26 @@ import {
   roomNameForPage,
 } from "@/lib/hub-constants";
 
+import { Badge } from "./ui/badge";
+
 interface MainPageClientProps {
   rooms: Room[];
   pages: WikiPage[];
 }
 
 export function MainPageClient({ rooms, pages }: MainPageClientProps) {
-  const groups = groupPagesByCategory(pages);
-  const recent = [...pages].sort((a, b) =>
+  const wikiPages = pages.filter((page) => page.entryType === "wiki");
+  const groups = groupPagesByCategory(wikiPages);
+  const recent = [...wikiPages].sort((a, b) =>
     b.updatedAt.localeCompare(a.updatedAt) || a.title.localeCompare(b.title),
   );
+  const recentFeed = pages
+    .filter((page) => page.entryType === "blog" || page.entryType === "thread")
+    .sort(
+      (a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt) || a.title.localeCompare(b.title),
+    )
+    .slice(0, 3);
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -133,6 +143,49 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
           </div>
         </div>
       </section>
+
+      {recentFeed.length > 0 ? (
+        <section className="mt-10" aria-labelledby="feed-heading">
+          <div className="flex items-center justify-between gap-2">
+            <h2
+              id="feed-heading"
+              className="text-xl font-semibold tracking-tight text-foreground"
+            >
+              Recent Blogs &amp; Threads
+            </h2>
+            <Link
+              href="/feed"
+              className="text-sm font-medium text-brand hover:underline"
+            >
+              View all
+            </Link>
+          </div>
+          <ul className="mt-4 divide-y divide-border overflow-hidden rounded-lg border border-border">
+            {recentFeed.map((entry) => (
+              <li
+                key={entry.id}
+                className="flex flex-wrap items-center gap-x-2 gap-y-1 bg-card px-4 py-3 text-sm transition-colors duration-150 hover:bg-muted/50"
+              >
+                <Badge
+                  variant={entry.entryType === "blog" ? "secondary" : "outline"}
+                  className="text-[11px]"
+                >
+                  {entry.entryType === "blog" ? "Blog" : "Thread"}
+                </Badge>
+                <Link
+                  href={`/wiki/${entry.slug}`}
+                  className="min-w-0 flex-1 truncate font-medium text-brand hover:underline"
+                >
+                  {entry.title}
+                </Link>
+                <span className="text-xs text-muted-foreground">
+                  {formatDate(entry.updatedAt)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </div>
   );
 }

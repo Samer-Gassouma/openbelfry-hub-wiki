@@ -25,7 +25,12 @@ export default async function EditWikiPage({ params }: { params: Params }) {
 
   return (
     <WikiShell rooms={rooms} pages={pages}>
-      <WikiEditorClient mode="edit" rooms={rooms} page={page} />
+      <WikiEditorClient
+        mode="edit"
+        rooms={rooms}
+        pages={pages.filter((entry) => entry.entryType === "wiki")}
+        page={page}
+      />
     </WikiShell>
   );
 }

@@ -7,7 +7,8 @@ import {
   readJsonObject,
   slugify,
 } from "@/lib/api-helpers";
-import { createWikiPage, getWikiPageBySlug, listWikiPages } from "@/lib/db";
+import { createWikiPage, getWikiPageBySlug, isEntryType, listWikiPages } from "@/lib/db";
+import { countThreadsByParentSlug } from "@/lib/db";
 import { upsertWikiPageInQdrant } from "@/lib/qdrant";
 import type { BelfrySession } from "@/lib/types";
 import { parsedFieldsToInput, parseWikiBody } from "@/lib/wiki-input";
@@ -22,15 +23,36 @@ function authorFromSession(session: BelfrySession): { pubkey: string; name: stri
   };
 }
 
-/** GET /api/wiki?category=&room_id=&status= — list wiki pages. */
+/** GET /api/wiki?category=&room_id=&status=&type=&parent= — list wiki pages. */
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const category = params.get("category")?.trim() || undefined;
   const roomId = (params.get("room_id") ?? params.get("roomId"))?.trim() || undefined;
   const status = params.get("status")?.trim() || undefined;
+  const typeRaw = params.get("type")?.trim() || undefined;
+  const parentRaw = params.get("parent")?.trim() || undefined;
 
-  const pages = listWikiPages({ category, roomId, status });
-  return NextResponse.json({ pages }, { status: 200, headers: NO_STORE });
+  let entryType: "wiki" | "blog" | "thread" | undefined;
+  if (typeRaw && typeRaw !== "all") {
+    if (!isEntryType(typeRaw)) {
+      return errorJson(400, "invalid_type", "type must be one of: wiki, blog, thread.");
+    }
+    entryType = typeRaw;
+  }
+
+  const pages = listWikiPages({
+    category,
+    roomId,
+    status,
+    entryType,
+    ...(parentRaw ? { parentSlug: parentRaw } : {}),
+  });
+  const threadCounts = countThreadsByParentSlug();
+  const withCounts = pages.map((page) => ({
+    ...page,
+    threadCount: threadCounts[page.slug] ?? 0,
+  }));
+  return NextResponse.json({ pages: withCounts }, { status: 200, headers: NO_STORE });
 }
 
 /** POST /api/wiki — create a wiki page + revision v1 + Qdrant upsert (member+). */

@@ -24,6 +24,16 @@ const MIME_TO_EXT: Record<string, string> = {
   "video/quicktime": "mov",
   "video/x-matroska": "mkv",
   "video/ogg": "ogv",
+  "video/x-m4v": "m4v",
+  "audio/webm": "weba",
+  "audio/mp4": "m4a",
+  "audio/mpeg": "mp3",
+  "audio/ogg": "ogg",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/aac": "aac",
+  "audio/flac": "flac",
+  "audio/opus": "opus",
   "model/gltf-binary": "glb",
   "application/octet-stream": "bin",
 };
@@ -41,18 +51,31 @@ const ALLOWED_EXTENSIONS = new Set([
   "mov",
   "mkv",
   "ogv",
+  "m4v",
+  "weba",
+  "m4a",
+  "mp3",
+  "ogg",
+  "oga",
+  "wav",
+  "aac",
+  "flac",
+  "opus",
   "glb",
 ]);
+
+const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov", "mkv", "ogv", "m4v"]);
+const AUDIO_EXTENSIONS = new Set(["weba", "m4a", "mp3", "ogg", "oga", "wav", "aac", "flac", "opus"]);
 
 function resolveExtension(file: File): string | null {
   const nameExt = file.name.includes(".")
     ? file.name.split(".").pop()!.toLowerCase()
     : "";
+  const mimeExt = MIME_TO_EXT[file.type];
+  if (mimeExt && ALLOWED_EXTENSIONS.has(mimeExt)) return mimeExt;
   if (nameExt && ALLOWED_EXTENSIONS.has(nameExt)) {
     return nameExt === "jpeg" ? "jpg" : nameExt;
   }
-  const mimeExt = MIME_TO_EXT[file.type];
-  if (mimeExt && ALLOWED_EXTENSIONS.has(mimeExt)) return mimeExt;
   // Allow .glb uploads that arrive as octet-stream with a glb filename.
   if (nameExt === "glb") return "glb";
   return null;
@@ -60,9 +83,20 @@ function resolveExtension(file: File): string | null {
 
 function isAllowedFile(file: File, ext: string): boolean {
   if (ext === "glb") return true;
-  if (file.type.startsWith("image/") || file.type.startsWith("video/")) return true;
-  // Some browsers send empty MIME types for certain video formats.
-  return ["mp4", "webm", "mov", "mkv", "ogv"].includes(ext) || ext === "png" || ext === "jpg";
+  if (
+    file.type.startsWith("image/") ||
+    file.type.startsWith("video/") ||
+    file.type.startsWith("audio/")
+  ) {
+    return true;
+  }
+  // Some browsers send empty MIME types for certain video/audio formats.
+  return (
+    VIDEO_EXTENSIONS.has(ext) ||
+    AUDIO_EXTENSIONS.has(ext) ||
+    ext === "png" ||
+    ext === "jpg"
+  );
 }
 
 /** POST /api/uploads — save an image, video, or .glb file (member+ only). */
@@ -98,7 +132,7 @@ export async function POST(request: NextRequest) {
     return errorJson(
       415,
       "unsupported_file_type",
-      "Only image, video, and .glb files are supported.",
+      "Only image, video, audio, and .glb files are supported.",
     );
   }
 
@@ -117,15 +151,25 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const mimeType =
-    file.type ||
-    (ext === "glb"
-      ? "model/gltf-binary"
-      : ext === "mp4"
-        ? "video/mp4"
-        : ext === "webm"
-          ? "video/webm"
-          : "application/octet-stream");
+  const EXT_TO_MIME: Record<string, string> = {
+    glb: "model/gltf-binary",
+    mp4: "video/mp4",
+    webm: "video/webm",
+    mov: "video/quicktime",
+    mkv: "video/x-matroska",
+    ogv: "video/ogg",
+    m4v: "video/x-m4v",
+    weba: "audio/webm",
+    m4a: "audio/mp4",
+    mp3: "audio/mpeg",
+    ogg: "audio/ogg",
+    oga: "audio/ogg",
+    wav: "audio/wav",
+    aac: "audio/aac",
+    flac: "audio/flac",
+    opus: "audio/opus",
+  };
+  const mimeType = file.type || EXT_TO_MIME[ext] || "application/octet-stream";
 
   return NextResponse.json(
     {
