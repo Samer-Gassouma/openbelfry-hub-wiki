@@ -588,3 +588,9 @@ Status: **complete** (`npm run typecheck` exits 0; `npm test` → 12 test files,
 - `npm run typecheck` clean; `npm test` → 225/225 tests across 12 test files.
 - `hub-wiki` Docker image rebuilt; all 3 containers healthy.
 - 1920x1080 Playwright checks passed for light/dark, category, member, and owner flows with 0 console errors.
+
+### 2026-12-22 — Removed article pill tab bar
+
+- `WikiArticleClient.tsx`: removed the "Read | Sub-posts (N) | Edit | History" pill tab bar and the header divider that separated it; article pages always render the read view (body + sub-posts list).
+- Removed unreachable sub-posts/history/edit tab views, revision-history fetching/state, and unused imports (`Tabs`, `Fragment`, `useRouter`, etc.). Kept a subtle "Edit" button in the article header for `canEdit` users linking to `/wiki/[slug]/edit`.
+- `npm run typecheck` and `npm test` pass (12 files, 225/225 tests). Not committed.

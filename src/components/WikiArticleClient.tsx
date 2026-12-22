@@ -2,12 +2,8 @@
 
 import { motion, useScroll, useSpring } from "framer-motion";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useMemo, useState } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  ChevronDown,
-  ChevronUp,
   FileText,
   Link2,
   ListChecks,
@@ -19,16 +15,14 @@ import {
   Video,
 } from "lucide-react";
 
-import type { Room, WikiPage, WikiRevision } from "@/lib/db";
+import type { Room, WikiPage } from "@/lib/db";
 import {
   accessLabel,
   categoryGroupKey,
   categoryLabel,
   formatDate,
-  formatDateTime,
   isImageMedia,
   type RelatedPageMeta,
-  type RevisionsResponse,
 } from "@/lib/hub-constants";
 import { cn } from "@/lib/utils";
 
@@ -36,7 +30,6 @@ import { extractHeadings, Markdown } from "./Markdown";
 import { Badge } from "./ui/badge";
 import { VideoHighlightPlayer, VoiceNotePlayer } from "./VideoHighlightPlayer";
 import { Button } from "./ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { useHubSession } from "./useHubSession";
 
 interface WikiArticleClientProps {
@@ -45,106 +38,6 @@ interface WikiArticleClientProps {
   threads: WikiPage[];
   relatedPages: RelatedPageMeta[];
   parentPage: WikiPage | null;
-}
-
-interface SnapshotData {
-  title: string;
-  summary: string;
-  markdownBody: string;
-  rules: string[];
-}
-
-function readSnapshot(snapshot: unknown): SnapshotData {
-  if (!snapshot || typeof snapshot !== "object") {
-    return { title: "", summary: "", markdownBody: "", rules: [] };
-  }
-  const record = snapshot as Record<string, unknown>;
-  const body =
-    typeof record.markdownBody === "string"
-      ? record.markdownBody
-      : typeof record.markdown_body === "string"
-        ? record.markdown_body
-        : "";
-  const rules = Array.isArray(record.rules)
-    ? record.rules.filter((rule): rule is string => typeof rule === "string")
-    : [];
-  return {
-    title: typeof record.title === "string" ? record.title : "",
-    summary: typeof record.summary === "string" ? record.summary : "",
-    markdownBody: body,
-    rules,
-  };
-}
-
-function ArticleTabTrigger({
-  value,
-  active,
-  children,
-}: {
-  value: string;
-  active: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <TabsTrigger
-      value={value}
-      className="relative data-[state=active]:bg-transparent data-[state=active]:shadow-none"
-    >
-      {active ? (
-        <motion.span
-          layoutId="article-tab-pill"
-          className="absolute inset-0 rounded-md bg-background shadow-sm"
-          transition={{ duration: 0.18, ease: "easeOut" }}
-          aria-hidden="true"
-        />
-      ) : null}
-      <span className="relative z-10">{children}</span>
-    </TabsTrigger>
-  );
-}
-
-function RevisionSnapshot({ snapshot }: { snapshot: unknown }) {
-  const data = readSnapshot(snapshot);
-  if (
-    !data.title &&
-    !data.summary &&
-    !data.markdownBody.trim() &&
-    data.rules.length === 0
-  ) {
-    return (
-      <p className="text-xs text-muted-foreground">
-        No snapshot data is available for this revision.
-      </p>
-    );
-  }
-
-  return (
-    <div className="space-y-2">
-      <div>
-        <p className="text-xs font-medium text-heading">
-          {data.title || "Untitled post"}
-        </p>
-        {data.summary ? (
-          <p className="mt-0.5 text-xs text-muted-foreground">{data.summary}</p>
-        ) : null}
-      </div>
-      {data.markdownBody.trim() ? (
-        <div className="max-h-72 overflow-auto rounded-lg border border-border bg-background p-3">
-          <Markdown source={data.markdownBody} className="text-sm" />
-        </div>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          This revision has no body content.
-        </p>
-      )}
-      {data.rules.length > 0 ? (
-        <p className="text-xs text-muted-foreground">
-          {data.rules.length} rule{data.rules.length === 1 ? "" : "s"} listed in this
-          snapshot.
-        </p>
-      ) : null}
-    </div>
-  );
 }
 
 function SubPostList({
@@ -246,15 +139,8 @@ export function WikiArticleClient({
   relatedPages,
   parentPage,
 }: WikiArticleClientProps) {
-  const router = useRouter();
   const { session } = useHubSession();
   const canEdit = Boolean(session?.authenticated && session?.canEdit);
-  const [tab, setTab] = useState("read");
-  const [revisions, setRevisions] = useState<WikiRevision[] | null>(null);
-  const [revLoading, setRevLoading] = useState(false);
-  const [revError, setRevError] = useState<string | null>(null);
-  const [revLoaded, setRevLoaded] = useState(false);
-  const [expandedRevision, setExpandedRevision] = useState<number | null>(null);
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
 
   const { scrollYProgress } = useScroll();
@@ -275,7 +161,6 @@ export function WikiArticleClient({
       : (headings[0]?.id ?? null);
 
   useEffect(() => {
-    if (tab !== "read") return;
     if (headings.length === 0) {
       setActiveHeadingId(null);
       return;
@@ -304,51 +189,7 @@ export function WikiArticleClient({
     );
     elements.forEach((element) => observer.observe(element));
     return () => observer.disconnect();
-  }, [tab, headings, page.slug]);
-
-  useEffect(() => {
-    if (tab !== "history" || revLoaded) return;
-    setRevLoading(true);
-    setRevError(null);
-    fetch(`/api/wiki/${encodeURIComponent(page.slug)}/revisions`, {
-      cache: "no-store",
-    })
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`Could not load revisions (${response.status}).`);
-        }
-        const data = (await response.json()) as RevisionsResponse;
-        setRevisions(data.revisions);
-      })
-      .catch((error: unknown) => {
-        setRevError(
-          error instanceof Error ? error.message : "Could not load revisions.",
-        );
-      })
-      .finally(() => {
-        setRevLoading(false);
-        setRevLoaded(true);
-      });
-  }, [tab, revLoaded, page.slug]);
-
-  useEffect(() => {
-    if (tab === "edit" && canEdit) {
-      router.push(`/wiki/${page.slug}/edit`);
-    }
-  }, [tab, canEdit, page.slug, router]);
-
-  function handleTabChange(next: string) {
-    if (next === "edit" && canEdit) {
-      router.push(`/wiki/${page.slug}/edit`);
-      return;
-    }
-    setTab(next);
-  }
-
-  function retryRevisions() {
-    setRevLoaded(false);
-    setRevError(null);
-  }
+  }, [headings, page.slug]);
 
   const spaceLabel = room
     ? room.name
@@ -419,7 +260,7 @@ export function WikiArticleClient({
             </Link>
           ) : null}
 
-          <header className="mt-4 border-b border-border pb-4">
+          <header className="mt-4">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="font-serif-display text-3xl leading-tight sm:text-4xl">
                 {page.title}
@@ -429,6 +270,19 @@ export function WikiArticleClient({
                   {page.status}
                 </Badge>
               ) : null}
+              {canEdit ? (
+                <Button
+                  asChild
+                  size="sm"
+                  variant="ghost"
+                  className="ml-auto h-8 px-2 text-muted-foreground hover:text-heading"
+                >
+                  <Link href={`/wiki/${page.slug}/edit`}>
+                    <PenLine aria-hidden="true" />
+                    Edit
+                  </Link>
+                </Button>
+              ) : null}
             </div>
             {page.summary ? (
               <p className="mt-2.5 text-base leading-relaxed text-muted-foreground">
@@ -437,342 +291,164 @@ export function WikiArticleClient({
             ) : null}
           </header>
 
-          <Tabs
-            value={tab}
-            onValueChange={handleTabChange}
-            className="mt-4 gap-6"
-          >
-            <TabsList>
-              <ArticleTabTrigger value="read" active={tab === "read"}>
-                Read
-              </ArticleTabTrigger>
-              <ArticleTabTrigger value="subposts" active={tab === "subposts"}>
-                Sub-posts ({threads.length})
-              </ArticleTabTrigger>
-              {canEdit ? (
-                <ArticleTabTrigger value="edit" active={tab === "edit"}>
-                  Edit
-                </ArticleTabTrigger>
-              ) : null}
-              <ArticleTabTrigger value="history" active={tab === "history"}>
-                History
-              </ArticleTabTrigger>
-            </TabsList>
-
-            <TabsContent value="read" className="space-y-6">
-              {page.videoUrl ? (
-                <VideoHighlightPlayer
-                  videoUrl={page.videoUrl}
-                  highlights={page.videoHighlights}
-                  title="Walk-and-talk video"
-                />
-              ) : null}
-              {page.audioUrl ? <VoiceNotePlayer audioUrl={page.audioUrl} /> : null}
-
-              {page.markdownBody.trim() ? (
-                <Markdown source={page.markdownBody} />
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  No body content has been written for this post yet.
-                </p>
-              )}
-
-              {page.rules.length > 0 ? (
-                <section
-                  aria-labelledby="rules-heading"
-                  className="rounded-xl border border-border bg-sidebar p-4"
-                >
-                  <h2
-                    id="rules-heading"
-                    className="flex items-center gap-2 font-serif-display text-base"
-                  >
-                    <ListChecks
-                      className="size-4 text-primary"
-                      aria-hidden="true"
-                    />
-                    Rules &amp; key points
-                  </h2>
-                  <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-relaxed text-foreground">
-                    {page.rules.map((rule, index) => (
-                      <li key={`${index}-${rule}`}>{rule}</li>
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
-
-              {page.media.length > 0 ? (
-                <section
-                  aria-labelledby="attachments-heading"
-                  className="border-t border-border pt-6"
-                >
-                  <h2
-                    id="attachments-heading"
-                    className="flex items-center gap-2 font-serif-display text-lg"
-                  >
-                    <Paperclip
-                      className="size-4 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                    Attached images &amp; files
-                  </h2>
-                  <div className="mt-3 grid gap-4 sm:grid-cols-2">
-                    {page.media.map((item, index) =>
-                      isImageMedia(item) ? (
-                        <figure
-                          key={`${item.url}-${index}`}
-                          className="overflow-hidden rounded-xl border border-border bg-card"
-                        >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={item.url}
-                            alt={
-                              item.alt ||
-                              item.caption ||
-                              `${page.title} attachment ${index + 1}`
-                            }
-                            loading="lazy"
-                            className="max-h-72 w-full object-cover"
-                          />
-                          {item.caption || item.alt ? (
-                            <figcaption className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
-                              {item.caption || item.alt}
-                            </figcaption>
-                          ) : null}
-                        </figure>
-                      ) : (
-                        <a
-                          key={`${item.url}-${index}`}
-                          href={item.url}
-                          target="_blank"
-                          rel="noreferrer noopener"
-                          className="flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm text-primary transition-colors hover:bg-secondary/60"
-                        >
-                          <FileText className="size-4 shrink-0" aria-hidden="true" />
-                          <span className="truncate">
-                            {item.caption ||
-                              item.alt ||
-                              item.url.split("/").pop() ||
-                              "Attachment"}
-                          </span>
-                        </a>
-                      ),
-                    )}
-                  </div>
-                </section>
-              ) : null}
-
-              {/* Sub-posts always visible right below the article body */}
-              <section
-                aria-labelledby="subposts-heading"
-                className="border-t border-border pt-6"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2
-                      id="subposts-heading"
-                      className="font-serif-display text-xl"
-                    >
-                      Sub-posts ({threads.length})
-                    </h2>
-                    <p className="mt-0.5 text-sm text-muted-foreground">
-                      Notes, voice memos, and walk-and-talk videos attached to this
-                      post.
-                    </p>
-                  </div>
-                </div>
-
-                {canEdit ? (
-                  <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-sidebar px-3 py-2.5">
-                    <span className="mr-1 inline-flex items-center gap-1.5 text-sm font-medium text-heading">
-                      <Plus className="size-4 text-primary" aria-hidden="true" />
-                      Add sub-post
-                    </span>
-                    <Button asChild size="sm" variant="outline">
-                      <Link href={`/create?parent=${page.slug}&mode=type`}>
-                        <PenLine aria-hidden="true" />
-                        Type
-                      </Link>
-                    </Button>
-                    <Button asChild size="sm" variant="outline">
-                      <Link href={`/create?parent=${page.slug}&mode=voice`}>
-                        <Mic aria-hidden="true" />
-                        Voice
-                      </Link>
-                    </Button>
-                    <Button asChild size="sm" variant="outline">
-                      <Link href={`/create?parent=${page.slug}&mode=video`}>
-                        <Video aria-hidden="true" />
-                        Video
-                      </Link>
-                    </Button>
-                  </div>
-                ) : null}
-
-                <div className="mt-4">
-                  <SubPostList
-                    parentSlug={page.slug}
-                    subPosts={threads}
-                    canCreate={canEdit}
-                  />
-                </div>
-              </section>
-            </TabsContent>
-
-            <TabsContent value="subposts" className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-serif-display text-xl">
-                    Sub-posts ({threads.length})
-                  </h2>
-                  <p className="text-sm text-muted-foreground">
-                    Walk-and-talk videos, voice notes, and written replies attached to
-                    this post.
-                  </p>
-                </div>
-                {canEdit ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button asChild size="sm" variant="outline">
-                      <Link href={`/create?parent=${page.slug}&mode=type`}>
-                        <PenLine aria-hidden="true" />
-                        Type
-                      </Link>
-                    </Button>
-                    <Button asChild size="sm" variant="outline">
-                      <Link href={`/create?parent=${page.slug}&mode=voice`}>
-                        <Mic aria-hidden="true" />
-                        Voice
-                      </Link>
-                    </Button>
-                    <Button asChild size="sm">
-                      <Link href={`/create?parent=${page.slug}&mode=video`}>
-                        <Video aria-hidden="true" />
-                        Video
-                      </Link>
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-
-              <SubPostList
-                parentSlug={page.slug}
-                subPosts={threads}
-                canCreate={canEdit}
+          <div className="mt-6 space-y-6">
+            {page.videoUrl ? (
+              <VideoHighlightPlayer
+                videoUrl={page.videoUrl}
+                highlights={page.videoHighlights}
+                title="Walk-and-talk video"
               />
-            </TabsContent>
+            ) : null}
+            {page.audioUrl ? <VoiceNotePlayer audioUrl={page.audioUrl} /> : null}
 
-            {canEdit ? (
-              <TabsContent value="edit">
-                <div className="rounded-xl border border-border bg-sidebar p-6 text-center">
-                  <p className="text-sm text-muted-foreground">
-                    You have permission to edit this post.
-                  </p>
-                  <Button asChild size="sm" className="mt-3">
-                    <Link href={`/wiki/${page.slug}/edit`}>Open editor</Link>
-                  </Button>
-                </div>
-              </TabsContent>
+            {page.markdownBody.trim() ? (
+              <Markdown source={page.markdownBody} />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                No body content has been written for this post yet.
+              </p>
+            )}
+
+            {page.rules.length > 0 ? (
+              <section
+                aria-labelledby="rules-heading"
+                className="rounded-xl border border-border bg-sidebar p-4"
+              >
+                <h2
+                  id="rules-heading"
+                  className="flex items-center gap-2 font-serif-display text-base"
+                >
+                  <ListChecks
+                    className="size-4 text-primary"
+                    aria-hidden="true"
+                  />
+                  Rules &amp; key points
+                </h2>
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-relaxed text-foreground">
+                  {page.rules.map((rule, index) => (
+                    <li key={`${index}-${rule}`}>{rule}</li>
+                  ))}
+                </ul>
+              </section>
             ) : null}
 
-            <TabsContent value="history">
-              <div className="space-y-3">
-                {revLoading ? (
-                  <p className="text-sm text-muted-foreground">
-                    Loading revision history…
-                  </p>
-                ) : null}
+            {page.media.length > 0 ? (
+              <section
+                aria-labelledby="attachments-heading"
+                className="border-t border-border pt-6"
+              >
+                <h2
+                  id="attachments-heading"
+                  className="flex items-center gap-2 font-serif-display text-lg"
+                >
+                  <Paperclip
+                    className="size-4 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  Attached images &amp; files
+                </h2>
+                <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                  {page.media.map((item, index) =>
+                    isImageMedia(item) ? (
+                      <figure
+                        key={`${item.url}-${index}`}
+                        className="overflow-hidden rounded-xl border border-border bg-card"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={item.url}
+                          alt={
+                            item.alt ||
+                            item.caption ||
+                            `${page.title} attachment ${index + 1}`
+                          }
+                          loading="lazy"
+                          className="max-h-72 w-full object-cover"
+                        />
+                        {item.caption || item.alt ? (
+                          <figcaption className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+                            {item.caption || item.alt}
+                          </figcaption>
+                        ) : null}
+                      </figure>
+                    ) : (
+                      <a
+                        key={`${item.url}-${index}`}
+                        href={item.url}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm text-primary transition-colors hover:bg-secondary/60"
+                      >
+                        <FileText className="size-4 shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                          {item.caption ||
+                            item.alt ||
+                            item.url.split("/").pop() ||
+                            "Attachment"}
+                        </span>
+                      </a>
+                    ),
+                  )}
+                </div>
+              </section>
+            ) : null}
 
-                {revError ? (
-                  <div
-                    className="flex items-center justify-between gap-3 rounded-lg border border-border bg-sidebar px-3 py-2 text-sm"
-                    role="alert"
+            {/* Sub-posts always visible right below the article body */}
+            <section
+              aria-labelledby="subposts-heading"
+              className="border-t border-border pt-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2
+                    id="subposts-heading"
+                    className="font-serif-display text-xl"
                   >
-                    <span className="text-destructive">{revError}</span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={retryRevisions}
-                    >
-                      Retry
-                    </Button>
-                  </div>
-                ) : null}
-
-                {revisions && revisions.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    No revisions have been recorded yet.
+                    Sub-posts ({threads.length})
+                  </h2>
+                  <p className="mt-0.5 text-sm text-muted-foreground">
+                    Notes, voice memos, and walk-and-talk videos attached to this
+                    post.
                   </p>
-                ) : null}
-
-                {revisions && revisions.length > 0 ? (
-                  <div className="overflow-hidden rounded-xl border border-border bg-card">
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-sm">
-                        <thead className="bg-sidebar text-left text-xs tracking-wide text-muted-foreground uppercase">
-                          <tr className="border-b border-border">
-                            <th className="px-3 py-2.5 font-medium">Version</th>
-                            <th className="px-3 py-2.5 font-medium">Author</th>
-                            <th className="px-3 py-2.5 font-medium">Timestamp</th>
-                            <th className="w-10 px-3 py-2.5">
-                              <span className="sr-only">Snapshot preview</span>
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border">
-                          {revisions.map((revision) => {
-                            const open = expandedRevision === revision.id;
-                            return (
-                              <Fragment key={revision.id}>
-                                <tr className="transition-colors duration-150 hover:bg-secondary/40">
-                                  <td className="px-3 py-2.5 font-medium whitespace-nowrap">
-                                    v{revision.version}
-                                  </td>
-                                  <td className="px-3 py-2.5 text-muted-foreground">
-                                    {revision.authorName || "Unknown author"}
-                                  </td>
-                                  <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
-                                    {formatDateTime(revision.createdAt)}
-                                  </td>
-                                  <td className="px-3 py-2.5 text-right">
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="sm"
-                                      className="h-7 px-2"
-                                      onClick={() =>
-                                        setExpandedRevision((current) =>
-                                          current === revision.id ? null : revision.id,
-                                        )
-                                      }
-                                      aria-expanded={open}
-                                      aria-label={`Preview version ${revision.version}`}
-                                    >
-                                      {open ? <ChevronUp /> : <ChevronDown />}
-                                      <span className="hidden sm:inline">Preview</span>
-                                    </Button>
-                                  </td>
-                                </tr>
-                                {open ? (
-                                  <tr>
-                                    <td
-                                      colSpan={4}
-                                      className="bg-sidebar px-3 py-3"
-                                    >
-                                      <RevisionSnapshot snapshot={revision.snapshot} />
-                                    </td>
-                                  </tr>
-                                ) : null}
-                              </Fragment>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                ) : null}
+                </div>
               </div>
-            </TabsContent>
-          </Tabs>
+
+              {canEdit ? (
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-sidebar px-3 py-2.5">
+                  <span className="mr-1 inline-flex items-center gap-1.5 text-sm font-medium text-heading">
+                    <Plus className="size-4 text-primary" aria-hidden="true" />
+                    Add sub-post
+                  </span>
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/create?parent=${page.slug}&mode=type`}>
+                      <PenLine aria-hidden="true" />
+                      Type
+                    </Link>
+                  </Button>
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/create?parent=${page.slug}&mode=voice`}>
+                      <Mic aria-hidden="true" />
+                      Voice
+                    </Link>
+                  </Button>
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/create?parent=${page.slug}&mode=video`}>
+                      <Video aria-hidden="true" />
+                      Video
+                    </Link>
+                  </Button>
+                </div>
+              ) : null}
+
+              <div className="mt-4">
+                <SubPostList
+                  parentSlug={page.slug}
+                  subPosts={threads}
+                  canCreate={canEdit}
+                />
+              </div>
+            </section>
+          </div>
         </article>
 
         <aside className="w-full shrink-0 space-y-5 xl:sticky xl:top-20 xl:w-[260px] xl:self-start">
