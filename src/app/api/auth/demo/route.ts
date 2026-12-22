@@ -22,7 +22,9 @@ export const dynamic = "force-dynamic";
  * Creates a fully populated demo session when NEXT_PUBLIC_BELFRY_DEMO_MODE=true.
  * Returns 403 when demo mode is disabled.
  */
-export async function POST(request?: Request) {
+export function POST(request?: Request): Promise<NextResponse>;
+export function POST(request: Request): Promise<NextResponse>;
+export async function POST(request?: Request): Promise<NextResponse> {
   let requestedRole: unknown;
 
   if (request) {

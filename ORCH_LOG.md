@@ -65,3 +65,50 @@ Status: **complete** (`npm run typecheck` exits 0; existing starter test suite: 
 
 - `npm run typecheck` → `tsc --noEmit` exits 0.
 - `npx vitest run` → 4 test files, 84 tests passing.
+
+## Milestone 2 — Frontend UI
+
+Status: **complete** (`npm run typecheck` and `npm run build` exit 0; 84/84 tests passing; production smoke test returns HTTP 200 for `/`, `/wiki/[slug]`, `/create`, `/rooms`, and `/wiki/[slug]/edit`).
+
+### Shared UI & Auth
+
+- `src/components/HubNav.tsx` — sticky brand mark + “OpenBelfry Hub Wiki” linking to `/`; nav links Explore Hub (`/`), Create / Video Wiki (`/create`), Rooms & 3D Scan (`/rooms`) with active states. Reads `GET /api/auth/session`, shows user identity (`profile` name, email/nip05/npub) and role badge with demo tag; when signed out shows “Sign in with Belfry” (`/api/auth/login`) plus compact Member/Host/Admin demo role buttons when `demoEnabled`; when signed in shows Sign Out (`POST /api/auth/logout`).
+- `src/components/useHubSession.ts` — shared client session hook with cross-component `hub-session-change` event refresh.
+- `src/components/DemoRoleButtons.tsx` — compact `POST /api/auth/demo` role buttons with pending/error states, reused by nav and access gates.
+- `src/components/HubFooter.tsx`, `src/app/layout.tsx` — updated metadata for OpenBelfry Hub Wiki and rendered `HubNav` in the root layout.
+- `src/lib/hub-constants.ts` — client-safe category/role metadata, format helpers, and typed API response shapes matching Milestone 1 routes.
+- `src/components/Markdown.tsx` — safe dependency-free markdown renderer (headings, paragraphs, bold, inline code, bullet/numbered lists, blockquotes, code fences, links; URL scheme validation; React-escaped output).
+
+### Interactive 3D Hub Map
+
+- `src/components/HubMap3D.tsx` — client component built on vanilla `three`, `OrbitControls`, and `GLTFLoader` with ResizeObserver sizing and full WebGL/geometry/material/texture disposal on unmount.
+- Renders seeded rooms as colored translucent volumes with floor slabs, edges, a ground grid, an outdoor courtyard zone, and floating canvas-texture room name sprites.
+- Clickable wiki pins at `(pin_x, pin_y, pin_z)` (room-center fallback) with category colors, glow sprites, hover-independent raycaster clicks (ignoring orbit drags and hidden filters), distinct selected/highlighted styling, and camera + OrbitControls target fly-to easing.
+- Floating preview card with category, required role, summary, location, rules/highlight counts, close button, and “Open Guide” link to `/wiki/[slug]`.
+- Floor filters (All / Floor 0 / Floor 1 / Outdoor), plus an optional `.glb` slot: detects room `scan_glb_url`, accepts local `.glb` picks, loads models into the same scene (auto-scaled/centered), and toggles between Floorplan and 3D Scan with loading/error states.
+
+### Video Highlight Player
+
+- `src/components/VideoHighlightPlayer.tsx` — wraps `<video controls playsInline>` in a relative stage; syncs `currentTime` on `timeupdate`/`seeked`; renders an SVG overlay (`viewBox="0 0 1000 1000" preserveAspectRatio="none"`) with `box_2d` `[ymin, xmin, ymax, xmax]` bounding boxes, corner accents, and crisp counter-scaled callout labels while inside `[start_sec, end_sec]`; renders clickable timeline chips with timestamp range, label, note, and `thumbnail_url` JPEG that seek to `start_sec` and play. Includes a video-less stage fallback so seeded pages with highlights still preview boxes.
+
+### Pages & Flows
+
+- Home / Hub Explorer (`src/app/page.tsx` + `src/components/HubExplorerClient.tsx`): hero with live counts, debounced `GET /api/search?q=&category=&room_id=` semantic search with Qdrant / SQLite fallback source badge and match scores, clickable results that fly the 3D camera and highlight pins, embedded `<HubMap3D>`, category filter pills (All, space, equipment, activity-inside, activity-outside, rule, guide), room filter, and directory cards (title, summary, category, room/outdoor badge, required role, rules count, update date, score, Open Guide / Show on map). Supports `/?pin=<slug>` deep links.
+- Wiki detail (`src/app/wiki/[slug]/page.tsx` + `src/components/WikiDetailClient.tsx`): safe markdown body, interactive rules checklist, required-role badge + description, steward contact callout (`mailto:`), indoor room details/pin coordinates or outdoor GPS/altitude/heading, member+ Edit link (`/wiki/[slug]/edit`), collapsible revision history (`GET /api/wiki/[slug]/revisions`), `<VideoHighlightPlayer>` when video media or highlights exist, and an uploaded-photo gallery.
+- Create & Edit (`src/app/create/page.tsx`, `src/app/wiki/[slug]/edit/page.tsx`, `src/components/WikiEditorClient.tsx`): member+ role gate with sign-in/demo access card; on `/create` two tabs — Standard Editor (title, summary, category, markdown, dynamic rules list, required role, steward contact, indoor room picker auto-populating pin coordinates or outdoor lat/lng/altitude/heading, photo/video upload via `POST /api/uploads`, POST/PATCH to `/api/wiki`) and Walk-and-Talk tab.
+- `src/components/WalkAndTalkStudio.tsx`: upload or in-browser `MediaRecorder` recording (live preview, REC timer), automatic `navigator.geolocation` (lat/lng/altitude) and `DeviceOrientationEvent` heading capture with live sensor status badges and iOS compass permission button, `POST /api/video/analyze` with `sensors` JSON, AI/fallback status banner, then a Review & Publish screen with `<VideoHighlightPlayer>`, editable draft fields/rules/highlights, room + pin confirmation (auto-filled from room), and “Approve & Publish” (`POST /api/wiki` including video media).
+- Host Room Manager (`src/app/rooms/page.tsx` + `src/components/RoomsManagerClient.tsx`): lists rooms with floor, zone type, coordinates, dimensions, color, and `.glb` scan status; host/admin add room (`POST /api/rooms`), inline edit (`PATCH /api/rooms/[id]`), upload/replace `.glb` scan (`POST /api/uploads` → `PATCH /api/rooms/[id]` with `scanGlbUrl`), or remove scan; live `/api/health` indicator showing Qdrant `hub_anchors` collection readiness for future 3D scan keyframes.
+
+### Styling
+
+- `src/app/globals.css` rewritten as a dark-first, responsive hub design system (sticky nav/auth bar, search, 3D map overlays/preview card, directory cards, wiki prose, video player overlay/chips, editor tabs/forms/media, Walk-and-Talk capture/review, room manager, plus minimal dashboard compatibility). Mobile breakpoints at 980/760/540px and reduced-motion support.
+
+### Backend compatibility fix
+
+- `src/app/api/auth/demo/route.ts`: added exported `POST` overloads so the handler remains callable without a `Request` in tests while satisfying Next.js generated route type validation (`FirstArg` must not include `undefined`).
+
+### Verification
+
+- `npm run typecheck` → `tsc --noEmit` exits 0.
+- `npm run build` → Next.js 15.5.31 production build exits 0.
+- `npx vitest run` → 4 test files, 84 tests passing.

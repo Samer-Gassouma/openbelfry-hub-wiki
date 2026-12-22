@@ -1,25 +1,24 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
+import { HubNav } from "@/components/HubNav";
+
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "OpenBelfry Next.js Starter",
-    template: "%s · OpenBelfry Starter",
+    default: "OpenBelfry Hub Wiki",
+    template: "%s · OpenBelfry Hub Wiki",
   },
   description:
-    "Sign in with Belfry using OAuth 2.0 + PKCE and export passes, profile, or all account data as CSV or JSON in one click.",
-  applicationName: "OpenBelfry Next.js Starter",
+    "Belfry-authenticated community hub wiki with a 3D spatial map, Qdrant semantic search, video highlights, and a Walk-and-Talk AI video-to-wiki pipeline.",
+  applicationName: "OpenBelfry Hub Wiki",
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f4f2ec" },
-    { media: "(prefers-color-scheme: dark)", color: "#0d100f" },
-  ],
+  themeColor: "#060a10",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -29,6 +28,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <a className="skip-link" href="#main">
           Skip to content
         </a>
+        <HubNav />
         {children}
       </body>
     </html>
