@@ -9,7 +9,8 @@ import {
   toFiniteNumber,
   toTrimmedString,
 } from "@/lib/api-helpers";
-import { getRoom, updateRoom, type RoomInput } from "@/lib/db";
+import { deleteRoom, getRoom, updateRoom, type RoomInput } from "@/lib/db";
+import { actorLabelForSession, logSpaceAction } from "@/lib/taxonomy";
 
 export const dynamic = "force-dynamic";
 
@@ -85,4 +86,44 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   }
 
   return NextResponse.json({ room }, { status: 200, headers: NO_STORE });
+}
+
+/** DELETE /api/rooms/[id] — delete a room and unlink posts/categories (host/admin only). */
+export async function DELETE(request: NextRequest, context: RouteContext) {
+  const auth = getRequestAuth(request);
+  if (!auth.session) {
+    return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
+  }
+  if (!auth.canManageRooms) {
+    return errorJson(403, "forbidden", "Only hosts and admins can manage rooms.");
+  }
+
+  const { id } = await context.params;
+  const existing = getRoom(id);
+  if (!existing) {
+    return errorJson(404, "not_found", `Room "${id}" was not found.`);
+  }
+
+  const result = deleteRoom(id);
+  if (!result.deleted) {
+    return errorJson(404, "not_found", `Room "${id}" was not found.`);
+  }
+
+  logSpaceAction(
+    "delete_space",
+    id,
+    existing.name,
+    `Deleted space "${existing.name}" (${result.unlinkedPosts} post${result.unlinkedPosts === 1 ? "" : "s"} and ${result.unlinkedCategories} categor${result.unlinkedCategories === 1 ? "y" : "ies"} unlinked).`,
+    actorLabelForSession(auth.session),
+  );
+
+  return NextResponse.json(
+    {
+      deleted: true,
+      id,
+      unlinkedPosts: result.unlinkedPosts,
+      unlinkedCategories: result.unlinkedCategories,
+    },
+    { status: 200, headers: NO_STORE },
+  );
 }

@@ -67,7 +67,8 @@ export function SidebarNav({
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+
+    async function loadCategories() {
       try {
         const response = await fetch("/api/categories", {
           cache: "no-store",
@@ -81,13 +82,22 @@ export function SidebarNav({
           setCategories(data.categories);
         }
       } catch {
-        // Leave the categories list empty when the request fails.
+        // Leave the existing categories list in place when the request fails.
       } finally {
         if (!cancelled) setCategoriesLoading(false);
       }
-    })();
+    }
+
+    void loadCategories();
+
+    function handleTaxonomyChanged() {
+      void loadCategories();
+    }
+
+    window.addEventListener("hub-taxonomy-changed", handleTaxonomyChanged);
     return () => {
       cancelled = true;
+      window.removeEventListener("hub-taxonomy-changed", handleTaxonomyChanged);
     };
   }, []);
 
@@ -110,8 +120,8 @@ export function SidebarNav({
 
   return (
     <nav aria-label="Wiki navigation" className="flex h-full min-w-0 flex-col">
-      <div className="h-full w-full overflow-y-auto overflow-x-hidden">
-        <div className="min-w-0 space-y-5 px-3 py-4">
+      <div className="h-full w-full overflow-x-hidden overflow-y-auto overscroll-contain">
+        <div className="min-w-0 space-y-5 px-3 pt-4 pb-8">
           <div className="space-y-0.5">
             <Link
               href="/"

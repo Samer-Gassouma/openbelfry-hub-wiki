@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import wave
 from typing import Optional
 
@@ -18,6 +19,16 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 from faster_whisper import WhisperModel
+
+try:
+    from fastembed import TextEmbedding as _TextEmbedding
+except Exception:  # pragma: no cover - optional in local dev/test envs
+    _TextEmbedding = None
+
+try:
+    import numpy as _np
+except Exception:  # pragma: no cover - numpy ships with fastembed
+    _np = None
 
 try:
     from piper_tts import PiperVoice as _PiperVoice
@@ -34,6 +45,8 @@ WHISPER_MODEL_NAME = "tiny.en"
 WHISPER_MODEL_DIR = "/models/whisper"
 PIPER_VOICE_NAME = "en_US-amy-medium"
 PIPER_MODEL_PATH = f"/models/piper/{PIPER_VOICE_NAME}.onnx"
+EMBEDDING_MODEL_NAME = "BAAI/bge-small-en-v1.5"
+FASTEMBED_CACHE_PATH = os.environ.get("FASTEMBED_CACHE_PATH", "/models/fastembed")
 
 MAX_STT_BYTES = 15 * 1024 * 1024
 MAX_TTS_CHARS = 2000
@@ -76,8 +89,43 @@ piper_voice = _load_piper_voice()
 _piper_lock = threading.Lock()
 
 
+def _load_embedding_model():
+    """Loads the tiny ONNX embedding model once so classification runs in ms."""
+    if _TextEmbedding is None:
+        return None
+    try:
+        return _TextEmbedding(
+            model_name=EMBEDDING_MODEL_NAME,
+            cache_dir=FASTEMBED_CACHE_PATH,
+        )
+    except Exception:
+        return None
+
+
+embedding_model = _load_embedding_model()
+_embedding_lock = threading.Lock()
+_candidate_embedding_cache: dict[tuple[str, str, str], list[float]] = {}
+_candidate_cache_lock = threading.Lock()
+
+
 class TtsRequest(BaseModel):
     text: str
+
+
+class EmbedRequest(BaseModel):
+    texts: list[str] = []
+
+
+class ClassifyCandidate(BaseModel):
+    id: str
+    label: str = ""
+    description: str = ""
+
+
+class ClassifyRequest(BaseModel):
+    text: str = ""
+    candidates: list[ClassifyCandidate] = []
+    top_k: int = 3
 
 
 def _env_flag(name: str) -> bool:
@@ -117,6 +165,103 @@ def health() -> dict:
         if edge_enabled
         else PIPER_VOICE_NAME,
         "fallbackVoice": PIPER_VOICE_NAME,
+        "embeddings": {
+            "ready": embedding_model is not None,
+            "model": EMBEDDING_MODEL_NAME,
+        },
+    }
+
+
+def _embed_texts(texts: list[str]) -> list[list[float]]:
+    if embedding_model is None or _np is None:
+        raise HTTPException(status_code=503, detail="embeddings_unavailable")
+    if not texts:
+        return []
+    with _embedding_lock:
+        raw_vectors = list(embedding_model.embed(texts))
+    normalized: list[list[float]] = []
+    for vector in raw_vectors:
+        arr = _np.asarray(vector, dtype=_np.float32)
+        norm = float(_np.linalg.norm(arr))
+        if norm > 0:
+            arr = arr / norm
+        normalized.append(arr.tolist())
+    return normalized
+
+
+def _candidate_text(candidate: ClassifyCandidate) -> str:
+    label = candidate.label.strip()
+    description = candidate.description.strip()
+    if label and description:
+        return f"{label}: {description}"
+    return label or description or candidate.id
+
+
+@app.post("/embed")
+def embed(payload: EmbedRequest) -> dict:
+    started = time.perf_counter()
+    texts = [text for text in payload.texts if isinstance(text, str)]
+    embeddings = _embed_texts(texts) if texts else []
+    latency_ms = (time.perf_counter() - started) * 1000.0
+    return {
+        "model": EMBEDDING_MODEL_NAME,
+        "embeddings": embeddings,
+        "latency_ms": round(latency_ms, 2),
+    }
+
+
+@app.post("/classify")
+def classify(payload: ClassifyRequest) -> dict:
+    started = time.perf_counter()
+    query = payload.text.strip() if isinstance(payload.text, str) else ""
+    candidates = payload.candidates
+    top_k = payload.top_k if isinstance(payload.top_k, int) and payload.top_k > 0 else 3
+
+    if not query or not candidates:
+        latency_ms = (time.perf_counter() - started) * 1000.0
+        return {
+            "model": EMBEDDING_MODEL_NAME,
+            "scores": [],
+            "latency_ms": round(latency_ms, 2),
+        }
+
+    keys = [(c.id, c.label, c.description) for c in candidates]
+    with _candidate_cache_lock:
+        missing: dict[tuple[str, str, str], str] = {}
+        for candidate, key in zip(candidates, keys):
+            if key not in _candidate_embedding_cache and key not in missing:
+                missing[key] = _candidate_text(candidate)
+
+    vectors = _embed_texts([query] + list(missing.values()))
+    query_vector = vectors[0]
+    if missing:
+        with _candidate_cache_lock:
+            for key, vector in zip(missing.keys(), vectors[1:]):
+                _candidate_embedding_cache[key] = vector
+
+    query_arr = _np.asarray(query_vector, dtype=_np.float32)
+    scored: list[dict] = []
+    with _candidate_cache_lock:
+        for candidate, key in zip(candidates, keys):
+            vector = _candidate_embedding_cache.get(key)
+            score = (
+                float(_np.dot(query_arr, _np.asarray(vector, dtype=_np.float32)))
+                if vector is not None
+                else 0.0
+            )
+            scored.append(
+                {
+                    "id": candidate.id,
+                    "label": candidate.label,
+                    "score": round(score, 6),
+                }
+            )
+    scored.sort(key=lambda entry: entry["score"], reverse=True)
+    latency_ms = (time.perf_counter() - started) * 1000.0
+    return {
+        "model": EMBEDDING_MODEL_NAME,
+        "scores": scored[:top_k],
+        "latency_ms": round(latency_ms, 2),
     }
 
 

@@ -8,6 +8,7 @@ import {
   updateRoom,
   type Room,
 } from "./db";
+import { getVoiceEngineUrl } from "./voice-utils";
 
 type Db = ReturnType<typeof getDb>;
 
@@ -49,6 +50,8 @@ export interface CuratorStatus {
   model: string;
   state: CuratorState;
   endpoint: string;
+  engine?: string;
+  latencyMs?: number;
   spacesCount: number;
   categoriesCount: number;
   actionsCount: number;
@@ -88,7 +91,7 @@ export interface ClassifyPostInput {
   apply?: boolean;
 }
 
-export type ClassifyEngine = "ollama" | "heuristic";
+export type ClassifyEngine = "local-embeddings" | "ollama" | "heuristic";
 
 export interface ClassifyPostResult {
   space: SpaceSummary;
@@ -162,10 +165,13 @@ const FALLBACK_MODEL = "fallback";
 const OLLAMA_CHAT_TIMEOUT_MS = 45_000;
 const OLLAMA_WARMUP_TIMEOUT_MS = 45_000;
 const OLLAMA_KEEP_ALIVE = "30m";
-const OLLAMA_CLASSIFY_NUM_PREDICT = 220;
 const OLLAMA_TAGS_TIMEOUT_MS = 2_500;
 const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
 const DEFAULT_LOCAL_AGENT_MODEL = "qwen2.5:1.5b";
+const DEFAULT_LOCAL_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5";
+const EMBEDDING_HEALTH_TIMEOUT_MS = 1_500;
+const EMBEDDING_CLASSIFY_TIMEOUT_MS = 5_000;
+const NEW_CATEGORY_SIMILARITY_THRESHOLD = 0.42;
 
 const STOPWORDS = new Set([
   "a",
@@ -482,6 +488,11 @@ function getOllamaUrl(): string {
 function getLocalAgentModel(): string {
   const configured = process.env.LOCAL_AGENT_MODEL?.trim();
   return configured || DEFAULT_LOCAL_AGENT_MODEL;
+}
+
+function getLocalEmbeddingModel(): string {
+  const configured = process.env.LOCAL_EMBEDDING_MODEL?.trim();
+  return configured || DEFAULT_LOCAL_EMBEDDING_MODEL;
 }
 
 function nowIso(): string {
@@ -907,8 +918,8 @@ function triggerModelPull(endpoint: string, model: string): void {
 
 export async function getCuratorStatus(): Promise<CuratorStatus> {
   const db = ensureCuratorSchema();
-  const endpoint = getOllamaUrl();
-  const model = getLocalAgentModel();
+  const voiceEndpoint = getVoiceEngineUrl();
+  const localModel = getLocalEmbeddingModel();
 
   const spacesCount = (db.prepare("SELECT COUNT(*) AS count FROM rooms").get() as { count: number })
     .count;
@@ -918,8 +929,56 @@ export async function getCuratorStatus(): Promise<CuratorStatus> {
   const actionsCount = (
     db.prepare("SELECT COUNT(*) AS count FROM curator_actions").get() as { count: number }
   ).count;
+  const counts = { spacesCount, categoriesCount, actionsCount };
 
-  const base = { model, endpoint, spacesCount, categoriesCount, actionsCount };
+  // Primary engine: fast local ONNX embeddings served by voice-engine.
+  const startedAt = Date.now();
+  try {
+    const response = await fetchWithTimeout(
+      `${voiceEndpoint}/health`,
+      { method: "GET" },
+      EMBEDDING_HEALTH_TIMEOUT_MS,
+    );
+    if (response.ok) {
+      const body = (await response.json()) as {
+        embeddings?: { ready?: unknown; model?: unknown };
+      };
+      if (body.embeddings?.ready === true) {
+        const model =
+          typeof body.embeddings.model === "string" && body.embeddings.model.trim()
+            ? body.embeddings.model.trim()
+            : localModel;
+        return {
+          ...counts,
+          available: true,
+          model,
+          state: "ready",
+          endpoint: voiceEndpoint,
+          engine: "local-embeddings",
+          latencyMs: Date.now() - startedAt,
+        };
+      }
+    }
+  } catch {
+    // Fall through to Ollama/heuristic status checks.
+  }
+
+  const heuristicFallback: CuratorStatus = {
+    ...counts,
+    available: false,
+    model: localModel,
+    state: "fallback",
+    endpoint: voiceEndpoint,
+    engine: "heuristic",
+  };
+
+  if (!process.env.OLLAMA_URL?.trim()) {
+    return heuristicFallback;
+  }
+
+  const endpoint = getOllamaUrl();
+  const model = getLocalAgentModel();
+  const base = { model, endpoint, ...counts, engine: "ollama" };
 
   try {
     const response = await fetchWithTimeout(
@@ -940,138 +999,285 @@ export async function getCuratorStatus(): Promise<CuratorStatus> {
     triggerModelPull(endpoint, model);
     return { ...base, available: false, state: "pulling" };
   } catch {
-    return { ...base, available: false, state: "fallback" };
+    return heuristicFallback;
   }
 }
 
-async function callOllamaChat(
-  systemPrompt: string,
-  userPrompt: string,
-  model: string,
-): Promise<Record<string, unknown> | null> {
-  const endpoint = getOllamaUrl();
+// ---------------------------------------------------------------------------
+// Local embedding classifier (voice-engine /classify)
+// ---------------------------------------------------------------------------
+
+interface ClassifyScore {
+  id: string;
+  label: string;
+  score: number;
+}
+
+interface EmbeddingCandidate {
+  id: string;
+  label: string;
+  description: string;
+}
+
+interface VoiceClassifyResult {
+  model: string;
+  scores: ClassifyScore[];
+}
+
+async function callLocalClassify(
+  text: string,
+  candidates: EmbeddingCandidate[],
+  topK = 3,
+): Promise<VoiceClassifyResult | null> {
+  if (candidates.length === 0) return null;
   try {
     const response = await fetchWithTimeout(
-      `${endpoint}/api/chat`,
+      `${getVoiceEngineUrl()}/classify`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: userPrompt },
-          ],
-          format: "json",
-          stream: false,
-          keep_alive: OLLAMA_KEEP_ALIVE,
-          options: { temperature: 0.2, num_predict: OLLAMA_CLASSIFY_NUM_PREDICT },
-        }),
+        body: JSON.stringify({ text, candidates, top_k: topK }),
       },
-      OLLAMA_CHAT_TIMEOUT_MS,
+      EMBEDDING_CLASSIFY_TIMEOUT_MS,
     );
     if (!response.ok) return null;
-    const body = (await response.json()) as {
-      message?: { content?: unknown };
-      response?: unknown;
+    const body = (await response.json()) as { model?: unknown; scores?: unknown };
+    const scores: ClassifyScore[] = Array.isArray(body.scores)
+      ? body.scores
+          .map((entry) => {
+            const record = entry as { id?: unknown; label?: unknown; score?: unknown };
+            if (
+              !record ||
+              typeof record.id !== "string" ||
+              typeof record.score !== "number" ||
+              !Number.isFinite(record.score)
+            ) {
+              return null;
+            }
+            return {
+              id: record.id,
+              label: typeof record.label === "string" ? record.label : record.id,
+              score: record.score,
+            };
+          })
+          .filter((entry): entry is ClassifyScore => entry !== null)
+      : [];
+    if (scores.length === 0) return null;
+    return {
+      model:
+        typeof body.model === "string" && body.model.trim()
+          ? body.model.trim()
+          : getLocalEmbeddingModel(),
+      scores: scores.sort((a, b) => b.score - a.score),
     };
-    const rawContent =
-      typeof body.message?.content === "string"
-        ? body.message.content
-        : typeof body.response === "string"
-          ? body.response
-          : "";
-    if (!rawContent.trim()) return null;
-    return parseJsonObjectLoose(rawContent);
   } catch {
     return null;
   }
 }
 
-function parseJsonObjectLoose(rawContent: string): Record<string, unknown> | null {
-  const trimmed = rawContent.trim();
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  const cleaned = (fenced?.[1]?.trim() ?? trimmed)
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
-  const candidates: string[] = [cleaned];
-  const start = cleaned.indexOf("{");
-  if (start >= 0) {
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    for (let i = start; i < cleaned.length; i += 1) {
-      const char = cleaned[i];
-      if (inString) {
-        if (escaped) escaped = false;
-        else if (char === "\\") escaped = true;
-        else if (char === '"') inString = false;
-        continue;
-      }
-      if (char === '"') {
-        inString = true;
-      } else if (char === "{") {
-        depth += 1;
-      } else if (char === "}") {
-        depth -= 1;
-        if (depth === 0) {
-          const extracted = cleaned.slice(start, i + 1);
-          if (extracted !== cleaned) candidates.push(extracted);
-          break;
-        }
-      }
-    }
+function spaceCandidateText(space: Room): string {
+  const identity = `${space.id} ${space.name}`.toLowerCase();
+  const cues: string[] = [];
+  if (
+    space.zoneType.toLowerCase() === "outdoor" ||
+    /outdoor|courtyard|garden|trail|yard/.test(identity)
+  ) {
+    cues.push("outdoor garden solar trails bike repair courtyard valley rivers forests alpine hiking");
   }
-  for (const candidate of candidates) {
-    for (const attempt of [candidate, repairTruncatedJson(candidate)]) {
-      try {
-        const parsed: unknown = JSON.parse(attempt);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          return parsed as Record<string, unknown>;
-        }
-      } catch {
-        // Try next candidate or repaired form.
-      }
-    }
+  if (/kitchen|coffee|dining|cafe/.test(identity)) {
+    cues.push("kitchen coffee dinner food cooking meal espresso bar shared meals dishwashing");
   }
-  return null;
+  if (/hardware|workshop|lab|maker|tech/.test(identity)) {
+    cues.push(
+      "hardware electronics soldering 3d printer workshop tools prototype repair fabrication engineering",
+    );
+  }
+  if (/hall|gathering|event/.test(identity)) {
+    cues.push("gathering hall events talks lightning talks demos community meals weekly sessions");
+  }
+  if (/coworking|quiet|booth|desk|office/.test(identity)) {
+    cues.push("quiet coworking focus desks call booths reading nook office");
+  }
+  return [space.name, space.zoneType, space.description, cues.join(" ")]
+    .filter((part) => part && part.trim())
+    .join(". ");
 }
 
-/** Closes strings/brackets cut off by the token limit so partial JSON still parses. */
-function repairTruncatedJson(candidate: string): string {
-  const stack: string[] = [];
-  let inString = false;
-  let escaped = false;
-  for (const char of candidate) {
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (char === "\\") escaped = true;
-      else if (char === '"') inString = false;
-      continue;
-    }
-    if (char === '"') inString = true;
-    else if (char === "{") stack.push("}");
-    else if (char === "[") stack.push("]");
-    else if ((char === "}" || char === "]") && stack[stack.length - 1] === char) {
-      stack.pop();
-    }
+function categoryDomainCues(category: Category): string {
+  const identity = `${category.slug} ${category.name}`.toLowerCase();
+  if (/project|build|maker|hardware|workshop/.test(identity)) {
+    return "hardware, DIY, solar, water pump, bike repair, workshop, prototype, engineering, fabrication, construction, maker";
   }
-  let repaired = candidate;
-  if (inString) repaired += '"';
-  repaired = repaired.replace(/,\s*$/, "");
-  if (/:\s*$/.test(repaired)) repaired += "null";
-  // Drop a dangling partial key (e.g. `..."reas`) left without a value.
-  const dangling = /,\s*"[^"]*"\s*$/.exec(repaired);
-  if (dangling && /\{\s*"[^"]*"\s*$/.test(repaired) === false) {
-    const prefix = repaired.slice(0, dangling.index);
-    if (/[{,]$/.test(prefix.trimEnd()) || prefix.trimEnd().endsWith("\"")) {
-      // Only drop when the prefix still looks like a JSON object body.
-      if (prefix.includes("{")) repaired = prefix.replace(/,\s*$/, "");
-    }
+  if (/event|gathering|social|calendar|festival/.test(identity)) {
+    return "weekly dinner, meetup, festival, workshop event, calendar, celebration, gathering, party, talk";
   }
-  for (let i = stack.length - 1; i >= 0; i -= 1) repaired += stack[i];
-  return repaired;
+  if (/resource|local|place|directory/.test(identity)) {
+    return "tools, suppliers, local shops, transport, map, utilities, services, emergency, groceries";
+  }
+  if (/governance|operation|community|policy/.test(identity)) {
+    return "rules, stewardship, membership, consensus, voting, values, onboarding, guidelines";
+  }
+  if (/living|space|home|house|room|accommodation/.test(identity)) {
+    return "rooms, accommodation, kitchen, cleaning, wifi, heating, maintenance, house info";
+  }
+  if (/guide|how.?to|learning/.test(identity)) {
+    return "guide, how-to, tutorial, checklist, instructions, setup, getting started, walkthrough";
+  }
+  return "";
+}
+
+function categoryCandidateText(category: Category): string {
+  return [category.name, category.description, categoryDomainCues(category)]
+    .filter((part) => part && part.trim())
+    .join(". ");
+}
+
+function findHeuristicCategory(
+  text: string,
+  categories: Category[],
+): Category | undefined {
+  const topic = pickTopic(text);
+  if (!topic) return undefined;
+  return categories.find(
+    (category) =>
+      category.slug === topic.categorySlug ||
+      findCategoryNameMatch(category.name, topic.categoryName),
+  );
+}
+
+async function classifyWithLocalEmbeddings(
+  text: string,
+  title: string,
+  spaces: Room[],
+  categories: Category[],
+): Promise<{ decision: Decision; modelUsed: string; engine: ClassifyEngine } | null> {
+  if (spaces.length === 0 && categories.length === 0) return null;
+  const spaceCandidates: EmbeddingCandidate[] = spaces.map((space) => ({
+    id: space.id,
+    label: space.name,
+    description: spaceCandidateText(space),
+  }));
+  const categoryCandidates: EmbeddingCandidate[] = categories.map((category) => ({
+    id: category.id,
+    label: category.name,
+    description: categoryCandidateText(category),
+  }));
+
+  const [spaceResult, categoryResult] = await Promise.all([
+    spaceCandidates.length > 0 ? callLocalClassify(text, spaceCandidates, 3) : Promise.resolve(null),
+    categoryCandidates.length > 0
+      ? callLocalClassify(text, categoryCandidates, 3)
+      : Promise.resolve(null),
+  ]);
+  if (!spaceResult && !categoryResult) return null;
+  const modelUsed = categoryResult?.model ?? spaceResult?.model ?? getLocalEmbeddingModel();
+  const reasoningParts: string[] = [];
+
+  // Space decision.
+  let spaceAction: TaxonomyAction;
+  let spaceId: string | undefined;
+  let spaceName: string | undefined;
+  let spaceDescription: string | undefined;
+  let spaceZoneType: string | undefined;
+  const topSpaceScore = spaceResult?.scores[0];
+  const topSpace = topSpaceScore
+    ? spaces.find((space) => space.id === topSpaceScore.id)
+    : undefined;
+  if (topSpace && topSpaceScore) {
+    spaceAction = "assign";
+    spaceId = topSpace.id;
+    spaceName = topSpace.name;
+    spaceDescription = topSpace.description;
+    spaceZoneType = topSpace.zoneType;
+    reasoningParts.push(
+      `Local embeddings matched space "${topSpace.name}" (cosine ${topSpaceScore.score.toFixed(3)}).`,
+    );
+  } else {
+    spaceAction = "create";
+    const topic = pickTopic(text);
+    spaceName = topic ? topic.spaceName : deriveSpaceNameFromTitle(title);
+    spaceDescription = topic?.spaceDescription ?? createSpaceDescription(spaceName);
+    spaceZoneType = "indoor";
+    reasoningParts.push(
+      `Local embeddings found no matching space, so "${spaceName}" is suggested.`,
+    );
+  }
+
+  // Category decision.
+  let categoryAction: TaxonomyAction;
+  let categoryId: string | undefined;
+  let categoryName: string | undefined;
+  let categoryDescription: string | undefined;
+  let categoryColor: string | undefined;
+  let categoryIcon: string | undefined;
+  const topCategoryScore = categoryResult?.scores[0];
+  const topCategory = topCategoryScore
+    ? categories.find((category) => category.id === topCategoryScore.id)
+    : undefined;
+  if (!topCategory || !topCategoryScore) {
+    const topic = pickTopic(text);
+    categoryAction = "create";
+    categoryName = topic?.categoryName ?? deriveTopicNameFromTitle(title);
+    categoryDescription =
+      topic?.categoryDescription ?? createCategoryDescription(categoryName);
+    categoryColor = topic?.categoryColor;
+    categoryIcon = topic?.categoryIcon;
+    reasoningParts.push(
+      `Local embeddings found no existing category, so "${categoryName}" is suggested.`,
+    );
+  } else if (
+    topCategoryScore.score < NEW_CATEGORY_SIMILARITY_THRESHOLD &&
+    !findHeuristicCategory(text, categories)
+  ) {
+    categoryAction = "create";
+    categoryName = deriveTopicNameFromTitle(title);
+    categoryDescription = createCategoryDescription(categoryName);
+    reasoningParts.push(
+      `Top category "${topCategory.name}" similarity ${topCategoryScore.score.toFixed(3)} is below ${NEW_CATEGORY_SIMILARITY_THRESHOLD}, so new category "${categoryName}" is suggested.`,
+    );
+  } else {
+    categoryAction = "assign";
+    categoryId = topCategory.id;
+    categoryName = topCategory.name;
+    categoryDescription = topCategory.description;
+    reasoningParts.push(
+      `Local embeddings matched category "${topCategory.name}" (cosine ${topCategoryScore.score.toFixed(3)}).`,
+    );
+  }
+
+  return {
+    decision: {
+      spaceAction,
+      spaceId,
+      spaceName,
+      spaceDescription,
+      spaceZoneType,
+      categoryAction,
+      categoryId,
+      categoryName,
+      categoryDescription,
+      categoryColor,
+      categoryIcon,
+      reasoning: reasoningParts.join(" "),
+    },
+    modelUsed,
+    engine: "local-embeddings",
+  };
+}
+
+async function decideClassification(
+  text: string,
+  title: string,
+  spaces: Room[],
+  categories: Category[],
+): Promise<{ decision: Decision; modelUsed: string; engine: ClassifyEngine }> {
+  const local = await classifyWithLocalEmbeddings(text, title, spaces, categories);
+  if (local) return local;
+  return {
+    decision: deterministicDecision(text, title, spaces, categories),
+    modelUsed: FALLBACK_MODEL,
+    engine: "heuristic",
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1295,133 +1501,6 @@ function findCategoryNameMatch(left: string, right: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Model decision parsing
-// ---------------------------------------------------------------------------
-
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-
-function asObject(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function asAction(value: unknown): TaxonomyAction | undefined {
-  return value === "assign" || value === "create" || value === "edit" ? value : undefined;
-}
-
-interface ModelDecision {
-  spaceAction?: TaxonomyAction;
-  spaceId?: string;
-  spaceName?: string;
-  spaceDescription?: string;
-  spaceZoneType?: string;
-  categoryAction?: TaxonomyAction;
-  categoryId?: string;
-  categoryName?: string;
-  categoryDescription?: string;
-  categoryColor?: string;
-  categoryIcon?: string;
-  reasoning?: string;
-}
-
-function parseModelDecision(raw: Record<string, unknown>): ModelDecision {
-  const space = asObject(raw.space);
-  const category = asObject(raw.category);
-  return {
-    spaceAction: asAction(raw.spaceAction ?? raw.space_action ?? space?.action),
-    spaceId: asString(raw.spaceId ?? raw.space_id ?? space?.id),
-    spaceName: asString(raw.spaceName ?? raw.space_name ?? space?.name),
-    spaceDescription: asString(
-      raw.spaceDescription ?? raw.space_description ?? space?.description,
-    ),
-    spaceZoneType: asString(raw.spaceZoneType ?? raw.space_zone_type ?? space?.zoneType ?? space?.zone_type),
-    categoryAction: asAction(raw.categoryAction ?? raw.category_action ?? category?.action),
-    categoryId: asString(raw.categoryId ?? raw.category_id ?? category?.id),
-    categoryName: asString(raw.categoryName ?? raw.category_name ?? category?.name),
-    categoryDescription: asString(
-      raw.categoryDescription ?? raw.category_description ?? category?.description,
-    ),
-    categoryColor: asString(raw.categoryColor ?? raw.category_color ?? category?.color),
-    categoryIcon: asString(raw.categoryIcon ?? raw.category_icon ?? category?.icon),
-    reasoning: asString(raw.reasoning ?? raw.reason),
-  };
-}
-
-function mergeModelDecision(
-  fallback: Decision,
-  model: ModelDecision,
-  spaces: Room[],
-  categories: Category[],
-): Decision {
-  const merged: Decision = { ...fallback };
-
-  if (model.spaceAction === "create" && model.spaceName) {
-    const existing = findSpace(spaces, model.spaceId, model.spaceName);
-    if (existing) {
-      merged.spaceAction = "assign";
-      merged.spaceId = existing.id;
-      merged.spaceName = existing.name;
-      merged.spaceDescription = existing.description;
-      merged.spaceZoneType = existing.zoneType;
-    } else {
-      merged.spaceAction = "create";
-      merged.spaceId = undefined;
-      merged.spaceName = model.spaceName;
-      merged.spaceDescription =
-        model.spaceDescription ?? fallback.spaceDescription ?? createSpaceDescription(model.spaceName);
-      merged.spaceZoneType = model.spaceZoneType ?? fallback.spaceZoneType ?? "indoor";
-    }
-  } else if (model.spaceAction === "assign" || model.spaceAction === "edit") {
-    const target = findSpace(spaces, model.spaceId, model.spaceName);
-    if (target) {
-      merged.spaceAction = model.spaceAction;
-      merged.spaceId = target.id;
-      merged.spaceName = model.spaceName ?? target.name;
-      merged.spaceDescription = model.spaceDescription ?? target.description;
-      merged.spaceZoneType = model.spaceZoneType ?? target.zoneType;
-    }
-  }
-
-  if (model.categoryAction === "create" && model.categoryName) {
-    const existing = findCategory(categories, model.categoryId, model.categoryName);
-    if (existing) {
-      merged.categoryAction = "assign";
-      merged.categoryId = existing.id;
-      merged.categoryName = existing.name;
-      merged.categoryDescription = existing.description;
-      merged.categoryColor = existing.color;
-      merged.categoryIcon = existing.icon;
-    } else {
-      merged.categoryAction = "create";
-      merged.categoryId = undefined;
-      merged.categoryName = model.categoryName;
-      merged.categoryDescription =
-        model.categoryDescription ??
-        fallback.categoryDescription ??
-        createCategoryDescription(model.categoryName);
-      merged.categoryColor = model.categoryColor ?? fallback.categoryColor;
-      merged.categoryIcon = model.categoryIcon ?? fallback.categoryIcon;
-    }
-  } else if (model.categoryAction === "assign" || model.categoryAction === "edit") {
-    const target = findCategory(categories, model.categoryId, model.categoryName);
-    if (target) {
-      merged.categoryAction = model.categoryAction;
-      merged.categoryId = target.id;
-      merged.categoryName = model.categoryName ?? target.name;
-      merged.categoryDescription = model.categoryDescription ?? target.description;
-      merged.categoryColor = model.categoryColor ?? target.color;
-      merged.categoryIcon = model.categoryIcon ?? target.icon;
-    }
-  }
-
-  if (model.reasoning) merged.reasoning = model.reasoning;
-  return merged;
-}
-
-// ---------------------------------------------------------------------------
 // Public API: categories & logs
 // ---------------------------------------------------------------------------
 
@@ -1463,40 +1542,13 @@ export async function classifyAndCuratePost(
 
   const spaces = listRooms();
   const categories = listCategories();
-  const model = getLocalAgentModel();
 
-  const fallback = deterministicDecision(text, title, spaces, categories);
-  let decision: Decision = fallback;
-  let modelUsed = FALLBACK_MODEL;
-  let engine: ClassifyEngine = "heuristic";
-
-  // Keep prompts short: CPU prompt evaluation dominates latency for the 1.5B model.
-  const systemPrompt = [
-    "You file wiki posts into Spaces and Categories.",
-    "Reply with JSON only. Keys: spaceAction, spaceId, spaceName, spaceDescription, spaceZoneType, categoryAction, categoryId, categoryName, categoryDescription, categoryColor, categoryIcon, reasoning.",
-    'Each action is "assign", "create", or "edit". To file into an existing item, use "assign" with its id from the lists.',
-    "reasoning must be one short sentence (max 12 words).",
-  ].join(" ");
-
-  const userPrompt = [
-    `Title: ${title}`,
-    summary ? `Summary: ${summary.slice(0, 200)}` : "",
-    `Content: ${content.slice(0, 500)}`,
-    `Spaces: ${spaces.map((space) => `${space.id} (${space.name})`).join("; ") || "(none)"}`,
-    `Categories: ${categories
-      .map((category) => `${category.id} (${category.name})`)
-      .join("; ") || "(none)"}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
-
-  const rawDecision = await callOllamaChat(systemPrompt, userPrompt, model);
-  if (rawDecision) {
-    const parsed = parseModelDecision(rawDecision);
-    decision = mergeModelDecision(fallback, parsed, spaces, categories);
-    modelUsed = model;
-    engine = "ollama";
-  }
+  const { decision, modelUsed, engine } = await decideClassification(
+    text,
+    title,
+    spaces,
+    categories,
+  );
 
   const actions: CuratorAction[] = [];
   let mutated = false;
@@ -1856,7 +1908,7 @@ export async function organizeTaxonomy(
 ): Promise<OrganizeTaxonomyResult> {
   const db = ensureCuratorSchema();
   const apply = input.apply === true;
-  const modelUsed = FALLBACK_MODEL;
+  let modelUsed = FALLBACK_MODEL;
   const changes: CuratorActionLog[] = [];
 
   const spaces = listRooms();
@@ -1988,7 +2040,9 @@ export async function organizeTaxonomy(
     if (page.category_id && knownCategoryIds.has(page.category_id)) continue;
 
     const text = [page.title, page.summary, page.markdown_body].filter(Boolean).join("\n");
-    const decision = deterministicDecision(text, page.title, spaces, workingCategories);
+    const outcome = await decideClassification(text, page.title, spaces, workingCategories);
+    const decision = outcome.decision;
+    if (outcome.engine !== "heuristic") modelUsed = outcome.modelUsed;
     const existingRoom = page.room_id;
     let targetRoomId = existingRoom;
     if (!existingRoom && decision.spaceAction === "assign" && decision.spaceId) {

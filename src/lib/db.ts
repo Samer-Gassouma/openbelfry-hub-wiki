@@ -1448,6 +1448,48 @@ export function updateRoom(id: string, patch: Partial<RoomInput>): Room | null {
   return next;
 }
 
+export interface DeleteRoomResult {
+  deleted: boolean;
+  unlinkedPosts: number;
+  unlinkedCategories: number;
+}
+
+/**
+ * Deletes a room inside a transaction, unlinking any wiki pages and curated
+ * categories that referenced it rather than cascading their deletion.
+ */
+export function deleteRoom(id: string): DeleteRoomResult {
+  const db = getDb();
+  const remove = db.transaction((): DeleteRoomResult => {
+    const existing = db.prepare("SELECT id FROM rooms WHERE id = ?").get(id) as
+      | { id: string }
+      | undefined;
+    if (!existing) {
+      return { deleted: false, unlinkedPosts: 0, unlinkedCategories: 0 };
+    }
+
+    const posts = db.prepare("UPDATE wiki_pages SET room_id = NULL WHERE room_id = ?").run(id);
+    let unlinkedCategories = 0;
+    const hasCategories = db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'categories'")
+      .get() as { 1: number } | undefined;
+    if (hasCategories) {
+      const categories = db
+        .prepare("UPDATE categories SET space_id = NULL WHERE space_id = ?")
+        .run(id);
+      unlinkedCategories = categories.changes;
+    }
+    db.prepare("DELETE FROM rooms WHERE id = ?").run(id);
+
+    return {
+      deleted: true,
+      unlinkedPosts: posts.changes,
+      unlinkedCategories,
+    };
+  });
+  return remove();
+}
+
 /** Idempotently adds the curator-owned `category_id` column when first needed. */
 function ensureWikiPageCategoryIdColumn(db: Db): void {
   const columns = db.prepare("PRAGMA table_info(wiki_pages)").all() as Array<{ name: string }>;

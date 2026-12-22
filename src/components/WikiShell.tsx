@@ -20,20 +20,18 @@ export function WikiShell({ rooms, pages, children }: WikiShellProps) {
     <PostJobsProvider>
       <div className="flex min-h-screen flex-col bg-background">
         <TopBar rooms={rooms} pages={pages} />
-        <div className="mx-auto flex w-full max-w-[1440px] flex-1">
-          <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-[264px] shrink-0 self-start overflow-hidden border-r border-sidebar-border bg-sidebar lg:block">
-            <div className="h-full min-w-0">
-              <SidebarNav pages={pages} rooms={rooms} />
-            </div>
-          </aside>
-          <div className="flex min-w-0 flex-1 flex-col">
-            <main id="main" className="min-w-0 flex-1 px-4 py-8 sm:px-6 lg:px-8">
+        <aside className="fixed bottom-0 left-0 top-14 z-30 hidden w-64 overflow-y-auto overscroll-contain border-r border-sidebar-border bg-sidebar lg:block">
+          <SidebarNav pages={pages} rooms={rooms} />
+        </aside>
+        <div className="flex min-w-0 flex-1 flex-col lg:pl-64">
+          <main id="main" className="min-w-0 flex-1 px-4 py-8 sm:px-6 lg:px-8">
+            <div className="mx-auto w-full max-w-[1200px]">
               <PageTransition>{children}</PageTransition>
-            </main>
-            <footer className="border-t border-border/70 px-4 py-5 text-center text-xs text-muted-foreground sm:px-6 lg:px-8">
-              Valley of the Commons · Commons Hub, Austria · Powered by OpenBelfry
-            </footer>
-          </div>
+            </div>
+          </main>
+          <footer className="border-t border-border/70 px-4 py-5 text-center text-xs text-muted-foreground sm:px-6 lg:px-8">
+            Valley of the Commons · Commons Hub, Austria · Powered by OpenBelfry
+          </footer>
         </div>
         <WikiChatWidget />
       </div>

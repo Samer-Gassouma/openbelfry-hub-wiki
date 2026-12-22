@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import { Loader2, Pencil, Plus } from "lucide-react";
+import { Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 
 import type { Room, WikiPage } from "@/lib/db";
 
@@ -42,6 +42,18 @@ function sortRooms(rooms: Room[]): Room[] {
   );
 }
 
+function toHexColor(value: string | null | undefined, fallback: string): string {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value.trim())
+    ? value.trim()
+    : fallback;
+}
+
+function notifyTaxonomyChanged(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("hub-taxonomy-changed"));
+  }
+}
+
 export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientProps) {
   const router = useRouter();
   const { session } = useHubSession();
@@ -54,9 +66,14 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
   const [name, setName] = useState("");
   const [floor, setFloor] = useState("0");
   const [zoneType, setZoneType] = useState<ZoneType>("indoor");
+  const [color, setColor] = useState("#3b82f6");
   const [description, setDescription] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [deletingRoom, setDeletingRoom] = useState<Room | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const pageCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -72,6 +89,7 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
     setName("");
     setFloor("0");
     setZoneType("indoor");
+    setColor("#3b82f6");
     setDescription("");
     setError(null);
     setDialogOpen(true);
@@ -82,9 +100,50 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
     setName(room.name);
     setFloor(String(room.floor));
     setZoneType(room.zoneType === "outdoor" ? "outdoor" : "indoor");
+    setColor(toHexColor(room.color, "#3b82f6"));
     setDescription(room.description);
     setError(null);
     setDialogOpen(true);
+  }
+
+  function openDelete(room: Room) {
+    setDeletingRoom(room);
+    setDeleteError(null);
+  }
+
+  async function handleDelete() {
+    if (!deletingRoom || deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    try {
+      const response = await fetch(
+        `/api/spaces/${encodeURIComponent(deletingRoom.id)}`,
+        {
+          method: "DELETE",
+          headers: { Accept: "application/json" },
+        },
+      );
+      const data = (await response.json().catch(() => null)) as
+        | { message?: string }
+        | null;
+      if (!response.ok) {
+        setDeleteError(data?.message || "Could not delete the space.");
+        return;
+      }
+      const removed = deletingRoom;
+      setRooms((previous) => previous.filter((room) => room.id !== removed.id));
+      setDeletingRoom(null);
+      toast("Space deleted", {
+        description: removed.name,
+        variant: "success",
+      });
+      router.refresh();
+      notifyTaxonomyChanged();
+    } catch {
+      setDeleteError("Could not reach the server.");
+    } finally {
+      setDeleteBusy(false);
+    }
   }
 
   function handleDialogChange(open: boolean) {
@@ -119,6 +178,7 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
           name: trimmedName,
           floor: floorValue,
           zoneType,
+          color,
           description: description.trim(),
         }),
       });
@@ -143,6 +203,7 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
         variant: "success",
       });
       router.refresh();
+      notifyTaxonomyChanged();
     } catch {
       setError("Could not reach the server.");
     } finally {
@@ -185,7 +246,7 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
                   <th className="px-4 py-2.5 font-medium">Description</th>
                   <th className="px-4 py-2.5 font-medium">Wiki pages</th>
                   {canManage ? (
-                    <th className="w-10 px-4 py-2.5">
+                    <th className="w-24 px-4 py-2.5">
                       <span className="sr-only">Actions</span>
                     </th>
                   ) : null}
@@ -215,7 +276,7 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
                       {pageCounts.get(room.id) ?? 0}
                     </td>
                     {canManage ? (
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
                         <Button
                           type="button"
                           variant="ghost"
@@ -223,8 +284,20 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
                           className="h-7 px-2"
                           onClick={() => openEdit(room)}
                           aria-label={`Edit ${room.name}`}
+                          title="Edit space"
                         >
                           <Pencil />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 hover:bg-destructive/10 hover:text-destructive"
+                          onClick={() => openDelete(room)}
+                          aria-label={`Delete ${room.name}`}
+                          title="Delete space"
+                        >
+                          <Trash2 />
                         </Button>
                       </td>
                     ) : null}
@@ -307,6 +380,27 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
 
             <div className="space-y-1.5">
               <label
+                htmlFor="space-color"
+                className="text-sm font-medium text-foreground"
+              >
+                Color
+              </label>
+              <div className="flex items-center gap-3">
+                <input
+                  id="space-color"
+                  type="color"
+                  value={color}
+                  onChange={(event) => setColor(event.target.value)}
+                  className="h-9 w-14 cursor-pointer rounded-md border border-border bg-background p-1"
+                />
+                <span className="font-mono text-xs text-muted-foreground">
+                  {color}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
                 htmlFor="space-description"
                 className="text-sm font-medium text-foreground"
               >
@@ -346,6 +440,56 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(deletingRoom)}
+        onOpenChange={(open) => {
+          if (!open && !deleteBusy) {
+            setDeletingRoom(null);
+            setDeleteError(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete space</DialogTitle>
+            <DialogDescription>
+              {deletingRoom
+                ? `Delete "${deletingRoom.name}"? Wiki pages in this space will be unlinked, and categories linked to it will lose their space. This cannot be undone.`
+                : ""}
+            </DialogDescription>
+          </DialogHeader>
+
+          {deleteError ? (
+            <p className="text-sm text-destructive" role="alert">
+              {deleteError}
+            </p>
+          ) : null}
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setDeletingRoom(null);
+                setDeleteError(null);
+              }}
+              disabled={deleteBusy}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => void handleDelete()}
+              disabled={deleteBusy}
+            >
+              {deleteBusy ? <Loader2 className="animate-spin" /> : <Trash2 />}
+              {deleteBusy ? "Deleting…" : "Delete space"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

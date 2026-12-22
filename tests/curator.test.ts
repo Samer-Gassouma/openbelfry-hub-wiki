@@ -15,7 +15,6 @@ import {
   createWikiPage,
   getDb,
   getWikiPageBySlug,
-  listRooms,
 } from "@/lib/db";
 import {
   classifyAndCuratePost,
@@ -34,9 +33,19 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function chatResponse(decision: Record<string, unknown>): Response {
+const EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5";
+const VOICE_ENGINE_URL = "http://127.0.0.1:8001";
+
+function classifyResponse(
+  scores: Array<{ id: string; label?: string; score: number }>,
+  model = EMBEDDING_MODEL,
+): Response {
   return jsonResponse({
-    message: { role: "assistant", content: JSON.stringify(decision) },
+    model,
+    scores: scores
+      .map((entry) => ({ id: entry.id, label: entry.label ?? entry.id, score: entry.score }))
+      .sort((a, b) => b.score - a.score),
+    latency_ms: 12.5,
   });
 }
 
@@ -83,6 +92,8 @@ beforeEach(() => {
   vi.stubEnv("DATA_DIR", dir);
   vi.stubEnv("OLLAMA_URL", "http://127.0.0.1:11434");
   vi.stubEnv("LOCAL_AGENT_MODEL", "qwen2.5:1.5b");
+  vi.stubEnv("VOICE_ENGINE_URL", VOICE_ENGINE_URL);
+  vi.stubEnv("LOCAL_EMBEDDING_MODEL", EMBEDDING_MODEL);
   closeDb();
   offlineFetch();
 });
@@ -127,8 +138,36 @@ describe("curator schema and seeding", () => {
   });
 });
 
+function mockVoiceClassify(
+  spaceScores: Record<string, number>,
+  categoryScores: Record<string, number>,
+  model = EMBEDDING_MODEL,
+): ReturnType<typeof vi.fn> {
+  return mockFetch(async (url, init) => {
+    if (url.endsWith("/classify")) {
+      const body = JSON.parse(String(init?.body)) as {
+        text: string;
+        candidates: Array<{ id: string; label: string; description: string }>;
+        top_k?: number;
+      };
+      const isCategories = body.candidates.some((candidate) => candidate.id.startsWith("cat-"));
+      const scoreMap = isCategories ? categoryScores : spaceScores;
+      const scores = body.candidates.map((candidate) => ({
+        id: candidate.id,
+        label: candidate.label,
+        score: scoreMap[candidate.id] ?? 0,
+      }));
+      return classifyResponse(
+        scores.sort((a, b) => b.score - a.score).slice(0, body.top_k ?? 3),
+        model,
+      );
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  });
+}
+
 describe("classifyAndCuratePost", () => {
-  it("uses mocked Ollama JSON to assign an existing space and category and logs mutations", async () => {
+  it("uses local embeddings to assign a space and category and logs mutations", async () => {
     createWikiPage({
       slug: "community-pasta-night",
       title: "Community Pasta Night",
@@ -136,18 +175,10 @@ describe("classifyAndCuratePost", () => {
       markdownBody: "Fresh pasta, sauces, and shared kitchen cleanup.",
     });
 
-    const fetchMock = mockFetch(async (url) => {
-      if (url.endsWith("/api/chat")) {
-        return chatResponse({
-          spaceAction: "assign",
-          spaceId: "kitchen-coffee",
-          categoryAction: "assign",
-          categoryId: "cat-events-gatherings",
-          reasoning: "Cooking gathering belongs in the kitchen and events category.",
-        });
-      }
-      throw new Error(`unexpected fetch: ${url}`);
-    });
+    const fetchMock = mockVoiceClassify(
+      { "kitchen-coffee": 0.72, "main-hall": 0.51 },
+      { "cat-events-gatherings": 0.66, "cat-local-resources": 0.38 },
+    );
 
     const result = await classifyAndCuratePost({
       title: "Community Pasta Night",
@@ -161,28 +192,41 @@ describe("classifyAndCuratePost", () => {
     expect(result.categoryAction).toBe("assign");
     expect(result.space.id).toBe("kitchen-coffee");
     expect(result.category.id).toBe("cat-events-gatherings");
-    expect(result.modelUsed).toBe("qwen2.5:1.5b");
-    expect(result.engine).toBe("ollama");
+    expect(result.modelUsed).toBe(EMBEDDING_MODEL);
+    expect(result.engine).toBe("local-embeddings");
     expect(result.applied).toBe(true);
-    expect(result.reasoning).toContain("kitchen");
+    expect(result.reasoning).toContain("cosine 0.720");
+    expect(result.reasoning).toContain("cosine 0.660");
     expect(result.actions.map((action) => action.action)).toContain("assign_post");
 
-    const chatCall = fetchMock.mock.calls.find((call) =>
-      String(call[0]).endsWith("/api/chat"),
+    const classifyCalls = fetchMock.mock.calls.filter((call) =>
+      String(call[0]).endsWith("/classify"),
     );
-    expect(chatCall).toBeDefined();
-    const chatBody = JSON.parse(String(chatCall?.[1]?.body)) as {
-      model: string;
-      format: string;
-      stream: boolean;
-      keep_alive: string;
-      options: { temperature: number; num_predict: number };
-    };
-    expect(chatBody.model).toBe("qwen2.5:1.5b");
-    expect(chatBody.format).toBe("json");
-    expect(chatBody.stream).toBe(false);
-    expect(chatBody.keep_alive).toBe("30m");
-    expect(chatBody.options).toEqual({ temperature: 0.2, num_predict: 220 });
+    expect(classifyCalls).toHaveLength(2);
+    expect(String(classifyCalls[0]?.[0])).toBe(`${VOICE_ENGINE_URL}/classify`);
+    expect(
+      fetchMock.mock.calls.some((call) => String(call[0]).endsWith("/api/chat")),
+    ).toBe(false);
+
+    const classifyBodies = classifyCalls.map(
+      (call) =>
+        JSON.parse(String(call[1]?.body)) as {
+          text: string;
+          candidates: Array<{ id: string; label: string; description: string }>;
+        },
+    );
+    const spacePayload = classifyBodies.find((body) =>
+      body.candidates.some((candidate) => candidate.id === "outdoor-courtyard"),
+    );
+    const categoryPayload = classifyBodies.find((body) =>
+      body.candidates.some((candidate) => candidate.id === "cat-projects-builds"),
+    );
+    expect(spacePayload?.candidates.find((c) => c.id === "outdoor-courtyard")?.description).toMatch(
+      /solar|garden|trails/i,
+    );
+    expect(
+      categoryPayload?.candidates.find((c) => c.id === "cat-projects-builds")?.description,
+    ).toMatch(/solar|water pump|hardware/i);
 
     const row = getDb()
       .prepare("SELECT category_id, room_id FROM wiki_pages WHERE slug = ?")
@@ -191,56 +235,91 @@ describe("classifyAndCuratePost", () => {
     expect(row.room_id).toBe("kitchen-coffee");
 
     const logs = listCuratorLogs();
-    expect(logs.some((log) => log.action === "assign_post")).toBe(true);
+    expect(logs.some((log) => log.action === "assign_post" && log.modelUsed === EMBEDDING_MODEL)).toBe(
+      true,
+    );
   });
 
-  it("creates a new space and category when mocked Ollama proposes them", async () => {
-    mockFetch(async (url) => {
-      if (url.endsWith("/api/chat")) {
-        return chatResponse({
-          spaceAction: "create",
-          spaceName: "Garden & Compost Yard",
-          spaceDescription: "Outdoor beds, compost bins, and seasonal planting notes.",
-          categoryAction: "create",
-          categoryName: "Gardening & Compost",
-          categoryDescription: "Planting calendars, compost routines, and garden harvests.",
-          categoryColor: "#16a34a",
-          categoryIcon: "sprout",
-          reasoning: "No existing space or category covers the garden.",
-        });
-      }
-      throw new Error(`unexpected fetch: ${url}`);
-    });
+  it("classifies solar, bike repair, and weekly dinner posts accurately via local embeddings", async () => {
+    const cases: Array<{
+      title: string;
+      content: string;
+      spaceScores: Record<string, number>;
+      categoryScores: Record<string, number>;
+      expectedSpace: string;
+      expectedCategories: string[];
+    }> = [
+      {
+        title: "Solar water pump for the garden",
+        content: "A solar water pump irrigates the garden beds.",
+        spaceScores: { "outdoor-courtyard": 0.71, "hardware-lab": 0.45 },
+        categoryScores: { "cat-projects-builds": 0.68, "cat-local-resources": 0.39 },
+        expectedSpace: "outdoor-courtyard",
+        expectedCategories: ["cat-projects-builds"],
+      },
+      {
+        title: "Bike repair corner",
+        content: "Tools and a repair stand for fixing bikes in the courtyard.",
+        spaceScores: { "outdoor-courtyard": 0.69, "hardware-lab": 0.52 },
+        categoryScores: { "cat-projects-builds": 0.58, "cat-local-resources": 0.55 },
+        expectedSpace: "outdoor-courtyard",
+        expectedCategories: ["cat-projects-builds", "cat-local-resources"],
+      },
+      {
+        title: "Weekly community dinner",
+        content: "Shared cooking meal in the kitchen every Friday evening.",
+        spaceScores: { "kitchen-coffee": 0.74, "main-hall": 0.57 },
+        categoryScores: { "cat-events-gatherings": 0.67, "cat-local-resources": 0.36 },
+        expectedSpace: "kitchen-coffee",
+        expectedCategories: ["cat-events-gatherings"],
+      },
+    ];
+
+    for (const testCase of cases) {
+      mockVoiceClassify(testCase.spaceScores, testCase.categoryScores);
+      const result = await classifyAndCuratePost({
+        title: testCase.title,
+        content: testCase.content,
+        apply: false,
+      });
+      expect(result.engine).toBe("local-embeddings");
+      expect(result.modelUsed).toBe(EMBEDDING_MODEL);
+      expect(result.spaceAction).toBe("assign");
+      expect(result.categoryAction).toBe("assign");
+      expect(result.space.id).toBe(testCase.expectedSpace);
+      expect(testCase.expectedCategories).toContain(result.category.id);
+      expect(result.reasoning).toContain("cosine");
+    }
+  });
+
+  it("proposes a clean new category when similarity is below the threshold", async () => {
+    mockVoiceClassify(
+      { "main-hall": 0.38, "quiet-coworking": 0.31 },
+      { "cat-events-gatherings": 0.22, "cat-local-resources": 0.19, "cat-projects-builds": 0.18 },
+    );
 
     const result = await classifyAndCuratePost({
-      title: "Spring compost turning schedule",
-      content: "How we rotate the compost bins and prep the garden beds.",
+      title: "Underwater basket weaving club",
+      content: "Bobbin lace quarterly jam.",
       apply: true,
     });
 
-    expect(result.spaceAction).toBe("create");
+    expect(result.engine).toBe("local-embeddings");
+    expect(result.modelUsed).toBe(EMBEDDING_MODEL);
+    expect(result.spaceAction).toBe("assign");
+    expect(result.space.id).toBe("main-hall");
     expect(result.categoryAction).toBe("create");
-    expect(result.space.name).toBe("Garden & Compost Yard");
-    expect(result.category.name).toBe("Gardening & Compost");
-    expect(result.category.color).toBe("#16a34a");
-    expect(result.modelUsed).toBe("qwen2.5:1.5b");
-    expect(result.engine).toBe("ollama");
+    expect(result.category.name).toBe("Underwater Basket Weaving");
+    expect(result.category.slug).toBe("underwater-basket-weaving");
+    expect(result.reasoning).toContain("below 0.42");
     expect(result.applied).toBe(true);
-    expect(result.actions.map((action) => action.action)).toEqual(
-      expect.arrayContaining(["create_space", "create_category"]),
-    );
-
-    expect(listRooms().some((room) => room.id === result.space.id)).toBe(true);
-    const categories = listCategories();
-    expect(categories).toHaveLength(6);
-    expect(categories.some((category) => category.name === "Gardening & Compost")).toBe(true);
-
-    const logs = listCuratorLogs();
-    expect(logs.some((log) => log.action === "create_space")).toBe(true);
-    expect(logs.some((log) => log.action === "create_category")).toBe(true);
+    expect(result.actions.map((action) => action.action)).toContain("create_category");
+    expect(
+      listCategories().some((category) => category.name === "Underwater Basket Weaving"),
+    ).toBe(true);
   });
 
-  it("falls back deterministically to existing space and category when Ollama is offline", async () => {
+  it("falls back deterministically to existing space and category when voice-engine is offline", async () => {
     offlineFetch();
 
     const result = await classifyAndCuratePost({
@@ -260,7 +339,7 @@ describe("classifyAndCuratePost", () => {
     expect(listCuratorLogs()).toEqual([]);
   });
 
-  it("creates missing taxonomy deterministically without throwing when Ollama is offline", async () => {
+  it("creates missing taxonomy deterministically without throwing when voice-engine is offline", async () => {
     offlineFetch();
 
     const eventCategory = listCategories().find((category) => category.slug === "events-gatherings");
@@ -284,7 +363,7 @@ describe("classifyAndCuratePost", () => {
     ).toBe(true);
   });
 
-  it("creates both a new space and category when nothing matches and Ollama is offline", async () => {
+  it("creates both a new space and category when nothing matches and voice-engine is offline", async () => {
     offlineFetch();
 
     const result = await classifyAndCuratePost({
@@ -323,31 +402,24 @@ describe("classifyAndCuratePost", () => {
     expect(result.space.name).toBeTruthy();
   });
 
-  it("accepts Ollama JSON wrapped in prose or code fences", async () => {
+  it("falls back to heuristic when voice-engine /classify returns an error", async () => {
     mockFetch(async (url) => {
-      if (url.endsWith("/api/chat")) {
-        return jsonResponse({
-          message: {
-            role: "assistant",
-            content:
-              '```json\n{"spaceAction":"assign","spaceId":"main-hall","categoryAction":"create","categoryName":"Solar Water Pump","categoryDescription":"Pump notes","reasoning":"Fits the hall."}\n```',
-          },
-        });
+      if (url.endsWith("/classify")) {
+        return jsonResponse({ detail: "embeddings_unavailable" }, 503);
       }
       throw new Error(`unexpected fetch: ${url}`);
     });
 
     const result = await classifyAndCuratePost({
       title: "Solar water pump for the garden",
-      content: "Building a solar water pump.",
+      content: "A solar water pump irrigates the garden beds.",
       apply: false,
     });
 
-    expect(result.engine).toBe("ollama");
-    expect(result.modelUsed).toBe("qwen2.5:1.5b");
+    expect(result.engine).toBe("heuristic");
+    expect(result.modelUsed).toBe("fallback");
     expect(result.categoryAction).toBe("create");
     expect(result.category.name).toBe("Solar Water Pump");
-    expect(result.reasoning).toBe("Fits the hall.");
   });
 });
 
@@ -417,6 +489,36 @@ describe("organizeTaxonomy", () => {
       true,
     );
     expect(logs.some((log) => log.action === "assign_post")).toBe(true);
+  });
+
+  it("assigns uncategorized posts through the fast local-embeddings path", async () => {
+    createWikiPage({
+      slug: "weekly-community-dinner",
+      title: "Weekly community dinner",
+      category: "guide",
+      markdownBody: "Shared cooking meal in the kitchen every Friday evening.",
+    });
+
+    mockVoiceClassify(
+      { "kitchen-coffee": 0.74, "main-hall": 0.57 },
+      { "cat-events-gatherings": 0.67, "cat-local-resources": 0.36 },
+    );
+
+    const result = await organizeTaxonomy({ apply: true });
+
+    expect(result.modelUsed).toBe(EMBEDDING_MODEL);
+    expect(result.applied).toBe(true);
+    const assignment = result.changes.find(
+      (change) => change.action === "assign_post" && change.targetName === "Weekly community dinner",
+    );
+    expect(assignment).toBeDefined();
+    expect(assignment?.reasoning).toContain("Events & Gatherings");
+
+    const row = getDb()
+      .prepare("SELECT category_id, room_id FROM wiki_pages WHERE slug = ?")
+      .get("weekly-community-dinner") as { category_id: string | null; room_id: string | null };
+    expect(row.category_id).toBe("cat-events-gatherings");
+    expect(row.room_id).toBe("kitchen-coffee");
   });
 });
 
@@ -493,14 +595,42 @@ describe("curator API routes", () => {
     ).toBe(true);
   });
 
+  it("reports ready with local-embeddings when voice-engine embeddings are ready", async () => {
+    const fetchMock = mockFetch(async (url) => {
+      if (url.endsWith("/health")) {
+        return jsonResponse({
+          ok: true,
+          embeddings: { ready: true, model: EMBEDDING_MODEL },
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    const status = await getCuratorStatus();
+    expect(status.available).toBe(true);
+    expect(status.state).toBe("ready");
+    expect(status.model).toBe(EMBEDDING_MODEL);
+    expect(status.engine).toBe("local-embeddings");
+    expect(status.endpoint).toBe(VOICE_ENGINE_URL);
+    expect(typeof status.latencyMs).toBe("number");
+    expect(status.latencyMs).toBeGreaterThanOrEqual(0);
+    expect(status.spacesCount).toBe(5);
+    expect(status.categoriesCount).toBe(5);
+    expect(status.actionsCount).toBe(0);
+    expect(
+      fetchMock.mock.calls.some((call) => String(call[0]).endsWith("/api/tags")),
+    ).toBe(false);
+  });
+
   it("reports fallback when Ollama is unreachable", async () => {
     offlineFetch();
     const status = await getCuratorStatus();
     expect(status.available).toBe(false);
     expect(status.state).toBe("fallback");
+    expect(status.engine).toBe("heuristic");
   });
 
-  it("POST /api/curator/classify validates input and returns classification", async () => {
+  it("POST /api/curator/classify validates input and returns local-embeddings classification", async () => {
     const invalid = await classifyPost(makeJsonPost("/api/curator/classify", {}));
     expect(invalid.status).toBe(400);
 
@@ -511,18 +641,10 @@ describe("curator API routes", () => {
       markdownBody: "Short community demos in the main hall.",
     });
 
-    mockFetch(async (url) => {
-      if (url.endsWith("/api/chat")) {
-        return chatResponse({
-          spaceAction: "assign",
-          spaceId: "main-hall",
-          categoryAction: "assign",
-          categoryId: "cat-events-gatherings",
-          reasoning: "Weekly talk in the hall.",
-        });
-      }
-      throw new Error(`unexpected fetch: ${url}`);
-    });
+    mockVoiceClassify(
+      { "main-hall": 0.73, "quiet-coworking": 0.41 },
+      { "cat-events-gatherings": 0.69, "cat-projects-builds": 0.35 },
+    );
 
     const response = await classifyPost(
       makeJsonPost("/api/curator/classify", {
@@ -538,6 +660,8 @@ describe("curator API routes", () => {
       category: { id: string };
       spaceAction: string;
       categoryAction: string;
+      engine: string;
+      modelUsed: string;
       applied: boolean;
       actions: Array<{ action: string }>;
     };
@@ -545,6 +669,8 @@ describe("curator API routes", () => {
     expect(body.category.id).toBe("cat-events-gatherings");
     expect(body.spaceAction).toBe("assign");
     expect(body.categoryAction).toBe("assign");
+    expect(body.engine).toBe("local-embeddings");
+    expect(body.modelUsed).toBe(EMBEDDING_MODEL);
     expect(body.applied).toBe(true);
     expect(body.actions.length).toBeGreaterThan(0);
 

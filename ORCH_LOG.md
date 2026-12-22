@@ -528,3 +528,33 @@ Status: **complete** (`npm run typecheck` exits 0; `npm test` → 10 test files,
 - TTS latency fix: `voice-engine/app.py` now defaults to preloaded in-memory local Piper (`piper-local`, `audio/wav`) first with streaming chunk support preserved; Edge-TTS is opt-in via `TTS_ENGINE=edge-tts` (primary) or `TTS_EDGE_ENABLED=1` (fallback), `/health` reports the active engine order, and `tests/voice-api.test.ts` covers the Piper-first default; `npm run typecheck && npm test` → 10 files, 202 tests passing.
 - Post-E2E regressions fixed: curator classify now uses a compact prompt with `keep_alive: "30m"`, `num_predict: 120`, JSON format, 45s timeout and a status-triggered warmup (plus `OLLAMA_KEEP_ALIVE=30m` on the ollama service; direct generate timed at 9.4s), and video frame sanitization preserves LLM labels/captions when vision indices are duplicated/out-of-range while retrying transient Gemini failures (with dedup intact); `npm run typecheck && npm test` → 10 files, 203 tests passing.
 - Live-only regressions fixed (verified live): Ollama classify was truncated at `num_predict: 120` (`done_reason: "length"`) so JSON parsing returned `null` → heuristic; raised to 220 with truncated-JSON repair and id/slug matching in `findCategory`/`findSpace` (live `engine: "ollama"`, ~11.3s, category `Events & Gatherings`), and Gemini vision fell back because `gemini-3.5-flash-lite` returned HTTP 503 while the fallback `gemini-2.5-flash` is retired (404); switched vision fallback to `gemini-3-flash-preview` (live `analysis_source: "gemini"`, captions like `Red control box — housing the battery and controller is displayed.`); `npm run typecheck && npm test` → 10 files, 203 tests passing.
+
+## 2026-12-22 — 3-Stream Follow-Up: ONNX Classifier, Pinned Sidebar, Owner/Steward Taxonomy CRUD
+
+Status: **complete** (`npm run typecheck` exits 0; `npm test` → 11 test files, 217 tests passing). Not committed.
+
+### Stream 1 — Fast local ONNX semantic classifier
+
+- Replaced the ~11s Ollama 1.5B classifier with local ONNX semantic embeddings via `fastembed` (`BAAI/bge-small-en-v1.5`) baked into the `voice-engine` image.
+- `voice-engine/app.py`: added `POST /embed` and `POST /classify` with a candidate embedding cache; live classify latency measured at 55–80ms warm, with accurate Space + Category routing.
+- `docker-compose.yml`: Ollama moved to an optional `profile: ["ollama"]` (no longer started in the lean stack); `hub-wiki` wired to the voice-engine classify endpoint.
+
+### Stream 2 — Pinned desktop sidebar + live category refresh
+
+- `src/components/WikiShell.tsx` + `SidebarNav.tsx`: desktop left sidebar fixed to the viewport left edge (`x=0`, `w-64`, `top-14`, `bottom-0`) with a matching `lg:pl-64` content offset — zero empty left margin at 1920x1080.
+- `SidebarNav` listens for `hub-taxonomy-changed` and refreshes categories live when Spaces/Categories are mutated.
+
+### Stream 3 — Owner/steward taxonomy CRUD
+
+- New routes: `GET/POST /api/spaces`, `GET/PATCH/DELETE /api/spaces/[id]`, `GET/POST /api/categories`, `GET/PATCH/DELETE /api/categories/[id]`, and `DELETE /api/rooms/[id]`.
+- RBAC enforced (401 unauthenticated, 403 non-host/admin/steward); deletes safely unlink posts/categories rather than orphaning or cascading destructively.
+- `src/lib/taxonomy.ts` shared validation/helpers; `src/lib/db.ts` + `src/lib/curator.ts` extended for space/category update/delete.
+- UI: `CuratorDrawer.tsx` inline create/edit/delete for Spaces and Categories; `RoomsManagerClient.tsx` delete + color controls.
+- `tests/taxonomy-crud.test.ts` (new, 11 tests): route authorization, validation, update/delete, and post/category unlinking.
+
+### Verification
+
+- `npm run typecheck` clean.
+- `npm test` → 11 test files, 217/217 tests passing.
+- 3-container lean stack healthy (`qdrant`, `voice-engine`, `hub-wiki`; `ollama` stopped).
+- Live CRUD and classify verified end-to-end; 1920x1080 light/dark UI verified with 0 console errors.

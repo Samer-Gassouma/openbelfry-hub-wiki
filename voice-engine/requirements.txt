@@ -4,3 +4,5 @@ python-multipart
 faster-whisper
 piper-tts
 edge-tts
+fastembed
+numpy
