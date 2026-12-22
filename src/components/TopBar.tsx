@@ -1,17 +1,22 @@
 "use client";
 
+import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   BookOpen,
+  Check,
   ChevronDown,
   LayoutDashboard,
   LogIn,
   LogOut,
   Menu,
+  Monitor,
+  Moon,
   Plus,
   Search,
+  Sun,
 } from "lucide-react";
 
 import type { Room, WikiPage } from "@/lib/db";
@@ -21,6 +26,7 @@ import { cn } from "@/lib/utils";
 
 import { SearchModal } from "./SearchModal";
 import { SidebarNav } from "./SidebarNav";
+import { type Theme, useTheme } from "./ThemeProvider";
 import { Avatar, AvatarFallback } from "./ui/avatar";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -52,12 +58,78 @@ const DEMO_ROLES: Array<{ role: HubRole; label: string }> = [
   { role: "admin", label: "Admin" },
 ];
 
+const THEME_OPTIONS: Array<{
+  value: Theme;
+  label: string;
+  icon: typeof Sun;
+}> = [
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
+  { value: "system", label: "System", icon: Monitor },
+];
+
 function initialsFor(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
   const first = parts[0]?.[0] ?? "";
   const last = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? "") : "";
   return `${first}${last}`.toUpperCase() || "?";
+}
+
+function ThemeMenu() {
+  const { theme, setTheme } = useTheme();
+  const current = THEME_OPTIONS.find((option) => option.value === theme);
+  const CurrentIcon = current?.icon ?? Monitor;
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-8"
+          aria-label={`Change theme (current: ${current?.label ?? "System"})`}
+          title={`Theme: ${current?.label ?? "System"}`}
+        >
+          <span className="relative flex size-4 items-center justify-center">
+            <AnimatePresence initial={false}>
+              <motion.span
+                key={theme}
+                initial={{ opacity: 0, rotate: -60, scale: 0.7 }}
+                animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                exit={{ opacity: 0, rotate: 60, scale: 0.7 }}
+                transition={{ duration: 0.16, ease: "easeOut" }}
+                className="absolute inset-0 flex items-center justify-center"
+              >
+                <CurrentIcon className="size-4" />
+              </motion.span>
+            </AnimatePresence>
+          </span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-40">
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+          Theme
+        </DropdownMenuLabel>
+        {THEME_OPTIONS.map((option) => {
+          const Icon = option.icon;
+          const active = theme === option.value;
+          return (
+            <DropdownMenuItem
+              key={option.value}
+              onSelect={() => setTheme(option.value)}
+              className={cn(active && "bg-secondary font-medium")}
+            >
+              <Icon />
+              <span>{option.label}</span>
+              {active ? <Check className="ml-auto text-brand" /> : null}
+            </DropdownMenuItem>
+          );
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
 export function TopBar({ rooms, pages }: TopBarProps) {
@@ -138,7 +210,7 @@ export function TopBar({ rooms, pages }: TopBarProps) {
   const role = session?.role;
 
   return (
-    <header className="sticky top-0 z-30 h-14 border-b border-border bg-white">
+    <header className="sticky top-0 z-30 h-14 border-b border-border bg-background">
       <div className="flex h-full items-center gap-2 px-3 sm:gap-3 sm:px-4">
         <Button
           type="button"
@@ -163,12 +235,12 @@ export function TopBar({ rooms, pages }: TopBarProps) {
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
-            className="flex h-9 w-full max-w-md items-center gap-2 rounded-md border border-border bg-[#f8f9fa] px-3 text-sm text-muted-foreground transition-colors hover:bg-secondary"
+            className="flex h-9 w-full max-w-md items-center gap-2 rounded-md border border-border bg-[var(--sidebar)] px-3 text-sm text-muted-foreground transition-colors hover:bg-secondary"
             aria-label="Search pages"
           >
             <Search className="size-4 shrink-0" aria-hidden="true" />
             <span className="flex-1 truncate text-left">Search pages...</span>
-            <kbd className="hidden h-5 items-center rounded border border-border bg-white px-1.5 font-mono text-[10px] text-muted-foreground sm:inline-flex">
+            <kbd className="hidden h-5 items-center rounded border border-border bg-background px-1.5 font-mono text-[10px] text-muted-foreground sm:inline-flex">
               ⌘K
             </kbd>
           </button>
@@ -322,6 +394,8 @@ export function TopBar({ rooms, pages }: TopBarProps) {
               </a>
             </Button>
           )}
+
+          <ThemeMenu />
         </div>
       </div>
 
@@ -340,6 +414,7 @@ export function TopBar({ rooms, pages }: TopBarProps) {
             <SidebarNav
               pages={pages}
               rooms={rooms}
+              layoutId="sidebar-mobile-active-pill"
               onNavigate={() => setMobileOpen(false)}
             />
           </div>

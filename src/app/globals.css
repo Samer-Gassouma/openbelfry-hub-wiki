@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:is(.dark *));
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -37,6 +39,7 @@
 }
 
 :root {
+  color-scheme: light;
   --radius: 0.625rem;
 
   /* Surfaces */
@@ -62,6 +65,7 @@
   --accent-foreground: #ffffff;
   --brand: #2563eb;
   --brand-foreground: #ffffff;
+  --brand-hover: #1d4ed8;
 
   /* Feedback */
   --destructive: #dc2626;
@@ -81,6 +85,68 @@
   --sidebar-accent-foreground: #111827;
   --sidebar-border: #e5e7eb;
   --sidebar-ring: #2563eb;
+
+  /* Prose and misc */
+  --selection: rgb(37 99 235 / 0.15);
+  --code-bg: #111827;
+  --code-border: #1f2937;
+  --code-foreground: #f9fafb;
+  --table-stripe: #fafafa;
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --background: #09090b;
+  --foreground: #fafafa;
+  --card: #111113;
+  --card-foreground: #fafafa;
+  --popover: #18181b;
+  --popover-foreground: #fafafa;
+
+  /* Primary ink */
+  --primary: #fafafa;
+  --primary-foreground: #09090b;
+
+  /* Neutral chrome */
+  --secondary: #18181b;
+  --secondary-foreground: #fafafa;
+  --muted: #18181b;
+  --muted-foreground: #a1a1aa;
+
+  /* Restrained accent */
+  --accent: #60a5fa;
+  --accent-foreground: #09090b;
+  --brand: #60a5fa;
+  --brand-foreground: #09090b;
+  --brand-hover: #93c5fd;
+
+  /* Feedback */
+  --destructive: #ef4444;
+  --destructive-foreground: #fafafa;
+
+  /* Lines and focus */
+  --border: #27272a;
+  --input: #27272a;
+  --ring: #60a5fa;
+
+  /* Sidebar */
+  --sidebar: #111113;
+  --sidebar-foreground: #fafafa;
+  --sidebar-primary: #fafafa;
+  --sidebar-primary-foreground: #09090b;
+  --sidebar-accent: #18181b;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: #27272a;
+  --sidebar-ring: #60a5fa;
+
+  /* Prose and misc */
+  --selection: rgb(96 165 250 / 0.28);
+  --code-bg: #18181b;
+  --code-border: #27272a;
+  --code-foreground: #f4f4f5;
+  --table-stripe: #111113;
 }
 
 @layer base {
@@ -106,8 +172,18 @@
     line-height: 1.5;
   }
 
+  body,
+  header,
+  aside,
+  .wiki-prose,
+  .wiki-prose * {
+    transition-property: background-color, border-color, color;
+    transition-duration: 180ms;
+    transition-timing-function: ease;
+  }
+
   ::selection {
-    background-color: rgb(37 99 235 / 0.15);
+    background-color: var(--selection);
     color: var(--foreground);
   }
 
@@ -204,7 +280,15 @@
 }
 
 .wiki-prose a:hover {
-  color: #1d4ed8;
+  color: var(--brand-hover);
+}
+
+.wiki-prose h2.group\/heading,
+.wiki-prose h3.group\/heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0;
 }
 
 .wiki-prose strong {
@@ -267,10 +351,10 @@
   margin: 1.25rem 0;
   padding: 1rem 1.125rem;
   overflow-x: auto;
-  border: 1px solid #1f2937;
+  border: 1px solid var(--code-border);
   border-radius: var(--radius);
-  background-color: #111827;
-  color: #f9fafb;
+  background-color: var(--code-bg);
+  color: var(--code-foreground);
   font-size: 0.875rem;
   line-height: 1.6;
 }
@@ -308,7 +392,7 @@
 }
 
 .wiki-prose tbody tr:nth-child(even) {
-  background-color: #fafafa;
+  background-color: var(--table-stripe);
 }
 
 .wiki-prose img {
@@ -323,6 +407,69 @@
   margin: 2rem 0;
   border: 0;
   border-top: 1px solid var(--border);
+}
+
+/* --------------------------------------------------------------------------
+   Dialog, sheet, and popover entrances
+   -------------------------------------------------------------------------- */
+
+[data-slot="dialog-overlay"],
+[data-slot="sheet-overlay"] {
+  animation: overlay-in 150ms ease-out;
+}
+
+[data-slot="dialog-content"] {
+  animation: dialog-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-slot="sheet-content"] {
+  animation: sheet-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-slot="dropdown-menu-content"],
+[data-slot="select-content"],
+[data-slot="dropdown-menu-sub-content"] {
+  animation: popover-in 150ms ease-out;
+}
+
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

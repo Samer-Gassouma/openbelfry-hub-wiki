@@ -1,6 +1,13 @@
+"use client";
+
+import { AnimatePresence, motion } from "framer-motion";
+import { Check, Hash } from "lucide-react";
+import { useState } from "react";
 import type { ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
+
+import { useToast } from "./Toast";
 
 interface MarkdownProps {
   source: string;
@@ -11,6 +18,88 @@ export interface TocHeading {
   id: string;
   text: string;
   level: number;
+}
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to the legacy path below.
+  }
+
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const copied = document.execCommand("copy");
+    document.body.removeChild(area);
+    return copied;
+  } catch {
+    return false;
+  }
+}
+
+function HeadingAnchor({ id }: { id: string }) {
+  const { toast } = useToast();
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopy() {
+    const url = `${window.location.origin}${window.location.pathname}#${id}`;
+    const copiedOk = await copyToClipboard(url);
+    if (!copiedOk) {
+      toast("Could not copy link", {
+        description: "Clipboard access was blocked.",
+        variant: "error",
+      });
+      return;
+    }
+    setCopied(true);
+    toast("Link copied", { description: `#${id}` });
+    window.setTimeout(() => setCopied(false), 1600);
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => void handleCopy()}
+      aria-label="Copy link to section"
+      title="Copy link to section"
+      className="heading-anchor ml-1.5 inline-flex size-5 shrink-0 translate-y-px items-center justify-center rounded align-middle text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none group-hover/heading:opacity-100"
+    >
+      <AnimatePresence mode="wait" initial={false}>
+        {copied ? (
+          <motion.span
+            key="check"
+            initial={{ opacity: 0, scale: 0.7, rotate: -12 }}
+            animate={{ opacity: 1, scale: 1, rotate: 0 }}
+            exit={{ opacity: 0, scale: 0.7 }}
+            transition={{ duration: 0.14, ease: "easeOut" }}
+            className="inline-flex text-emerald-500 dark:text-emerald-400"
+          >
+            <Check className="size-3.5" />
+          </motion.span>
+        ) : (
+          <motion.span
+            key="hash"
+            initial={{ opacity: 0, scale: 0.7 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.7 }}
+            transition={{ duration: 0.14, ease: "easeOut" }}
+            className="inline-flex"
+          >
+            <Hash className="size-3.5" />
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </button>
+  );
 }
 
 function isSafeHref(href: string): boolean {
@@ -192,8 +281,9 @@ export function Markdown({ source, className }: MarkdownProps) {
       if (level === 2 || level === 3) {
         const id = uniqueHeadingId(rawText, used);
         blocks.push(
-          <Tag key={`b-${key++}`} id={id}>
+          <Tag key={`b-${key++}`} id={id} className="group/heading">
             {content}
+            <HeadingAnchor id={id} />
           </Tag>,
         );
       } else {

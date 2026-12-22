@@ -181,3 +181,32 @@ Status: **complete** (`npm run typecheck`, `npm run build`, and `npm test` all e
 - `npm run typecheck` → `tsc --noEmit` exits 0.
 - `npm run build` → Next.js 15.5.31 production build exits 0.
 - `npm test` → 4 test files, 84 tests passing.
+
+## Pass C — Zero-flash dark mode & motion polish
+
+Status: **complete** (`npm run typecheck`, `npm test`, and `npm run build` all exit 0).
+
+### Dark mode (Light / Dark / System)
+
+- Added `framer-motion`.
+- `src/app/globals.css`: added `@custom-variant dark (&:is(.dark *));`; defined refined `.dark` shadcn variables (`--background: #09090b`, `--sidebar`/`--card: #111113`, `--popover`/`--muted: #18181b`, `--border`/`--input: #27272a`, `--foreground: #fafafa`, `--muted-foreground: #a1a1aa`, `--accent`/`--ring`: `#60a5fa` dark / `#2563eb` light) and prose tokens (`--brand-hover`, `--selection`, `--code-bg`/`--code-border`/`--code-foreground`, `--table-stripe`) so `.wiki-prose` headings, links, code blocks, tables, blockquotes, callouts, and rules stay sharp in both themes. Added smooth color transitions and dialog/popover entrance animations.
+- `src/app/layout.tsx`: `suppressHydrationWarning` on `<html>`; inline `<head>` script applies stored `hub-wiki-theme` (`light` | `dark` | `system`, default `system`) before paint; wrapped children in `ThemeProvider` (with Framer Motion `MotionConfig reducedMotion="user"`) and `ToastProvider`.
+- `src/components/ThemeProvider.tsx`: exports `ThemeProvider` and `useTheme()` (`theme`, `resolvedTheme`, `setTheme`); persists `hub-wiki-theme`, toggles `.dark`, and listens to `prefers-color-scheme` while set to System.
+- `src/components/TopBar.tsx`: added Sun/Moon/Monitor theme DropdownMenu beside the auth menu with animated icon crossfade/rotate.
+- Audited and replaced hardcoded light-only surfaces/text in `WikiShell`, `TopBar`, `SidebarNav`, `SearchModal`, `MainPageClient`, `WikiArticleClient`, `Markdown`, `WikiEditorClient`, `RoomsManagerClient`, `DashboardClient`, and `ui/*` with semantic tokens plus dark status-tone variants.
+
+### Animations & micro-interactions
+
+- `PageTransition.tsx` (used by `WikiShell.tsx`): fade + 6px rise keyed by pathname (180ms easeOut).
+- `SidebarNav.tsx`: animated height/opacity category expand/collapse, rotating chevrons, and shared `layoutId="sidebar-active-pill"` active indicator.
+- `WikiArticleClient.tsx`: 2px reading progress bar below the 56px TopBar using `useScroll` + `useSpring`; IntersectionObserver scroll-spy TOC with `layoutId="toc-active-indicator"`; animated Read | Edit | History tab pill (`layoutId="article-tab-pill"`).
+- `SearchModal.tsx`: scale/fade results entrance with subtle per-row stagger.
+- `Toast.tsx`: `ToastProvider` + `useToast` with animated bottom-right toasts auto-dismissing after 2.6s; wired into `WikiEditorClient` (upload, save/publish) and `RoomsManagerClient` (space save).
+- `Markdown.tsx`: hover-visible `#` heading anchor buttons that copy section URLs, animate to a Check icon, and toast “Link copied”.
+- Subtle hover background transitions on directory cards and table rows.
+
+### Verification
+
+- `npm run typecheck` → `tsc --noEmit` exits 0.
+- `npm test` → 4 test files, 84 tests passing.
+- `npm run build` → Next.js 15.5.31 production build exits 0.

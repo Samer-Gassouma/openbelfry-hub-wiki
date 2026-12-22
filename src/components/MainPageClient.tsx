@@ -62,9 +62,9 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
                     <Link
                       key={page.id}
                       href={`/wiki/${page.slug}`}
-                      className="group block bg-white p-4 transition-colors hover:bg-[#f8f9fa]"
+                      className="group block bg-card p-4 transition-colors duration-150 hover:bg-muted/60"
                     >
-                      <div className="text-sm font-medium text-foreground group-hover:text-brand">
+                      <div className="text-sm font-medium text-foreground transition-colors group-hover:text-brand">
                         {page.title}
                       </div>
                       <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
@@ -74,7 +74,7 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
                   ))}
                   {group.pages.length % 2 === 1 ? (
                     <div
-                      className="hidden bg-white sm:block"
+                      className="hidden bg-card sm:block"
                       aria-hidden="true"
                     />
                   ) : null}
@@ -95,7 +95,7 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
         <div className="mt-4 overflow-hidden rounded-lg border border-border">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-[#f8f9fa] text-left text-xs tracking-wide text-muted-foreground uppercase">
+              <thead className="bg-[var(--sidebar)] text-left text-xs tracking-wide text-muted-foreground uppercase">
                 <tr className="border-b border-border">
                   <th className="px-4 py-2.5 font-medium">Page</th>
                   <th className="px-4 py-2.5 font-medium">Space</th>
@@ -105,7 +105,10 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
               </thead>
               <tbody className="divide-y divide-border">
                 {recent.map((page) => (
-                  <tr key={page.id} className="transition-colors hover:bg-[#f8f9fa]">
+                  <tr
+                    key={page.id}
+                    className="transition-colors duration-150 hover:bg-muted/50"
+                  >
                     <td className="px-4 py-2.5">
                       <Link
                         href={`/wiki/${page.slug}`}

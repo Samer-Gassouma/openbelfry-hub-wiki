@@ -15,6 +15,7 @@ import {
 import type { HubRole } from "@/lib/types";
 
 import { Markdown } from "./Markdown";
+import { useToast } from "./Toast";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
 import { Input } from "./ui/input";
@@ -122,6 +123,7 @@ function SignInGate({ demoEnabled }: { demoEnabled: boolean }) {
 export function WikiEditorClient({ mode, rooms, page }: WikiEditorClientProps) {
   const router = useRouter();
   const { session, loading } = useHubSession();
+  const { toast } = useToast();
 
   const [title, setTitle] = useState(page?.title ?? "");
   const [summary, setSummary] = useState(page?.summary ?? "");
@@ -151,7 +153,7 @@ export function WikiEditorClient({ mode, rooms, page }: WikiEditorClientProps) {
   if (loading && !session) {
     return (
       <div className="mx-auto max-w-3xl">
-        <div className="rounded-lg border border-border bg-[#f8f9fa] p-6 text-center text-sm text-muted-foreground">
+        <div className="rounded-lg border border-border bg-[var(--sidebar)] p-6 text-center text-sm text-muted-foreground">
           Checking permissions…
         </div>
       </div>
@@ -202,6 +204,10 @@ export function WikiEditorClient({ mode, rooms, page }: WikiEditorClientProps) {
         return `${trimmed}${trimmed ? "\n\n" : ""}${snippet}\n`;
       });
       setBodyTab("write");
+      toast("Attachment uploaded", {
+        description: file.name,
+        variant: "success",
+      });
     } catch (caught) {
       setUploadError(
         caught instanceof Error ? caught.message : "Could not upload the file.",
@@ -257,6 +263,10 @@ export function WikiEditorClient({ mode, rooms, page }: WikiEditorClientProps) {
         return;
       }
       const savedSlug = data?.page?.slug || page?.slug;
+      toast(mode === "edit" ? "Changes saved" : "Page published", {
+        description: trimmedTitle,
+        variant: "success",
+      });
       if (savedSlug) {
         router.push(`/wiki/${savedSlug}`);
         router.refresh();
@@ -492,7 +502,7 @@ export function WikiEditorClient({ mode, rooms, page }: WikiEditorClientProps) {
               />
             </TabsContent>
             <TabsContent value="preview">
-              <div className="min-h-[360px] rounded-md border border-border bg-white p-4">
+              <div className="min-h-[360px] rounded-md border border-border bg-background p-4">
                 {body.trim() ? (
                   <Markdown source={body} />
                 ) : (

@@ -7,6 +7,7 @@ import { Loader2, Pencil, Plus } from "lucide-react";
 
 import type { Room, WikiPage } from "@/lib/db";
 
+import { useToast } from "./Toast";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import {
@@ -44,6 +45,7 @@ function sortRooms(rooms: Room[]): Room[] {
 export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientProps) {
   const router = useRouter();
   const { session } = useHubSession();
+  const { toast } = useToast();
   const canManage = Boolean(session?.canManageRooms);
 
   const [rooms, setRooms] = useState<Room[]>(() => sortRooms(initialRooms));
@@ -136,6 +138,10 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
         ),
       );
       setDialogOpen(false);
+      toast(editingRoom ? "Space updated" : "Space added", {
+        description: saved.name,
+        variant: "success",
+      });
       router.refresh();
     } catch {
       setError("Could not reach the server.");
@@ -171,7 +177,7 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-[#f8f9fa] text-left text-xs tracking-wide text-muted-foreground uppercase">
+              <thead className="bg-[var(--sidebar)] text-left text-xs tracking-wide text-muted-foreground uppercase">
                 <tr className="border-b border-border">
                   <th className="px-4 py-2.5 font-medium">Name</th>
                   <th className="px-4 py-2.5 font-medium">Floor</th>
@@ -189,7 +195,7 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
                 {rooms.map((room) => (
                   <tr
                     key={room.id}
-                    className="align-top transition-colors hover:bg-[#f8f9fa]"
+                    className="align-top transition-colors duration-150 hover:bg-muted/50"
                   >
                     <td className="px-4 py-3 font-medium whitespace-nowrap text-foreground">
                       {room.name}

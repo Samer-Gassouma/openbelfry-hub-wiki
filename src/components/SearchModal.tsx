@@ -1,5 +1,6 @@
 "use client";
 
+import { motion } from "framer-motion";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import type { KeyboardEvent } from "react";
@@ -181,11 +182,29 @@ export function SearchModal({ open, onOpenChange, rooms }: SearchModalProps) {
               No pages match “{query.trim()}”.
             </div>
           ) : (
-            <ul role="listbox" aria-label="Search results" className="space-y-0.5">
+            <motion.ul
+              initial={{ opacity: 0, y: 4, scale: 0.99 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.16, ease: "easeOut" }}
+              role="listbox"
+              aria-label="Search results"
+              className="space-y-0.5"
+            >
               {results.map((result, index) => {
                 const active = index === activeIndex;
                 return (
-                  <li key={result.id} role="option" aria-selected={active}>
+                  <motion.li
+                    key={result.id}
+                    role="option"
+                    aria-selected={active}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: 0.16,
+                      ease: "easeOut",
+                      delay: Math.min(index * 0.02, 0.12),
+                    }}
+                  >
                     <button
                       type="button"
                       onMouseEnter={() => setActiveIndex(index)}
@@ -212,24 +231,24 @@ export function SearchModal({ open, onOpenChange, rooms }: SearchModalProps) {
                         </div>
                       </div>
                     </button>
-                  </li>
+                  </motion.li>
                 );
               })}
-            </ul>
+            </motion.ul>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 border-t border-border bg-[#f8f9fa] px-3 py-2 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-3 border-t border-border bg-[var(--sidebar)] px-3 py-2 text-[11px] text-muted-foreground">
           <span>
-            <kbd className="rounded border border-border bg-white px-1">↑</kbd>{" "}
-            <kbd className="rounded border border-border bg-white px-1">↓</kbd> to
+            <kbd className="rounded border border-border bg-background px-1">↑</kbd>{" "}
+            <kbd className="rounded border border-border bg-background px-1">↓</kbd> to
             navigate
           </span>
           <span>
-            <kbd className="rounded border border-border bg-white px-1">↵</kbd> to open
+            <kbd className="rounded border border-border bg-background px-1">↵</kbd> to open
           </span>
           <span>
-            <kbd className="rounded border border-border bg-white px-1">Esc</kbd> to close
+            <kbd className="rounded border border-border bg-background px-1">Esc</kbd> to close
           </span>
         </div>
       </DialogContent>
