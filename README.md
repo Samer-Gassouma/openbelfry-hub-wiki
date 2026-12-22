@@ -90,6 +90,7 @@ npm run build && npm start
 | `DATA_DIR` | `/data` | SQLite DB and uploads directory. |
 | `QDRANT_URL` | `http://qdrant:6333` | Qdrant HTTP endpoint. |
 | `GEMINI_API_KEY` | empty | Enables Gemini embeddings and media analysis; empty uses local fallbacks. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model used for media analysis. |
 
 ## API routes
 
@@ -102,6 +103,7 @@ npm run build && npm start
 | `/api/wiki/related` | POST | Live related top-level posts with `thread` / `link` / `new` suggestion. |
 | `/api/media/analyze` | POST | Member+ multipart voice/video analysis into a structured draft + highlights. |
 | `/api/search` | GET | `?q=&category=&room_id=` Qdrant semantic search with SQLite fallback. |
+| `/api/admin/reindex` | POST | Admin; re-embeds and re-upserts every post into Qdrant. |
 | `/api/uploads`, `/api/uploads/[filename]` | POST, GET/HEAD | Member+ media uploads; range-capable streaming. |
 | `/api/belfry/export`, `/api/belfry/me` | GET | Belfry member data export / profile proxy. |
 

@@ -29,7 +29,7 @@ export const runtime = "nodejs";
 
 const MAX_ANALYZE_BYTES = 250 * 1024 * 1024;
 const INLINE_GEMINI_LIMIT_BYTES = 15 * 1024 * 1024;
-const GEMINI_MODEL = "gemini-2.5-flash";
+const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com";
 
 type MediaMode = "video" | "audio";

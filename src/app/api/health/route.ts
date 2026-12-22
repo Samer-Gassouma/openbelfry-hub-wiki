@@ -5,12 +5,28 @@ import {
   checkQdrantHealth,
   countWikiEntries,
   ensureQdrantCollections,
+  getEmbeddingModel,
+  listStoredEmbeddingModels,
+  reindexAllPagesInQdrant,
   syncAllPagesToQdrant,
 } from "@/lib/qdrant";
 
 export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "no-store" };
+
+interface HealthGlobals {
+  __openbelfryEmbeddingModelChecked?: boolean;
+}
+
+/** Runs the stored-embedding-model drift check at most once per process. */
+function hasCheckedEmbeddingModel(): boolean {
+  return Boolean((globalThis as unknown as HealthGlobals).__openbelfryEmbeddingModelChecked);
+}
+
+function markEmbeddingModelChecked(): void {
+  (globalThis as unknown as HealthGlobals).__openbelfryEmbeddingModelChecked = true;
+}
 
 /**
  * GET /api/health
@@ -45,6 +61,15 @@ export async function GET() {
       if (points === 0 || (sqlite.ok && points < sqlite.pages)) {
         synced = await syncAllPagesToQdrant();
         points = await countWikiEntries();
+      }
+      if (!hasCheckedEmbeddingModel()) {
+        const currentModel = getEmbeddingModel();
+        const storedModels = points > 0 ? await listStoredEmbeddingModels() : [];
+        if (storedModels.some((model) => model !== currentModel)) {
+          synced = (synced ?? 0) + (await reindexAllPagesInQdrant());
+          points = await countWikiEntries();
+        }
+        markEmbeddingModelChecked();
       }
     } catch (error) {
       qdrantError = error instanceof Error ? error.message : "qdrant error";

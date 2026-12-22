@@ -33,6 +33,7 @@ export interface QdrantPointPayload {
   entry_type: string;
   parent_slug: string | null;
   updated_at: string;
+  embeddingModel: string;
   [key: string]: unknown;
 }
 
@@ -196,16 +197,24 @@ async function geminiEmbedding(
  * falls back to a deterministic local hash embedding on missing/invalid keys.
  */
 export async function embedText(text: string): Promise<number[]> {
+  const { values } = await embedTextWithModel(text);
+  return values;
+}
+
+/** Embeds text and reports the model that actually produced the vector. */
+async function embedTextWithModel(
+  text: string,
+): Promise<{ values: number[]; model: EmbeddingModel }> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (apiKey) {
     const remote = await geminiEmbedding(text, apiKey);
     if (remote) {
       activeEmbeddingModel = remote.model;
-      return remote.values;
+      return { values: remote.values, model: remote.model };
     }
   }
   activeEmbeddingModel = "local";
-  return localEmbedding(text);
+  return { values: localEmbedding(text), model: "local" };
 }
 
 function pageToEmbeddingText(page: WikiPage): string {
@@ -226,7 +235,7 @@ function pageToEmbeddingText(page: WikiPage): string {
     .join("\n\n");
 }
 
-function pageToPayload(page: WikiPage): QdrantPointPayload {
+function pageToPayload(page: WikiPage, embeddingModel: EmbeddingModel): QdrantPointPayload {
   return {
     page_id: page.id,
     slug: page.slug,
@@ -240,6 +249,7 @@ function pageToPayload(page: WikiPage): QdrantPointPayload {
     entry_type: page.entryType,
     parent_slug: page.parentSlug,
     updated_at: page.updatedAt,
+    embeddingModel,
   };
 }
 
@@ -270,7 +280,7 @@ export async function ensureQdrantCollections(): Promise<void> {
 /** Upserts a single wiki page into the wiki_entries collection. */
 export async function upsertWikiPageInQdrant(page: WikiPage): Promise<void> {
   await ensureQdrantCollections();
-  const vector = await embedText(pageToEmbeddingText(page));
+  const { values: vector, model } = await embedTextWithModel(pageToEmbeddingText(page));
   const response = await qdrantFetch(`/collections/${WIKI_COLLECTION}/points?wait=true`, {
     method: "PUT",
     body: JSON.stringify({
@@ -278,7 +288,7 @@ export async function upsertWikiPageInQdrant(page: WikiPage): Promise<void> {
         {
           id: deterministicUuid(page.id),
           vector,
-          payload: pageToPayload(page),
+          payload: pageToPayload(page, model),
         },
       ],
     }),
@@ -291,16 +301,27 @@ export async function upsertWikiPageInQdrant(page: WikiPage): Promise<void> {
 
 /** Syncs every wiki page from SQLite into Qdrant. Returns the number synced. */
 export async function syncAllPagesToQdrant(): Promise<number> {
+  return reindexAllPagesInQdrant();
+}
+
+/**
+ * Re-embeds and re-upserts every wiki page from SQLite into Qdrant, recording
+ * the embedding model used per point. Returns the number of reindexed pages.
+ */
+export async function reindexAllPagesInQdrant(): Promise<number> {
   await ensureQdrantCollections();
   const pages = listWikiPages();
   if (pages.length === 0) return 0;
 
   const points = await Promise.all(
-    pages.map(async (page) => ({
-      id: deterministicUuid(page.id),
-      vector: await embedText(pageToEmbeddingText(page)),
-      payload: pageToPayload(page),
-    })),
+    pages.map(async (page) => {
+      const { values: vector, model } = await embedTextWithModel(pageToEmbeddingText(page));
+      return {
+        id: deterministicUuid(page.id),
+        vector,
+        payload: pageToPayload(page, model),
+      };
+    }),
   );
 
   const response = await qdrantFetch(`/collections/${WIKI_COLLECTION}/points?wait=true`, {
@@ -312,6 +333,43 @@ export async function syncAllPagesToQdrant(): Promise<number> {
     throw new Error(`Qdrant sync failed: HTTP ${response.status} ${body}`);
   }
   return points.length;
+}
+
+/**
+ * Lists the distinct `embeddingModel` payload values stored in wiki_entries.
+ * Points missing the field are represented as null.
+ */
+export async function listStoredEmbeddingModels(): Promise<Array<string | null>> {
+  const seen = new Set<string | null>();
+  let offset: string | number | null = null;
+  for (let guard = 0; guard < 100; guard += 1) {
+    const response = await qdrantFetch(`/collections/${WIKI_COLLECTION}/points/scroll`, {
+      method: "POST",
+      body: JSON.stringify({
+        limit: 256,
+        with_payload: ["embeddingModel"],
+        with_vector: false,
+        ...(offset !== null ? { offset } : {}),
+      }),
+    });
+    if (!response.ok) {
+      const body = await response.text().catch(() => "");
+      throw new Error(`Qdrant scroll failed: HTTP ${response.status} ${body}`);
+    }
+    const payload = (await response.json()) as {
+      result?: {
+        points?: Array<{ payload?: { embeddingModel?: unknown } }>;
+        next_page_offset?: string | number | null;
+      };
+    };
+    for (const point of payload.result?.points ?? []) {
+      const model = point.payload?.embeddingModel;
+      seen.add(typeof model === "string" && model.trim() ? model : null);
+    }
+    offset = payload.result?.next_page_offset ?? null;
+    if (offset === null) break;
+  }
+  return [...seen];
 }
 
 /** Returns the number of points currently stored in wiki_entries. */

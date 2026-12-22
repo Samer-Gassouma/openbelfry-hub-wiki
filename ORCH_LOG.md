@@ -282,3 +282,13 @@ Status: **complete** (`npm run typecheck`, `npm test`, and `npm run build` all e
 - `npm run typecheck` → `tsc --noEmit` exits 0.
 - `npm test` → 5 test files, 88 tests passing.
 - `npm run build` → Next.js 15.5.31 production build exits 0.
+
+## Pass 3 — Gemini model config, embeddingModel payloads & reindexing
+
+Status: **complete** (`npm run typecheck`, `npm test` 88/88, and `npm run build` all pass).
+
+- `docker-compose.yml`: `GEMINI_API_KEY: ${GEMINI_API_KEY:-}` and added `GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}` (Compose interpolates from `.env`).
+- `src/app/api/media/analyze/route.ts`: `GEMINI_MODEL` reads `process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite"` (`gemini-2.5-flash` is unavailable to new keys). Documented `GEMINI_MODEL` in `.env.example` and `README.md`.
+- `src/lib/qdrant.ts`: every Qdrant point payload now stores `embeddingModel` (the model actually used for that vector); added `reindexAllPagesInQdrant()` and `listStoredEmbeddingModels()`; `syncAllPagesToQdrant()` delegates to the reindex helper.
+- `src/app/api/health/route.ts`: once per process, compares stored payload `embeddingModel` values with `getEmbeddingModel()` and re-upserts all pages when they drift.
+- Added `POST /api/admin/reindex` (admin role required) returning `{ reindexed, embeddingModel }`.
