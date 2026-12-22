@@ -9,9 +9,11 @@ import { POST as chatPost } from "@/app/api/chat/route";
 import {
   buildFallbackChatResponse,
   buildGroundedSystemPrompt,
+  buildRetrievalQuery,
   parseAndValidateChatResponse,
   REFUSAL_MESSAGE,
   sanitizeHistory,
+  type ChatHistoryItem,
 } from "@/lib/chat-grounding";
 import { closeDb, type WikiPage } from "@/lib/db";
 import { getWebsiteKnowledgeText, WEBSITE_SOURCE } from "@/lib/website-knowledge";
@@ -137,6 +139,79 @@ describe("sanitizeHistory", () => {
       "user",
       "assistant",
     ]);
+  });
+});
+
+describe("buildRetrievalQuery", () => {
+  const followUpHistory: ChatHistoryItem[] = [
+    { role: "user", content: "Tell me about the Community Kitchen & Coffee Bar." },
+    {
+      role: "assistant",
+      content:
+        "The Community Kitchen & Coffee Bar is where members share espresso, tea, and cooking space.",
+    },
+  ];
+
+  it("returns a standalone long question unchanged even when history exists", () => {
+    const question =
+      "Can you explain how the shared espresso machine and the community kitchen coffee bar are normally operated day to day?";
+    expect(buildRetrievalQuery(question, followUpHistory)).toBe(question);
+  });
+
+  it("returns a short question unchanged when there is no history", () => {
+    expect(buildRetrievalQuery("Where is it held?", [])).toBe("Where is it held?");
+  });
+
+  it("enriches a pronoun-heavy follow-up with the recent user question and assistant snippet", () => {
+    const result = buildRetrievalQuery("Where is it held?", followUpHistory);
+    expect(result).toContain("Where is it held?");
+    expect(result).toContain("Tell me about the Community Kitchen & Coffee Bar.");
+    expect(result).toContain("The Community Kitchen & Coffee Bar is where members share");
+  });
+
+  it("enriches a short follow-up below 80 characters with history", () => {
+    const result = buildRetrievalQuery("What time is it?", [
+      { role: "user", content: "When is the Commons Hub event?" },
+      { role: "assistant", content: "It runs from 4 July to 5 September 2027." },
+    ]);
+    expect(result).toContain("What time is it?");
+    expect(result).toContain("When is the Commons Hub event?");
+    expect(result).toContain("It runs from 4 July to 5 September 2027.");
+  });
+
+  it("uses the most recent user and assistant turns from history", () => {
+    const history: ChatHistoryItem[] = [
+      { role: "user", content: "old question" },
+      { role: "assistant", content: "old answer" },
+      { role: "user", content: "newest question" },
+      { role: "assistant", content: "newest answer" },
+    ];
+    const result = buildRetrievalQuery("Tell me more about that", history);
+    expect(result).toContain("Tell me more about that");
+    expect(result).toContain("newest question");
+    expect(result).toContain("newest answer");
+    expect(result).not.toContain("old question");
+    expect(result).not.toContain("old answer");
+  });
+
+  it("caps the assistant snippet and handles missing assistant turns", () => {
+    const longAnswer = "a".repeat(400);
+    const capped = buildRetrievalQuery("What about them?", [
+      { role: "user", content: "Long topic question" },
+      { role: "assistant", content: longAnswer },
+    ]);
+    expect(capped).toContain("Long topic question");
+    expect(capped).toContain(`${"a".repeat(200)}...`);
+    expect(capped).not.toContain("a".repeat(201));
+
+    const userOnly = buildRetrievalQuery("Where is it?", [
+      { role: "user", content: "Valley of the Commons location" },
+    ]);
+    expect(userOnly).toBe("Where is it? Valley of the Commons location");
+  });
+
+  it("returns an empty string for an empty question", () => {
+    expect(buildRetrievalQuery("   ", followUpHistory)).toBe("");
   });
 });
 

@@ -375,3 +375,27 @@ Status: **complete** (`npm run typecheck`, `npm run lint`, `npm test` 129/129 ac
 - `src/app/api/health/route.ts`: added `sttPrimary: 'groq' | 'whisper-local'` based on `GROQ_API_KEY`.
 - `tests/voice-api.test.ts`: added tests for the Groq primary path and automatic local-whisper fallback on 429/500.
 - `npm run typecheck` → exits 0; `npm run lint` → exits 0; `npm test` → exits 0; `npm run build` → exits 0.
+
+## Pass 9 — Rock-Solid Audible TTS, Live Call Transcript & Persisted Multi-Turn Chat
+
+Status: **complete** (`npm run typecheck`, `npm run lint`, `npm test` 139/139 across 7 files, and `npm run build` all exit 0). Docker rebuild, live E2E verification, and git commit left to the orchestrator.
+
+### Audible TTS playback (Web Audio decodeAudioData)
+
+- `src/components/WikiChatWidget.tsx`: replaced the fragile `<audio>` + `createMediaElementSource` path (which stayed silent when the AudioContext was suspended) with Web Audio `decodeAudioData` playback: `POST /api/voice/tts` → `arrayBuffer()` → `ensureAudioContext()` / `resume()` → `decodeAudioData(arrayBuffer.slice(0))` → `AudioBufferSourceNode` → `AnalyserNode` → `ctx.destination` → `source.start(0)`. A `requestAnimationFrame` RMS loop reads `getByteTimeDomainData` and drives `audioLevel` (0..1) for exact lip-sync; `source.onended` and cleanup stop/disconnect nodes and reset `audioLevel` / `speakingId`.
+- Added a single shared `audioCtxRef` with synchronous `unlockAudio()` called at the top of every user gesture handler: opening the chat/Call Mode, Mic start & stop, form submit / Send / Enter, starter question chips, per-message speaker buttons, Speak replies toggle, Unmute, and Switch to Text.
+- `ttsEnabled` now defaults to `true`; Call Mode always speaks replies unless explicitly muted; per-message speaker clicks always play that answer. If AudioContext/decode fails, playback falls back to `new Audio(URL.createObjectURL(new Blob(..., { type: 'audio/wav' }))).play()` without `createMediaElementSource`. TTS failures or autoplay blocks surface a visible inline status/error banner in both Text Chat and Call Mode.
+- Added `data-avatar-state` attributes on the floating widget, chat dialog, and Call Mode overlay for E2E speaking-state observation.
+
+### Live Call Mode transcript & instant user feedback
+
+- `src/components/WikiChatWidget.tsx`: voice flow now shows a subtle `Didn't catch that — tap mic and try again` status note for empty/inaudible STT, and appends the user's transcribed message immediately after `/api/voice/stt` returns (before `/api/chat` finishes) so Call Mode shows the user's words while the Guide is thinking.
+- `src/components/CallModeOverlay.tsx`: replaced the single-turn caption box with a compact scrollable live transcript card (`max-h-[210px] sm:max-h-[240px] overflow-y-auto`) showing recent YOU / GUIDE turns, Grounded / Not in wiki badges, and clickable wiki + valleyofthecommons.com citation chips with no stray underlines; auto-scrolls smoothly to the newest turn/loading state; renders a crisp `Guide is thinking...` indicator beneath the latest user message; keeps notice and error banners visible.
+
+### Persisted conversation memory & follow-up retrieval
+
+- `src/components/WikiChatWidget.tsx`: persists the shared Text Chat / Call Mode messages array in `localStorage` under `votc_wiki_chat_v1` (capped at the last 50 messages); hydrates safely on mount inside an effect with shape validation (SSR-safe, tolerates corrupted storage); only writes after hydration so mount never wipes stored messages; Reset clears React state, removes the storage key, and stops playback.
+- `src/lib/chat-grounding.ts`: exported `buildRetrievalQuery(question, history)` — standalone questions pass through unchanged, while short (<80 chars) or pronoun-heavy follow-ups (`it/that/they/there/this/those/…`) append the most recent user question and a 200-char snippet of the last assistant answer.
+- `src/app/api/chat/route.ts`: retrieval (`findRelatedPages` + `findKeywordMatchedPages`) and the keyword fallback now use `buildRetrievalQuery(question, sanitizedHistory)`, while Gemini still receives the sanitized history + current question for strictly grounded multi-turn answers.
+- `tests/chat-grounding.test.ts`: added 7 `buildRetrievalQuery` tests (standalone long query unchanged, no-history short query, pronoun follow-up, short follow-up enrichment, most-recent turn selection, 200-char assistant cap + user-only history, empty question).
+- `npm run typecheck` → exits 0; `npm run lint` → exits 0; `npm test` → 7 test files, 139 tests passing; `npm run build` → exits 0.

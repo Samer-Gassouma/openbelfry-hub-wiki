@@ -4,6 +4,7 @@ import { errorJson, getRequestAuth, NO_STORE, readJsonObject } from "@/lib/api-h
 import {
   buildFallbackChatResponse,
   buildGroundedSystemPrompt,
+  buildRetrievalQuery,
   findKeywordMatchedPages,
   parseAndValidateChatResponse,
   sanitizeHistory,
@@ -279,13 +280,16 @@ export async function POST(request: NextRequest) {
   const accessiblePages = listWikiPages({ status: "published" }).filter((page) =>
     canAccessRole(auth.role, page.requiredRole),
   );
-  const retrievedPages = await retrievePages(question, accessiblePages);
+  // Enrich retrieval for short/pronoun follow-ups using sanitized history,
+  // while the answer itself stays strictly grounded in retrieved pages.
+  const retrievalQuery = buildRetrievalQuery(question, history);
+  const retrievedPages = await retrievePages(retrievalQuery, accessiblePages);
   const websiteText = getWebsiteKnowledgeText();
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     return NextResponse.json(
-      fallbackBody(question, websiteText, accessiblePages, transcript),
+      fallbackBody(retrievalQuery, websiteText, accessiblePages, transcript),
       { status: 200, headers: NO_STORE },
     );
   }
@@ -300,7 +304,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(body, { status: 200, headers: NO_STORE });
   } catch {
     return NextResponse.json(
-      fallbackBody(question, websiteText, accessiblePages, transcript),
+      fallbackBody(retrievalQuery, websiteText, accessiblePages, transcript),
       { status: 200, headers: NO_STORE },
     );
   }

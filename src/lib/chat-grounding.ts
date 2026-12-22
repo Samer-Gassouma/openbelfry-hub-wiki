@@ -62,6 +62,51 @@ export function sanitizeHistory(raw: unknown): ChatHistoryItem[] {
   return cleaned.slice(-MAX_HISTORY_TURNS);
 }
 
+const RETRIEVAL_QUERY_SHORT_LENGTH = 80;
+const FOLLOW_UP_PRONOUN_PATTERN =
+  /\b(?:it|its|that|they|them|their|there|this|those|these)\b/i;
+const RETRIEVAL_ASSISTANT_SNIPPET_CHARS = 200;
+
+/**
+ * Builds the query used for Qdrant/keyword page retrieval. Standalone questions
+ * are returned as-is; short or pronoun-heavy follow-ups ("Where is it held?")
+ * are enriched with the most recent user question and a short snippet of the
+ * last assistant answer from the history so retrieval finds the right pages.
+ */
+export function buildRetrievalQuery(question: string, history: ChatHistoryItem[]): string {
+  const trimmed = question.trim();
+  if (!trimmed) return "";
+  const needsContext =
+    trimmed.length < RETRIEVAL_QUERY_SHORT_LENGTH ||
+    FOLLOW_UP_PRONOUN_PATTERN.test(trimmed);
+  if (!needsContext) return trimmed;
+  if (!Array.isArray(history) || history.length === 0) return trimmed;
+
+  let lastUserQuestion = "";
+  let lastAssistantAnswer = "";
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const item = history[index];
+    if (!item || typeof item !== "object" || typeof item.content !== "string") continue;
+    const content = item.content.trim();
+    if (!content) continue;
+    if (!lastUserQuestion && item.role === "user") lastUserQuestion = content;
+    if (!lastAssistantAnswer && item.role === "assistant") lastAssistantAnswer = content;
+    if (lastUserQuestion && lastAssistantAnswer) break;
+  }
+
+  if (!lastUserQuestion && !lastAssistantAnswer) return trimmed;
+  const parts: string[] = [trimmed];
+  if (lastUserQuestion) parts.push(lastUserQuestion);
+  if (lastAssistantAnswer) {
+    const snippet =
+      lastAssistantAnswer.length > RETRIEVAL_ASSISTANT_SNIPPET_CHARS
+        ? `${lastAssistantAnswer.slice(0, RETRIEVAL_ASSISTANT_SNIPPET_CHARS).trim()}...`
+        : lastAssistantAnswer;
+    parts.push(snippet);
+  }
+  return parts.join(" ");
+}
+
 /* --------------------------------------------------------------------------
    Prompt construction
    -------------------------------------------------------------------------- */

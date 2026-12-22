@@ -29,6 +29,9 @@ const STARTER_QUESTIONS = [
 ];
 
 const RECORDER_MIME_CANDIDATES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
+const STORAGE_KEY = "votc_wiki_chat_v1";
+const MAX_STORED_MESSAGES = 50;
+const STT_EMPTY_NOTE = "Didn't catch that — tap mic and try again";
 
 interface ChatMessage {
   id: string;
@@ -57,6 +60,60 @@ function historyFromMessages(messages: ChatMessage[]): ChatHistoryItem[] {
     .filter((message) => message.content.trim().length > 0)
     .slice(-8)
     .map((message) => ({ role: message.role, content: message.content }));
+}
+
+function isStoredSource(value: unknown): value is ChatSource {
+  if (value === null || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  if (typeof record.title !== "string" || typeof record.url !== "string") return false;
+  if (record.kind !== "wiki" && record.kind !== "website") return false;
+  if (record.slug !== undefined && typeof record.slug !== "string") return false;
+  return true;
+}
+
+function isStoredMessage(value: unknown): value is ChatMessage {
+  if (value === null || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  if (typeof record.id !== "string" || !record.id) return false;
+  if (record.role !== "user" && record.role !== "assistant") return false;
+  if (typeof record.content !== "string") return false;
+  if (record.grounded !== undefined && typeof record.grounded !== "boolean") return false;
+  if (record.transcript !== undefined && typeof record.transcript !== "string") return false;
+  if (record.sources !== undefined) {
+    if (!Array.isArray(record.sources) || !record.sources.every(isStoredSource)) return false;
+  }
+  return true;
+}
+
+function parseStoredMessages(raw: string | null): ChatMessage[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid: ChatMessage[] = [];
+    for (const item of parsed) {
+      if (!isStoredMessage(item)) continue;
+      const message: ChatMessage = {
+        id: item.id,
+        role: item.role,
+        content: item.content,
+      };
+      if (item.grounded !== undefined) message.grounded = item.grounded;
+      if (item.transcript !== undefined) message.transcript = item.transcript;
+      if (item.sources !== undefined) {
+        message.sources = item.sources.map((source) => ({
+          title: source.title,
+          url: source.url,
+          kind: source.kind,
+          ...(source.slug !== undefined ? { slug: source.slug } : {}),
+        }));
+      }
+      valid.push(message);
+    }
+    return valid.slice(-MAX_STORED_MESSAGES);
+  } catch {
+    return [];
+  }
 }
 
 function extensionForMime(mimeType: string): string {
@@ -100,18 +157,19 @@ function pickRecorderMimeType(): string | undefined {
 
 /**
  * Floating grounded English text + voice chat widget with realistic 3D Guide
- * Avatar, backend Faster-Whisper STT / Piper TTS, Web Audio lip-sync, and a
- * full-screen Call Mode.
+ * Avatar, backend Faster-Whisper STT / Piper TTS, Web Audio lip-sync, persisted
+ * conversation memory, and a full-screen Call Mode.
  */
 export function WikiChatWidget() {
   const [open, setOpen] = useState(false);
   const [callMode, setCallMode] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [hydrated, setHydrated] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
-  const [ttsEnabled, setTtsEnabled] = useState(false);
+  const [ttsEnabled, setTtsEnabled] = useState(true);
   const [muted, setMuted] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [listeningMode, setListeningMode] = useState<"idle" | "recording">("idle");
@@ -119,7 +177,7 @@ export function WikiChatWidget() {
   const [audioLevel, setAudioLevel] = useState(0);
 
   const messagesRef = useRef<ChatMessage[]>([]);
-  const ttsEnabledRef = useRef(false);
+  const ttsEnabledRef = useRef(true);
   const mutedRef = useRef(false);
   const callModeRef = useRef(false);
   const loadingRef = useRef(false);
@@ -130,7 +188,7 @@ export function WikiChatWidget() {
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const playbackAnalyserRef = useRef<AnalyserNode | null>(null);
-  const playbackSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const playbackSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const ttsUrlRef = useRef<string | null>(null);
   const playbackRafRef = useRef<number | null>(null);
@@ -148,6 +206,38 @@ export function WikiChatWidget() {
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
+
+  // Hydrate persisted conversation once on mount (client-only, SSR-safe).
+  useEffect(() => {
+    let stored: ChatMessage[] = [];
+    try {
+      stored = parseStoredMessages(window.localStorage.getItem(STORAGE_KEY));
+    } catch {
+      stored = [];
+    }
+    if (stored.length > 0) {
+      messagesRef.current = stored;
+      setMessages(stored);
+    }
+    setHydrated(true);
+  }, []);
+
+  // Persist changes only after hydration so mount never wipes stored messages.
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      if (messages.length === 0) {
+        window.localStorage.removeItem(STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify(messages.slice(-MAX_STORED_MESSAGES)),
+        );
+      }
+    } catch {
+      // Ignore unavailable storage / quota errors.
+    }
+  }, [messages, hydrated]);
 
   useEffect(() => {
     ttsEnabledRef.current = ttsEnabled;
@@ -190,7 +280,7 @@ export function WikiChatWidget() {
       speechGenerationRef.current += 1;
       abortControllerRef.current?.abort();
       sttAbortRef.current?.abort();
-      springPlaybackCleanup();
+      stopPlaybackNodes();
       if (micRafRef.current !== null) {
         cancelAnimationFrame(micRafRef.current);
         micRafRef.current = null;
@@ -224,12 +314,42 @@ export function WikiChatWidget() {
     };
   }, []);
 
-  function springPlaybackCleanup() {
+  function appendMessage(message: ChatMessage) {
+    const next = [...messagesRef.current, message];
+    messagesRef.current = next;
+    setMessages(next);
+  }
+
+  /** Stops the current Web Audio source or fallback element and resets audio nodes. */
+  function stopPlaybackNodes() {
     if (playbackRafRef.current !== null) {
       cancelAnimationFrame(playbackRafRef.current);
       playbackRafRef.current = null;
     }
+    const source = playbackSourceRef.current;
+    playbackSourceRef.current = null;
+    if (source) {
+      source.onended = null;
+      try {
+        source.stop();
+      } catch {
+        // Ignore stop errors (already ended or never started).
+      }
+      try {
+        source.disconnect();
+      } catch {
+        // Ignore disconnect errors.
+      }
+    }
+    if (playbackAnalyserRef.current) {
+      try {
+        playbackAnalyserRef.current.disconnect();
+      } catch {
+        // Ignore disconnect errors.
+      }
+    }
     const audio = audioElRef.current;
+    audioElRef.current = null;
     if (audio) {
       audio.onended = null;
       audio.onerror = null;
@@ -238,15 +358,6 @@ export function WikiChatWidget() {
       } catch {
         // Ignore pause errors.
       }
-      audioElRef.current = null;
-    }
-    if (playbackSourceRef.current) {
-      try {
-        playbackSourceRef.current.disconnect();
-      } catch {
-        // Ignore disconnect errors.
-      }
-      playbackSourceRef.current = null;
     }
     if (ttsUrlRef.current) {
       URL.revokeObjectURL(ttsUrlRef.current);
@@ -277,12 +388,23 @@ export function WikiChatWidget() {
     }
   }
 
+  /**
+   * Must be called SYNCHRONOUSLY at the top of user gesture handlers so Chrome
+   * grants the autoplay gesture token to the shared AudioContext.
+   */
+  function unlockAudio(): AudioContext | null {
+    const ctx = ensureAudioContext();
+    if (ctx && ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+    return ctx;
+  }
+
   function ensurePlaybackAnalyser(ctx: AudioContext): AnalyserNode {
     if (!playbackAnalyserRef.current) {
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
       analyser.smoothingTimeConstant = 0.45;
-      analyser.connect(ctx.destination);
       playbackAnalyserRef.current = analyser;
     }
     return playbackAnalyserRef.current;
@@ -290,10 +412,62 @@ export function WikiChatWidget() {
 
   function stopSpeaking() {
     speechGenerationRef.current += 1;
-    springPlaybackCleanup();
+    stopPlaybackNodes();
     updateSpeakingId(null);
     if (listeningModeRef.current !== "recording") {
       setAudioLevel(0);
+    }
+  }
+
+  /** Fallback playback without createMediaElementSource (never mutes on suspend). */
+  async function playAudioElementFallback(
+    arrayBuffer: ArrayBuffer,
+    generation: number,
+  ): Promise<void> {
+    const url = URL.createObjectURL(new Blob([arrayBuffer], { type: "audio/wav" }));
+    ttsUrlRef.current = url;
+    const element = new Audio(url);
+    element.preload = "auto";
+    audioElRef.current = element;
+
+    const cleanup = () => {
+      if (audioElRef.current === element) audioElRef.current = null;
+      if (ttsUrlRef.current === url) {
+        URL.revokeObjectURL(url);
+        ttsUrlRef.current = null;
+      }
+    };
+    const finish = () => {
+      cleanup();
+      if (speechGenerationRef.current === generation) {
+        updateSpeakingId(null);
+        if (listeningModeRef.current !== "recording") setAudioLevel(0);
+      }
+    };
+
+    element.onended = finish;
+    element.onerror = () => {
+      cleanup();
+      if (speechGenerationRef.current === generation) {
+        setVoiceNotice("Spoken audio could not be played. Please try again.");
+        updateSpeakingId(null);
+        if (listeningModeRef.current !== "recording") setAudioLevel(0);
+      }
+    };
+
+    try {
+      await element.play();
+    } catch (caught) {
+      if (speechGenerationRef.current !== generation) return;
+      cleanup();
+      const name = caught instanceof Error ? caught.name : "";
+      setVoiceNotice(
+        name === "NotAllowedError"
+          ? "Sound was blocked by your browser. Tap once on the page, then tap the speaker icon to hear this answer."
+          : "Spoken audio is unavailable right now. Please try again.",
+      );
+      updateSpeakingId(null);
+      if (listeningModeRef.current !== "recording") setAudioLevel(0);
     }
   }
 
@@ -319,101 +493,63 @@ export function WikiChatWidget() {
       });
       if (speechGenerationRef.current !== generation) return;
       if (!response.ok) throw new Error(`tts_http_${response.status}`);
-      const blob = await response.blob();
+      const arrayBuffer = await response.arrayBuffer();
       if (speechGenerationRef.current !== generation) return;
-      if (blob.size === 0) throw new Error("tts_empty_audio");
+      if (arrayBuffer.byteLength === 0) throw new Error("tts_empty_audio");
 
       const ctx = ensureAudioContext();
-      if (!ctx) throw new Error("audio_context_unavailable");
-      try {
-        if (ctx.state === "suspended") await ctx.resume();
-      } catch {
-        // Playback below will surface an autoplay error if still suspended.
+      if (ctx) {
+        try {
+          if (ctx.state === "suspended") await ctx.resume();
+        } catch {
+          // If resume fails, fall back to the HTMLAudioElement path below.
+        }
       }
       if (speechGenerationRef.current !== generation) return;
 
-      const url = URL.createObjectURL(blob);
-      ttsUrlRef.current = url;
-      const element = new Audio(url);
-      element.preload = "auto";
-      audioElRef.current = element;
+      if (ctx && ctx.state === "running" && typeof ctx.decodeAudioData === "function") {
+        try {
+          const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+          if (speechGenerationRef.current !== generation) return;
+          const analyser = ensurePlaybackAnalyser(ctx);
+          const source = ctx.createBufferSource();
+          source.buffer = audioBuffer;
+          source.connect(analyser);
+          analyser.connect(ctx.destination);
+          playbackSourceRef.current = source;
 
-      const analyser = ensurePlaybackAnalyser(ctx);
-      try {
-        playbackSourceRef.current?.disconnect();
-      } catch {
-        // Ignore stale source disconnect errors.
+          source.onended = () => {
+            if (playbackSourceRef.current !== source) return;
+            stopPlaybackNodes();
+            if (speechGenerationRef.current === generation) {
+              updateSpeakingId(null);
+              if (listeningModeRef.current !== "recording") setAudioLevel(0);
+            }
+          };
+
+          let lastUpdate = 0;
+          const loop = (now: number) => {
+            if (speechGenerationRef.current !== generation) return;
+            if (now - lastUpdate >= 40) {
+              lastUpdate = now;
+              setAudioLevel(readRmsLevel(analyser));
+            }
+            playbackRafRef.current = requestAnimationFrame(loop);
+          };
+          playbackRafRef.current = requestAnimationFrame(loop);
+
+          source.start(0);
+          return;
+        } catch {
+          stopPlaybackNodes();
+          if (speechGenerationRef.current !== generation) return;
+        }
       }
-      const source = ctx.createMediaElementSource(element);
-      playbackSourceRef.current = source;
-      source.connect(analyser);
 
-      const cleanupElement = () => {
-        if (playbackRafRef.current !== null) {
-          cancelAnimationFrame(playbackRafRef.current);
-          playbackRafRef.current = null;
-        }
-        if (ttsUrlRef.current === url) {
-          URL.revokeObjectURL(url);
-          ttsUrlRef.current = null;
-        }
-        if (audioElRef.current === element) {
-          audioElRef.current = null;
-        }
-        if (playbackSourceRef.current === source) {
-          try {
-            source.disconnect();
-          } catch {
-            // Ignore disconnect errors.
-          }
-          playbackSourceRef.current = null;
-        }
-      };
-
-      element.onended = () => {
-        cleanupElement();
-        if (speechGenerationRef.current === generation) {
-          updateSpeakingId(null);
-          if (listeningModeRef.current !== "recording") setAudioLevel(0);
-        }
-      };
-      element.onerror = () => {
-        cleanupElement();
-        if (speechGenerationRef.current === generation) {
-          setVoiceNotice("Spoken audio could not be played.");
-          updateSpeakingId(null);
-          if (listeningModeRef.current !== "recording") setAudioLevel(0);
-        }
-      };
-
-      let lastUpdate = 0;
-      const loop = (now: number) => {
-        if (speechGenerationRef.current !== generation) return;
-        if (now - lastUpdate >= 50) {
-          lastUpdate = now;
-          setAudioLevel(readRmsLevel(analyser));
-        }
-        playbackRafRef.current = requestAnimationFrame(loop);
-      };
-      playbackRafRef.current = requestAnimationFrame(loop);
-
-      try {
-        await element.play();
-      } catch (caught) {
-        if (speechGenerationRef.current !== generation) return;
-        cleanupElement();
-        const name = caught instanceof Error ? caught.name : "";
-        setVoiceNotice(
-          name === "NotAllowedError"
-            ? "Sound was blocked by your browser. Tap once on the page, then try again."
-            : "Spoken audio is unavailable right now. Please try again.",
-        );
-        updateSpeakingId(null);
-        if (listeningModeRef.current !== "recording") setAudioLevel(0);
-      }
+      await playAudioElementFallback(arrayBuffer, generation);
     } catch {
       if (speechGenerationRef.current !== generation) return;
-      springPlaybackCleanup();
+      stopPlaybackNodes();
       setVoiceNotice("Spoken audio is unavailable right now. Please try again.");
       updateSpeakingId(null);
       if (listeningModeRef.current !== "recording") setAudioLevel(0);
@@ -567,6 +703,7 @@ export function WikiChatWidget() {
   }
 
   function toggleListening() {
+    unlockAudio();
     if (listeningModeRef.current !== "idle") {
       stopRecording();
       return;
@@ -608,7 +745,8 @@ export function WikiChatWidget() {
       }
       transcript = data.text.trim();
       if (!transcript) {
-        throw new Error("I couldn't hear a question. Please tap the mic and try again.");
+        setVoiceNotice(STT_EMPTY_NOTE);
+        return;
       }
     } catch (caught) {
       if (!controller.signal.aborted) {
@@ -628,6 +766,8 @@ export function WikiChatWidget() {
     }
 
     if (controller.signal.aborted) return;
+    // Append the user's message and start /api/chat immediately so Call Mode
+    // shows YOU: "<transcript>" + "Guide is thinking..." while the answer loads.
     await submitQuestion(transcript);
   }
 
@@ -639,7 +779,7 @@ export function WikiChatWidget() {
     setVoiceNotice(null);
     const history = historyFromMessages(messagesRef.current);
     const userMessage: ChatMessage = { id: newId(), role: "user", content: question };
-    setMessages((previous) => [...previous, userMessage]);
+    appendMessage(userMessage);
     setInput("");
     loadingRef.current = true;
     setLoading(true);
@@ -671,7 +811,7 @@ export function WikiChatWidget() {
         grounded: data.grounded === true,
         sources: Array.isArray(data.sources) ? data.sources : [],
       };
-      setMessages((previous) => [...previous, assistantMessage]);
+      appendMessage(assistantMessage);
       const shouldSpeak = callModeRef.current ? !mutedRef.current : ttsEnabledRef.current;
       if (shouldSpeak) {
         void speak(data.answer, assistantId);
@@ -693,31 +833,29 @@ export function WikiChatWidget() {
   }
 
   function toggleTts() {
-    const next = !ttsEnabled;
+    unlockAudio();
+    const next = !ttsEnabledRef.current;
     ttsEnabledRef.current = next;
     setTtsEnabled(next);
     if (!next) stopSpeaking();
   }
 
   function toggleMute() {
-    const next = !muted;
+    unlockAudio();
+    const next = !mutedRef.current;
     mutedRef.current = next;
     setMuted(next);
     if (next) stopSpeaking();
   }
 
   function startCall() {
+    unlockAudio();
     setError(null);
     setVoiceNotice(null);
     stopSpeaking();
     if (listeningModeRef.current !== "idle") cancelRecording();
     callModeRef.current = true;
     setCallMode(true);
-    // Prime the AudioContext on this user gesture so later TTS can play.
-    const ctx = ensureAudioContext();
-    if (ctx && ctx.state === "suspended") {
-      void ctx.resume().catch(() => {});
-    }
   }
 
   function endCall() {
@@ -729,6 +867,7 @@ export function WikiChatWidget() {
   }
 
   function switchToText() {
+    unlockAudio();
     stopSpeaking();
     if (listeningModeRef.current !== "idle") cancelRecording();
     callModeRef.current = false;
@@ -744,11 +883,16 @@ export function WikiChatWidget() {
     sttAbortRef.current = null;
     stopSpeaking();
     if (listeningModeRef.current !== "idle") cancelRecording();
-    setMessages([]);
     messagesRef.current = [];
+    setMessages([]);
     setInput("");
     setError(null);
     setVoiceNotice(null);
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore unavailable storage.
+    }
     loadingRef.current = false;
     setLoading(false);
   }
@@ -799,10 +943,16 @@ export function WikiChatWidget() {
 
   if (!open) {
     return (
-      <div className="fixed bottom-5 right-5 z-40 flex items-center gap-2">
+      <div
+        data-avatar-state={avatarState}
+        className="fixed bottom-5 right-5 z-40 flex items-center gap-2"
+      >
         <button
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            unlockAudio();
+            setOpen(true);
+          }}
           aria-label="Open Ask the Wiki chat"
           className="inline-flex h-10 items-center gap-2 rounded-full border border-primary/30 bg-primary pl-1.5 pr-4 text-sm font-semibold text-primary-foreground no-underline shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:bg-brand-hover hover:shadow-xl focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 dark:border-sage/40"
         >
@@ -827,6 +977,7 @@ export function WikiChatWidget() {
     <div
       role="dialog"
       aria-label="Ask Valley of the Commons"
+      data-avatar-state={avatarState}
       className="fixed bottom-5 right-5 z-40 flex h-[560px] max-h-[calc(100vh-5rem)] w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl sm:w-[410px]"
     >
       {/* Compact avatar portrait header */}
@@ -918,7 +1069,10 @@ export function WikiChatWidget() {
                 <button
                   key={question}
                   type="button"
-                  onClick={() => void submitQuestion(question)}
+                  onClick={() => {
+                    unlockAudio();
+                    void submitQuestion(question);
+                  }}
                   className="rounded-xl border border-border bg-background/70 px-3 py-2 text-left text-xs text-foreground transition-colors hover:border-primary/40 hover:bg-secondary"
                 >
                   {question}
@@ -957,7 +1111,10 @@ export function WikiChatWidget() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => void speak(message.content, message.id)}
+                    onClick={() => {
+                      unlockAudio();
+                      void speak(message.content, message.id);
+                    }}
                     aria-label={
                       speakingId === message.id
                         ? "Stop reading answer aloud"
@@ -1062,6 +1219,7 @@ export function WikiChatWidget() {
         <form
           onSubmit={(event) => {
             event.preventDefault();
+            unlockAudio();
             void submitQuestion(input);
           }}
           className="flex items-center gap-1.5"
@@ -1072,6 +1230,7 @@ export function WikiChatWidget() {
             onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
+                unlockAudio();
                 void submitQuestion(input);
               }
             }}

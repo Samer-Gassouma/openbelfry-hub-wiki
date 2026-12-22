@@ -70,8 +70,9 @@ function statusTextFor(state: GuideAvatarState): string {
 
 /**
  * Full-screen call experience: centered 3D guide avatar with live reactive
- * sound waves and equalizer bars, live captions with grounded citations, and
- * call controls. Styled for Valley of the Commons light & dark themes.
+ * sound waves and equalizer bars, a compact scrollable live transcript with
+ * grounded citations, and call controls. Styled for Valley of the Commons
+ * light & dark themes.
  */
 export function CallModeOverlay({
   avatarState,
@@ -90,6 +91,7 @@ export function CallModeOverlay({
   const [seconds, setSeconds] = useState(0);
   const endCallRef = useRef(onEndCall);
   endCallRef.current = onEndCall;
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
 
   // Live call duration timer.
   useEffect(() => {
@@ -120,15 +122,16 @@ export function CallModeOverlay({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  let latestUser: CallModeMessage | undefined;
-  let latestAssistant: CallModeMessage | undefined;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (!message) continue;
-    if (!latestAssistant && message.role === "assistant") latestAssistant = message;
-    if (!latestUser && message.role === "user") latestUser = message;
-    if (latestAssistant && latestUser) break;
-  }
+  // Smoothly scroll the live transcript to the newest turn / thinking indicator.
+  useEffect(() => {
+    const node = transcriptRef.current;
+    if (!node) return;
+    try {
+      node.scrollTo({ top: node.scrollHeight, behavior: "smooth" });
+    } catch {
+      node.scrollTop = node.scrollHeight;
+    }
+  }, [messages, loading]);
 
   const level = Number.isFinite(audioLevel) ? Math.max(0, Math.min(1, audioLevel)) : 0;
   const active = avatarState === "listening" || avatarState === "speaking";
@@ -140,6 +143,7 @@ export function CallModeOverlay({
       role="dialog"
       aria-modal="true"
       aria-label="Valley of the Commons Guide voice call"
+      data-avatar-state={avatarState}
       className="call-mode-backdrop fixed inset-0 z-50 flex flex-col overflow-hidden text-foreground"
     >
       {/* Top bar */}
@@ -174,7 +178,7 @@ export function CallModeOverlay({
         </div>
       </header>
 
-      {/* Main stage: avatar + reactive waves + equalizer + captions */}
+      {/* Main stage: avatar + reactive waves + equalizer + live transcript */}
       <main className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-y-auto px-4 py-3 sm:gap-4 sm:px-6">
         <div className="relative flex items-center justify-center py-2">
           {RING_OFFSETS.map((offset, ring) => {
@@ -199,14 +203,16 @@ export function CallModeOverlay({
               />
             );
           })}
-          <GuideAvatar state={avatarState} audioLevel={audioLevel} size="call" className="relative z-10" />
+          <GuideAvatar
+            state={avatarState}
+            audioLevel={audioLevel}
+            size="call"
+            className="relative z-10"
+          />
         </div>
 
         {/* Live reactive equalizer bars */}
-        <div
-          aria-hidden="true"
-          className="flex h-11 items-center justify-center gap-1"
-        >
+        <div aria-hidden="true" className="flex h-11 items-center justify-center gap-1">
           {EQ_BAR_WEIGHTS.map((weight, index) => {
             const height = 4 + barLevel * weight * 38;
             return (
@@ -229,98 +235,118 @@ export function CallModeOverlay({
           })}
         </div>
 
-        {/* Live caption card */}
+        {/* Live scrollable transcript card */}
         <section
-          aria-live="polite"
+          aria-label="Live transcript"
           className="w-full max-w-2xl rounded-2xl border border-border bg-card/85 px-4 py-3.5 shadow-xl backdrop-blur-md sm:px-5"
         >
-          {latestUser ? (
-            <p className="mb-2.5 border-b border-border/70 pb-2 text-xs leading-relaxed text-muted-foreground">
-              <span className="mr-1.5 font-semibold uppercase tracking-wide text-primary">
-                You
-              </span>
-              <span className="break-words">{latestUser.content}</span>
-            </p>
-          ) : null}
-
-          {latestAssistant ? (
-            <>
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
-                    latestAssistant.grounded
-                      ? "bg-primary/10 text-primary"
-                      : "bg-terracotta/10 text-terracotta",
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "size-1.5 rounded-full",
-                      latestAssistant.grounded ? "bg-primary" : "bg-terracotta",
-                    )}
-                  />
-                  {latestAssistant.grounded ? "Grounded" : "Not in wiki"}
-                </span>
+          <div
+            ref={transcriptRef}
+            data-testid="call-transcript"
+            className="max-h-[210px] space-y-3 overflow-y-auto pr-1 sm:max-h-[240px]"
+          >
+            {messages.length === 0 && !loading ? (
+              <div className="space-y-1 py-1">
+                <p className="font-serif text-base text-heading">Welcome to the valley.</p>
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  Tap the mic below and ask me anything about the Valley of the Commons
+                  website or this wiki.
+                </p>
               </div>
-              <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground sm:text-[15px]">
-                {latestAssistant.content}
-              </p>
-              {latestAssistant.sources && latestAssistant.sources.length > 0 ? (
-                <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  {latestAssistant.sources.map((source, index) =>
-                    source.kind === "wiki" ? (
-                      <Link
-                        key={`${latestAssistant.id}-call-source-${index}`}
-                        href={source.url}
-                        onClick={() => onEndCall()}
-                        className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-secondary px-2.5 py-1 text-[11px] font-medium text-secondary-foreground no-underline transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
-                      >
-                        <FileText className="size-3 shrink-0" />
-                        <span className="truncate">{source.title}</span>
-                      </Link>
-                    ) : (
-                      <a
-                        key={`${latestAssistant.id}-call-source-${index}`}
-                        href={source.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-secondary px-2.5 py-1 text-[11px] font-medium text-secondary-foreground no-underline transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
-                      >
-                        <ExternalLink className="size-3 shrink-0" />
-                        <span className="truncate">{source.title}</span>
-                      </a>
-                    ),
-                  )}
-                </div>
-              ) : null}
-            </>
-          ) : !loading ? (
-            <div className="space-y-1">
-              <p className="font-serif text-base text-heading">Welcome to the valley.</p>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                Tap the mic below and ask me anything about the Valley of the Commons website or
-                this wiki.
-              </p>
-            </div>
-          ) : null}
+            ) : null}
 
-          {loading ? (
-            <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="flex items-center gap-1">
-                <span className="size-1.5 animate-pulse rounded-full bg-sage" />
-                <span
-                  className="size-1.5 animate-pulse rounded-full bg-sage"
-                  style={{ animationDelay: "150ms" }}
-                />
-                <span
-                  className="size-1.5 animate-pulse rounded-full bg-sage"
-                  style={{ animationDelay: "300ms" }}
-                />
-              </span>
-              Checking the website &amp; wiki…
-            </div>
-          ) : null}
+            {messages.map((message) =>
+              message.role === "user" ? (
+                <div key={message.id} className="flex justify-end">
+                  <div className="max-w-[88%] rounded-2xl rounded-br-md bg-primary px-3.5 py-2 text-sm leading-relaxed text-primary-foreground">
+                    <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-primary-foreground/80">
+                      You
+                    </span>
+                    <p className="whitespace-pre-wrap break-words">{message.content}</p>
+                  </div>
+                </div>
+              ) : (
+                <div key={message.id} className="flex flex-col items-start">
+                  <div className="max-w-[94%] rounded-2xl rounded-bl-md border border-border bg-background/70 px-3.5 py-2.5 text-sm leading-relaxed text-foreground">
+                    <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-primary">
+                        Guide
+                      </span>
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
+                          message.grounded
+                            ? "bg-primary/10 text-primary"
+                            : "bg-terracotta/10 text-terracotta",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "size-1.5 rounded-full",
+                            message.grounded ? "bg-primary" : "bg-terracotta",
+                          )}
+                        />
+                        {message.grounded ? "Grounded" : "Not in wiki"}
+                      </span>
+                    </div>
+                    <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground sm:text-[15px]">
+                      {message.content}
+                    </p>
+                    {message.sources && message.sources.length > 0 ? (
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        {message.sources.map((source, index) =>
+                          source.kind === "wiki" ? (
+                            <Link
+                              key={`${message.id}-call-source-${index}`}
+                              href={source.url}
+                              onClick={() => onEndCall()}
+                              className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-secondary px-2.5 py-1 text-[11px] font-medium text-secondary-foreground no-underline transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+                            >
+                              <FileText className="size-3 shrink-0" />
+                              <span className="truncate">{source.title}</span>
+                            </Link>
+                          ) : (
+                            <a
+                              key={`${message.id}-call-source-${index}`}
+                              href={source.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-secondary px-2.5 py-1 text-[11px] font-medium text-secondary-foreground no-underline transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+                            >
+                              <ExternalLink className="size-3 shrink-0" />
+                              <span className="truncate">{source.title}</span>
+                            </a>
+                          ),
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ),
+            )}
+
+            {loading ? (
+              <div
+                data-testid="call-thinking"
+                className="flex justify-start"
+              >
+                <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-md border border-border bg-background/70 px-3.5 py-2 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1">
+                    <span className="size-1.5 animate-pulse rounded-full bg-sage" />
+                    <span
+                      className="size-1.5 animate-pulse rounded-full bg-sage"
+                      style={{ animationDelay: "150ms" }}
+                    />
+                    <span
+                      className="size-1.5 animate-pulse rounded-full bg-sage"
+                      style={{ animationDelay: "300ms" }}
+                    />
+                  </span>
+                  Guide is thinking...
+                </div>
+              </div>
+            ) : null}
+          </div>
 
           {notice ? (
             <div
