@@ -15,6 +15,7 @@ import {
   MessagesSquare,
   Mic,
   Paperclip,
+  PenLine,
   Plus,
   Video,
 } from "lucide-react";
@@ -121,15 +122,15 @@ function RevisionSnapshot({ snapshot }: { snapshot: unknown }) {
   return (
     <div className="space-y-2">
       <div>
-        <p className="text-xs font-medium text-foreground">
-          {data.title || "Untitled page"}
+        <p className="text-xs font-medium text-heading">
+          {data.title || "Untitled post"}
         </p>
         {data.summary ? (
           <p className="mt-0.5 text-xs text-muted-foreground">{data.summary}</p>
         ) : null}
       </div>
       {data.markdownBody.trim() ? (
-        <div className="max-h-72 overflow-auto rounded-md border border-border bg-background p-3">
+        <div className="max-h-72 overflow-auto rounded-lg border border-border bg-background p-3">
           <Markdown source={data.markdownBody} className="text-sm" />
         </div>
       ) : (
@@ -144,6 +145,93 @@ function RevisionSnapshot({ snapshot }: { snapshot: unknown }) {
         </p>
       ) : null}
     </div>
+  );
+}
+
+function SubPostList({
+  parentSlug,
+  subPosts,
+}: {
+  parentSlug: string;
+  subPosts: WikiPage[];
+}) {
+  if (subPosts.length === 0) {
+    return (
+      <div className="rounded-xl border border-dashed border-border bg-card p-6 text-center">
+        <MessagesSquare
+          className="mx-auto size-5 text-muted-foreground"
+          aria-hidden="true"
+        />
+        <p className="mt-3 text-sm font-medium text-heading">
+          No sub-posts on this post yet
+        </p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Add a note, a voice memo, or a walk-and-talk video under this post —
+          pick Type, Voice, or Video above.
+        </p>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <Button asChild size="sm" variant="outline">
+            <Link href={`/create?parent=${parentSlug}&mode=type`}>
+              <PenLine aria-hidden="true" />
+              Type
+            </Link>
+          </Button>
+          <Button asChild size="sm" variant="outline">
+            <Link href={`/create?parent=${parentSlug}&mode=voice`}>
+              <Mic aria-hidden="true" />
+              Voice
+            </Link>
+          </Button>
+          <Button asChild size="sm" variant="outline">
+            <Link href={`/create?parent=${parentSlug}&mode=video`}>
+              <Video aria-hidden="true" />
+              Video
+            </Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <ul className="space-y-3">
+      {subPosts.map((subPost) => (
+        <li key={subPost.id}>
+          <article className="rounded-xl border border-border bg-card p-4 shadow-sm transition-colors duration-150 hover:border-primary/30 hover:bg-secondary/30">
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href={`/wiki/${subPost.slug}`}
+                className="font-medium text-heading hover:text-primary hover:underline"
+              >
+                {subPost.title}
+              </Link>
+              {subPost.videoUrl ? (
+                <Badge variant="secondary" className="gap-1 text-[11px]">
+                  <Video className="size-3" aria-hidden="true" />
+                  Video
+                </Badge>
+              ) : null}
+              {subPost.audioUrl ? (
+                <Badge variant="secondary" className="gap-1 text-[11px]">
+                  <Mic className="size-3" aria-hidden="true" />
+                  Voice
+                </Badge>
+              ) : null}
+            </div>
+            {subPost.summary ? (
+              <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
+                {subPost.summary}
+              </p>
+            ) : null}
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <span>{subPost.authorName || "Unknown author"}</span>
+              <span aria-hidden="true">·</span>
+              <span>{formatDate(subPost.updatedAt)}</span>
+            </div>
+          </article>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -268,33 +356,64 @@ export function WikiArticleClient({
       <motion.div
         aria-hidden="true"
         style={{ scaleX: progressScale }}
-        className="fixed inset-x-0 top-14 z-40 h-0.5 origin-left bg-brand"
+        className="fixed inset-x-0 top-14 z-40 h-0.5 origin-left bg-primary"
       />
-      <div className="mx-auto flex w-full max-w-[1060px] flex-col gap-10 xl:flex-row">
+      <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-10 xl:flex-row">
         <article className="min-w-0 max-w-[760px] flex-1">
           <nav
             aria-label="Breadcrumb"
             className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground"
           >
-            <Link href="/" className="hover:text-foreground hover:underline">
-              Main Page
+            <Link href="/" className="hover:text-heading hover:underline">
+              Home
             </Link>
             <span aria-hidden="true">/</span>
-            <Link
-              href={`/#category-${categoryGroupKey(page.category)}`}
-              className="hover:text-foreground hover:underline"
-            >
-              {categoryLabel(page.category)}
-            </Link>
-            <span aria-hidden="true">/</span>
-            <span className="truncate font-medium text-foreground">
-              {page.title}
-            </span>
+            {parentPage ? (
+              <>
+                <Link
+                  href={`/wiki/${parentPage.slug}`}
+                  className="truncate hover:text-heading hover:underline"
+                >
+                  {parentPage.title}
+                </Link>
+                <span aria-hidden="true">/</span>
+              </>
+            ) : (
+              <>
+                <Link
+                  href={`/#category-${categoryGroupKey(page.category)}`}
+                  className="hover:text-heading hover:underline"
+                >
+                  {categoryLabel(page.category)}
+                </Link>
+                <span aria-hidden="true">/</span>
+              </>
+            )}
+            <span className="truncate font-medium text-heading">{page.title}</span>
           </nav>
+
+          {parentPage ? (
+            <Link
+              href={`/wiki/${parentPage.slug}`}
+              className="group mt-4 flex items-center gap-3 rounded-xl border border-border bg-sidebar px-4 py-3 transition-colors hover:border-primary/35"
+            >
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <MessagesSquare className="size-4" aria-hidden="true" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+                  Sub-post of
+                </span>
+                <span className="block truncate font-serif-display text-base text-heading group-hover:text-primary">
+                  {parentPage.title}
+                </span>
+              </span>
+            </Link>
+          ) : null}
 
           <header className="mt-4 border-b border-border pb-4">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-3xl font-bold tracking-tight text-foreground">
+              <h1 className="font-serif-display text-3xl leading-tight sm:text-4xl">
                 {page.title}
               </h1>
               {page.status !== "published" ? (
@@ -304,24 +423,9 @@ export function WikiArticleClient({
               ) : null}
             </div>
             {page.summary ? (
-              <p className="mt-2 text-base leading-relaxed text-muted-foreground">
+              <p className="mt-2.5 text-base leading-relaxed text-muted-foreground">
                 {page.summary}
               </p>
-            ) : null}
-            {page.entryType === "thread" && page.parentSlug ? (
-              <div className="mt-4 flex items-center gap-2 rounded-lg border border-border bg-[var(--sidebar)] px-3 py-2 text-sm">
-                <MessagesSquare
-                  className="size-4 shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <span className="text-muted-foreground">Thread on</span>
-                <Link
-                  href={`/wiki/${page.parentSlug}`}
-                  className="min-w-0 truncate font-medium text-brand hover:underline"
-                >
-                  {parentPage?.title ?? page.parentSlug}
-                </Link>
-              </div>
             ) : null}
           </header>
 
@@ -334,8 +438,8 @@ export function WikiArticleClient({
               <ArticleTabTrigger value="read" active={tab === "read"}>
                 Read
               </ArticleTabTrigger>
-              <ArticleTabTrigger value="threads" active={tab === "threads"}>
-                Threads ({threads.length})
+              <ArticleTabTrigger value="subposts" active={tab === "subposts"}>
+                Sub-posts ({threads.length})
               </ArticleTabTrigger>
               <ArticleTabTrigger value="edit" active={tab === "edit"}>
                 Edit
@@ -359,21 +463,21 @@ export function WikiArticleClient({
                 <Markdown source={page.markdownBody} />
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  No body content has been written for this page yet.
+                  No body content has been written for this post yet.
                 </p>
               )}
 
               {page.rules.length > 0 ? (
                 <section
                   aria-labelledby="rules-heading"
-                  className="rounded-lg border border-border bg-[var(--sidebar)] p-4"
+                  className="rounded-xl border border-border bg-sidebar p-4"
                 >
                   <h2
                     id="rules-heading"
-                    className="flex items-center gap-2 text-sm font-semibold text-foreground"
+                    className="flex items-center gap-2 font-serif-display text-base"
                   >
                     <ListChecks
-                      className="size-4 text-muted-foreground"
+                      className="size-4 text-primary"
                       aria-hidden="true"
                     />
                     Rules &amp; key points
@@ -393,7 +497,7 @@ export function WikiArticleClient({
                 >
                   <h2
                     id="attachments-heading"
-                    className="flex items-center gap-2 text-base font-semibold text-foreground"
+                    className="flex items-center gap-2 font-serif-display text-lg"
                   >
                     <Paperclip
                       className="size-4 text-muted-foreground"
@@ -406,7 +510,7 @@ export function WikiArticleClient({
                       isImageMedia(item) ? (
                         <figure
                           key={`${item.url}-${index}`}
-                          className="overflow-hidden rounded-lg border border-border"
+                          className="overflow-hidden rounded-xl border border-border bg-card"
                         >
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
@@ -431,7 +535,7 @@ export function WikiArticleClient({
                           href={item.url}
                           target="_blank"
                           rel="noreferrer noopener"
-                          className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-brand transition-colors hover:bg-muted/60"
+                          className="flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm text-primary transition-colors hover:bg-secondary/60"
                         >
                           <FileText className="size-4 shrink-0" aria-hidden="true" />
                           <span className="truncate">
@@ -447,173 +551,118 @@ export function WikiArticleClient({
                 </section>
               ) : null}
 
+              {/* Sub-posts always visible right below the article body */}
               <section
-                aria-labelledby="related-footer-heading"
+                aria-labelledby="subposts-heading"
                 className="border-t border-border pt-6"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2
-                    id="related-footer-heading"
-                    className="flex items-center gap-2 text-base font-semibold text-foreground"
-                  >
-                    <Link2
-                      className="size-4 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                    Related threads &amp; links
-                  </h2>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setTab("threads")}
+                  <div>
+                    <h2
+                      id="subposts-heading"
+                      className="font-serif-display text-xl"
                     >
-                      <MessagesSquare aria-hidden="true" />
-                      Threads ({threads.length})
-                    </Button>
-                    <Button asChild variant="outline" size="sm">
-                      <Link href={`/create?parent=${page.slug}&type=thread`}>
-                        <Plus aria-hidden="true" />
-                        Add thread
-                      </Link>
-                    </Button>
+                      Sub-posts ({threads.length})
+                    </h2>
+                    <p className="mt-0.5 text-sm text-muted-foreground">
+                      Notes, voice memos, and walk-and-talk videos attached to this
+                      post.
+                    </p>
                   </div>
                 </div>
 
-                {relatedPages.length > 0 ? (
-                  <div className="mt-3 grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2">
-                    {relatedPages.map((related) => (
-                      <Link
-                        key={related.slug}
-                        href={`/wiki/${related.slug}`}
-                        className="group block bg-card p-3 transition-colors duration-150 hover:bg-muted/60"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-medium text-foreground transition-colors group-hover:text-brand">
-                            {related.title}
-                          </span>
-                          <Badge variant="outline" className="shrink-0 text-[11px] capitalize">
-                            {related.entryType}
-                          </Badge>
-                        </div>
-                        {related.summary ? (
-                          <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">
-                            {related.summary}
-                          </p>
-                        ) : null}
-                      </Link>
-                    ))}
-                    {relatedPages.length % 2 === 1 ? (
-                      <div className="hidden bg-card sm:block" aria-hidden="true" />
-                    ) : null}
-                  </div>
-                ) : (
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    No linked or backlinked pages yet.
-                  </p>
-                )}
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-sidebar px-3 py-2.5">
+                  <span className="mr-1 inline-flex items-center gap-1.5 text-sm font-medium text-heading">
+                    <Plus className="size-4 text-primary" aria-hidden="true" />
+                    Add sub-post
+                  </span>
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/create?parent=${page.slug}&mode=type`}>
+                      <PenLine aria-hidden="true" />
+                      Type
+                    </Link>
+                  </Button>
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/create?parent=${page.slug}&mode=voice`}>
+                      <Mic aria-hidden="true" />
+                      Voice
+                    </Link>
+                  </Button>
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/create?parent=${page.slug}&mode=video`}>
+                      <Video aria-hidden="true" />
+                      Video
+                    </Link>
+                  </Button>
+                </div>
+
+                <div className="mt-4">
+                  <SubPostList parentSlug={page.slug} subPosts={threads} />
+                </div>
               </section>
             </TabsContent>
 
-            <TabsContent value="threads" className="space-y-4">
+            <TabsContent value="subposts" className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-base font-semibold text-foreground">Threads</h2>
+                  <h2 className="font-serif-display text-xl">
+                    Sub-posts ({threads.length})
+                  </h2>
                   <p className="text-sm text-muted-foreground">
-                    Walk-and-talk videos, voice notes, and replies attached to this
-                    page.
+                    Walk-and-talk videos, voice notes, and written replies attached to
+                    this post.
                   </p>
                 </div>
-                <Button asChild size="sm">
-                  <Link href={`/create?parent=${page.slug}&type=thread`}>
-                    <Plus aria-hidden="true" />
-                    Add thread (Video / Voice / Text)
-                  </Link>
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/create?parent=${page.slug}&mode=type`}>
+                      <PenLine aria-hidden="true" />
+                      Type
+                    </Link>
+                  </Button>
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/create?parent=${page.slug}&mode=voice`}>
+                      <Mic aria-hidden="true" />
+                      Voice
+                    </Link>
+                  </Button>
+                  <Button asChild size="sm">
+                    <Link href={`/create?parent=${page.slug}&mode=video`}>
+                      <Video aria-hidden="true" />
+                      Video
+                    </Link>
+                  </Button>
+                </div>
               </div>
 
-              {threads.length === 0 ? (
-                <div className="rounded-lg border border-border bg-[var(--sidebar)] p-6 text-center">
-                  <MessagesSquare
-                    className="mx-auto size-5 text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                  <p className="mt-3 text-sm font-medium text-foreground">
-                    No threads on this page yet
-                  </p>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    Start a conversation with a video walk-and-talk, a voice note,
-                    or plain text.
-                  </p>
-                </div>
-              ) : (
-                <ul className="space-y-3">
-                  {threads.map((thread) => (
-                    <li key={thread.id}>
-                      <article className="rounded-lg border border-border bg-card p-4 transition-colors duration-150 hover:bg-muted/30">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Link
-                            href={`/wiki/${thread.slug}`}
-                            className="text-sm font-medium text-brand hover:underline"
-                          >
-                            {thread.title}
-                          </Link>
-                          {thread.videoUrl ? (
-                            <Badge variant="secondary" className="gap-1 text-[11px]">
-                              <Video className="size-3" aria-hidden="true" />
-                              Video
-                            </Badge>
-                          ) : null}
-                          {thread.audioUrl ? (
-                            <Badge variant="secondary" className="gap-1 text-[11px]">
-                              <Mic className="size-3" aria-hidden="true" />
-                              Voice
-                            </Badge>
-                          ) : null}
-                        </div>
-                        {thread.summary ? (
-                          <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
-                            {thread.summary}
-                          </p>
-                        ) : null}
-                        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                          <span>{thread.authorName || "Unknown author"}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{formatDate(thread.updatedAt)}</span>
-                        </div>
-                      </article>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <SubPostList parentSlug={page.slug} subPosts={threads} />
             </TabsContent>
 
             <TabsContent value="edit">
               {sessionLoading ? (
-                <div className="rounded-lg border border-border bg-[var(--sidebar)] p-6 text-center text-sm text-muted-foreground">
+                <div className="rounded-xl border border-border bg-sidebar p-6 text-center text-sm text-muted-foreground">
                   Checking your account…
                 </div>
               ) : session?.canEdit ? (
-                <div className="rounded-lg border border-border bg-[var(--sidebar)] p-6 text-center">
+                <div className="rounded-xl border border-border bg-sidebar p-6 text-center">
                   <p className="text-sm text-muted-foreground">
-                    You have permission to edit this page.
+                    You have permission to edit this post.
                   </p>
                   <Button asChild size="sm" className="mt-3">
                     <Link href={`/wiki/${page.slug}/edit`}>Open editor</Link>
                   </Button>
                 </div>
               ) : (
-                <div className="rounded-lg border border-border bg-[var(--sidebar)] p-6 text-center">
+                <div className="rounded-xl border border-border bg-sidebar p-6 text-center">
                   <Lock
                     className="mx-auto size-5 text-muted-foreground"
                     aria-hidden="true"
                   />
-                  <p className="mt-3 text-sm font-medium text-foreground">
-                    Sign in with a Belfry member account to edit this page
+                  <p className="mt-3 text-sm font-medium text-heading">
+                    Sign in with a Belfry member account to edit this post
                   </p>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Members, hosts, and admins can update wiki pages.
+                    Members, hosts, and admins can update posts and sub-posts.
                   </p>
                   <div className="mt-4 flex justify-center">
                     <Button asChild size="sm">
@@ -634,7 +683,7 @@ export function WikiArticleClient({
 
                 {revError ? (
                   <div
-                    className="flex items-center justify-between gap-3 rounded-md border border-border bg-[var(--sidebar)] px-3 py-2 text-sm"
+                    className="flex items-center justify-between gap-3 rounded-lg border border-border bg-sidebar px-3 py-2 text-sm"
                     role="alert"
                   >
                     <span className="text-destructive">{revError}</span>
@@ -656,10 +705,10 @@ export function WikiArticleClient({
                 ) : null}
 
                 {revisions && revisions.length > 0 ? (
-                  <div className="overflow-hidden rounded-lg border border-border">
+                  <div className="overflow-hidden rounded-xl border border-border bg-card">
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm">
-                        <thead className="bg-[var(--sidebar)] text-left text-xs tracking-wide text-muted-foreground uppercase">
+                        <thead className="bg-sidebar text-left text-xs tracking-wide text-muted-foreground uppercase">
                           <tr className="border-b border-border">
                             <th className="px-3 py-2.5 font-medium">Version</th>
                             <th className="px-3 py-2.5 font-medium">Author</th>
@@ -674,7 +723,7 @@ export function WikiArticleClient({
                             const open = expandedRevision === revision.id;
                             return (
                               <Fragment key={revision.id}>
-                                <tr className="transition-colors duration-150 hover:bg-muted/40">
+                                <tr className="transition-colors duration-150 hover:bg-secondary/40">
                                   <td className="px-3 py-2.5 font-medium whitespace-nowrap">
                                     v{revision.version}
                                   </td>
@@ -707,7 +756,7 @@ export function WikiArticleClient({
                                   <tr>
                                     <td
                                       colSpan={4}
-                                      className="bg-[var(--sidebar)] px-3 py-3"
+                                      className="bg-sidebar px-3 py-3"
                                     >
                                       <RevisionSnapshot snapshot={revision.snapshot} />
                                     </td>
@@ -726,40 +775,40 @@ export function WikiArticleClient({
           </Tabs>
         </article>
 
-        <aside className="w-full shrink-0 space-y-6 xl:sticky xl:top-20 xl:w-[240px] xl:self-start">
+        <aside className="w-full shrink-0 space-y-5 xl:sticky xl:top-20 xl:w-[260px] xl:self-start">
           <section
-            aria-label="Page details"
-            className="overflow-hidden rounded-lg border border-border text-sm"
+            aria-label="Post details"
+            className="overflow-hidden rounded-xl border border-border bg-card text-sm"
           >
-            <h2 className="border-b border-border bg-[var(--sidebar)] px-3 py-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            <h2 className="border-b border-border bg-sidebar px-3 py-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
               Quick facts
             </h2>
             <dl className="divide-y divide-border">
               <div className="grid grid-cols-[92px_1fr] gap-x-2 px-3 py-2">
                 <dt className="text-muted-foreground">Space</dt>
-                <dd className="font-medium text-foreground">{spaceLabel}</dd>
+                <dd className="font-medium text-heading">{spaceLabel}</dd>
               </div>
               <div className="grid grid-cols-[92px_1fr] gap-x-2 px-3 py-2">
                 <dt className="text-muted-foreground">Category</dt>
-                <dd className="font-medium text-foreground">
+                <dd className="font-medium text-heading">
                   {categoryLabel(page.category)}
                 </dd>
               </div>
               <div className="grid grid-cols-[92px_1fr] gap-x-2 px-3 py-2">
                 <dt className="text-muted-foreground">Access</dt>
-                <dd className="font-medium text-foreground">
+                <dd className="font-medium text-heading">
                   {accessLabel(page.requiredRole)}
                 </dd>
               </div>
               <div className="grid grid-cols-[92px_1fr] gap-x-2 px-3 py-2">
                 <dt className="text-muted-foreground">Steward</dt>
-                <dd className="min-w-0 break-words font-medium text-foreground">
+                <dd className="min-w-0 break-words font-medium text-heading">
                   {page.stewardContact || "—"}
                 </dd>
               </div>
               <div className="grid grid-cols-[92px_1fr] gap-x-2 px-3 py-2">
                 <dt className="text-muted-foreground">Last updated</dt>
-                <dd className="font-medium text-foreground">
+                <dd className="font-medium text-heading">
                   {formatDate(page.updatedAt)}
                 </dd>
               </div>
@@ -769,7 +818,7 @@ export function WikiArticleClient({
           {headings.length > 0 ? (
             <nav
               aria-label="Contents"
-              className="rounded-lg border border-border p-3"
+              className="rounded-xl border border-border bg-card p-3"
             >
               <p className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                 Contents
@@ -782,7 +831,7 @@ export function WikiArticleClient({
                       {active ? (
                         <motion.span
                           layoutId="toc-active-indicator"
-                          className="absolute top-0.5 bottom-0.5 left-0 w-0.5 rounded-full bg-brand"
+                          className="absolute top-0.5 bottom-0.5 left-0 w-0.5 rounded-full bg-primary"
                           transition={{ duration: 0.18, ease: "easeOut" }}
                           aria-hidden="true"
                         />
@@ -795,8 +844,8 @@ export function WikiArticleClient({
                           "block leading-snug transition-colors",
                           heading.level === 3 ? "pl-6" : "pl-2.5",
                           active
-                            ? "font-medium text-brand"
-                            : "text-muted-foreground hover:text-brand hover:underline",
+                            ? "font-medium text-primary"
+                            : "text-muted-foreground hover:text-primary hover:underline",
                         )}
                       >
                         {heading.text}
@@ -807,6 +856,48 @@ export function WikiArticleClient({
               </ul>
             </nav>
           ) : null}
+
+          <section
+            aria-labelledby="rail-related-heading"
+            className="rounded-xl border border-border bg-card p-3"
+          >
+            <h2
+              id="rail-related-heading"
+              className="mb-2 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+            >
+              <Link2 className="size-3.5" aria-hidden="true" />
+              Related Posts
+            </h2>
+            {relatedPages.length > 0 ? (
+              <ul className="space-y-1">
+                {relatedPages.map((related) => (
+                  <li key={related.slug}>
+                    <Link
+                      href={`/wiki/${related.slug}`}
+                      className="group block rounded-lg px-2 py-1.5 transition-colors hover:bg-secondary/60"
+                    >
+                      <span className="flex items-start gap-1.5">
+                        <span className="min-w-0 flex-1 text-sm font-medium leading-snug text-heading group-hover:text-primary">
+                          {related.title}
+                        </span>
+                      </span>
+                      <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <span>
+                          {related.entryType === "thread" ? "Sub-post" : "Post"}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{categoryLabel(related.category)}</span>
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="px-1 text-xs text-muted-foreground">
+                No linked or backlinked posts yet.
+              </p>
+            )}
+          </section>
         </aside>
       </div>
     </>

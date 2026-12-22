@@ -2,7 +2,7 @@
   "name": "openbelfry-hub-wiki",
   "version": "0.1.0",
   "private": true,
-  "description": "OpenBelfry Hub Wiki — clean, Belfry-authenticated community wiki with SQLite and Qdrant semantic search.",
+  "description": "Valley of the Commons Wiki — warm editorial community wiki for Commons Hub, Austria, with Belfry sign-in, SQLite, and Qdrant semantic related posts.",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

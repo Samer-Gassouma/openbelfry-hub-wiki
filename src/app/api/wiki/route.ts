@@ -7,7 +7,13 @@ import {
   readJsonObject,
   slugify,
 } from "@/lib/api-helpers";
-import { createWikiPage, getWikiPageBySlug, isEntryType, listWikiPages } from "@/lib/db";
+import {
+  createWikiPage,
+  getWikiPageBySlug,
+  isEntryType,
+  listWikiPages,
+  type EntryType,
+} from "@/lib/db";
 import { countThreadsByParentSlug } from "@/lib/db";
 import { upsertWikiPageInQdrant } from "@/lib/qdrant";
 import type { BelfrySession } from "@/lib/types";
@@ -32,12 +38,18 @@ export async function GET(request: NextRequest) {
   const typeRaw = params.get("type")?.trim() || undefined;
   const parentRaw = params.get("parent")?.trim() || undefined;
 
-  let entryType: "wiki" | "blog" | "thread" | undefined;
+  let entryType: EntryType | undefined;
+  let topLevel = false;
   if (typeRaw && typeRaw !== "all") {
     if (!isEntryType(typeRaw)) {
-      return errorJson(400, "invalid_type", "type must be one of: wiki, blog, thread.");
+      return errorJson(400, "invalid_type", "type must be one of: post, wiki, blog, thread.");
     }
-    entryType = typeRaw;
+    if (typeRaw === "thread") {
+      entryType = "thread";
+    } else {
+      // 'post' | 'wiki' | 'blog' are all top-level posts; return the unified list.
+      topLevel = true;
+    }
   }
 
   const pages = listWikiPages({
@@ -45,6 +57,7 @@ export async function GET(request: NextRequest) {
     roomId,
     status,
     entryType,
+    ...(topLevel ? { topLevel: true } : {}),
     ...(parentRaw ? { parentSlug: parentRaw } : {}),
   });
   const threadCounts = countThreadsByParentSlug();

@@ -12,7 +12,7 @@ type Params = Promise<{ slug: string }>;
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { slug } = await params;
   const page = getWikiPageBySlug(slug);
-  return { title: page ? `Edit ${page.title}` : "Edit page" };
+  return { title: page ? `Edit ${page.title}` : "Edit post" };
 }
 
 export default async function EditWikiPage({ params }: { params: Params }) {
@@ -28,7 +28,7 @@ export default async function EditWikiPage({ params }: { params: Params }) {
       <WikiEditorClient
         mode="edit"
         rooms={rooms}
-        pages={pages.filter((entry) => entry.entryType === "wiki")}
+        pages={pages}
         page={page}
       />
     </WikiShell>

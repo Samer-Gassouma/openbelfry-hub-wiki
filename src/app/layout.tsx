@@ -8,18 +8,21 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "OpenBelfry Hub Wiki",
-    template: "%s · OpenBelfry Hub Wiki",
+    default: "Valley of the Commons Wiki",
+    template: "%s · Valley of the Commons Wiki",
   },
   description:
-    "Community wiki for Hack the Hub — guides, spaces, equipment, activities, and house rules, with Belfry sign-in and semantic search.",
-  applicationName: "OpenBelfry Hub Wiki",
+    "The shared community wiki for Commons Hub, Austria (4 July - 5 September 2027) — guides, spaces, equipment, activities, and house rules for people thinking of coming and people already here.",
+  applicationName: "Valley of the Commons Wiki",
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#ffffff",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#fff8df" },
+    { media: "(prefers-color-scheme: dark)", color: "#0f1d18" },
+  ],
 };
 
 // Runs before paint so the stored theme is applied with zero flash.

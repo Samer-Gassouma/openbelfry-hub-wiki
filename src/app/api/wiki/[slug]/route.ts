@@ -51,8 +51,10 @@ export async function GET(_request: NextRequest, context: RouteContext) {
   }
 
   const threads = listThreadsByParentSlug(page.slug);
+  const parentPage = page.parentSlug ? getWikiPageBySlug(page.parentSlug) : null;
   const relatedPages: RelatedPageMeta[] = [];
   const seen = new Set<string>([page.slug]);
+  if (parentPage) seen.add(parentPage.slug);
 
   for (const relatedSlug of page.relatedSlugs) {
     if (seen.has(relatedSlug)) continue;
@@ -71,7 +73,10 @@ export async function GET(_request: NextRequest, context: RouteContext) {
     relatedPages.push(relatedMeta(candidate));
   }
 
-  return NextResponse.json({ page, threads, relatedPages }, { status: 200, headers: NO_STORE });
+  return NextResponse.json(
+    { page, threads, relatedPages, parentPage },
+    { status: 200, headers: NO_STORE },
+  );
 }
 
 /** PATCH /api/wiki/[slug] — update page + create a new revision + Qdrant upsert (member+). */

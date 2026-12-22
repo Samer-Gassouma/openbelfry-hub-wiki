@@ -210,7 +210,7 @@ export function TopBar({ rooms, pages }: TopBarProps) {
   const role = session?.role;
 
   return (
-    <header className="sticky top-0 z-30 h-14 border-b border-border bg-background">
+    <header className="sticky top-0 z-30 h-14 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/85">
       <div className="flex h-full items-center gap-2 px-3 sm:gap-3 sm:px-4">
         <Button
           type="button"
@@ -225,21 +225,21 @@ export function TopBar({ rooms, pages }: TopBarProps) {
 
         <Link
           href="/"
-          className="flex items-center gap-2 rounded-md px-1.5 py-1 text-sm font-semibold text-foreground transition-colors hover:text-brand"
+          className="flex items-center gap-2 rounded-lg px-1.5 py-1 text-sm font-semibold text-heading transition-colors hover:text-primary"
         >
-          <BookOpen className="size-5 text-brand" aria-hidden="true" />
-          <span className="whitespace-nowrap">Hub Wiki</span>
+          <BookOpen className="size-5 text-primary" aria-hidden="true" />
+          <span className="whitespace-nowrap font-serif-display text-base tracking-tight sm:text-[17px]">Valley of the Commons Wiki</span>
         </Link>
 
         <div className="flex min-w-0 flex-1 justify-center px-1 sm:px-4">
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
-            className="flex h-9 w-full max-w-md items-center gap-2 rounded-md border border-border bg-[var(--sidebar)] px-3 text-sm text-muted-foreground transition-colors hover:bg-secondary"
-            aria-label="Search pages"
+            className="flex h-9 w-full max-w-md items-center gap-2 rounded-md border border-border bg-sidebar px-3 text-sm text-muted-foreground transition-colors hover:bg-secondary"
+            aria-label="Search posts"
           >
             <Search className="size-4 shrink-0" aria-hidden="true" />
-            <span className="flex-1 truncate text-left">Search pages...</span>
+            <span className="flex-1 truncate text-left">Search posts...</span>
             <kbd className="hidden h-5 items-center rounded border border-border bg-background px-1.5 font-mono text-[10px] text-muted-foreground sm:inline-flex">
               ⌘K
             </kbd>
@@ -249,9 +249,9 @@ export function TopBar({ rooms, pages }: TopBarProps) {
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {session?.canEdit ? (
             <Button asChild size="sm" className="px-2 sm:px-3">
-              <Link href="/create" aria-label="New page">
+              <Link href="/create" aria-label="New post">
                 <Plus />
-                <span className="hidden sm:inline">New page</span>
+                <span className="hidden sm:inline">New post</span>
               </Link>
             </Button>
           ) : null}
@@ -403,8 +403,8 @@ export function TopBar({ rooms, pages }: TopBarProps) {
         <SheetContent side="left" className="flex w-[280px] max-w-[85vw] flex-col gap-0 p-0">
           <SheetHeader className="h-14 shrink-0 justify-center border-b border-border px-4 py-0">
             <SheetTitle className="flex items-center gap-2 text-sm font-semibold">
-              <BookOpen className="size-4 text-brand" aria-hidden="true" />
-              Hub Wiki
+              <BookOpen className="size-4 text-primary" aria-hidden="true" />
+              Valley of the Commons Wiki
             </SheetTitle>
             <SheetDescription className="sr-only">
               Wiki navigation

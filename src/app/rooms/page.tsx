@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Spaces",
-  description: "Rooms and outdoor zones across Hack the Hub.",
+  description: "Rooms and outdoor zones across Valley of the Commons at Commons Hub, Austria.",
 };
 
 export default function RoomsPage() {

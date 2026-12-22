@@ -1,17 +1,20 @@
-# OpenBelfry Hub Wiki
+# Valley of the Commons Wiki
 
-A clean, Belfry-authenticated community wiki for physical spaces — a hub — built with Next.js, shadcn/ui, and an editorial light theme.
+The shared community wiki for **Valley of the Commons** at Commons Hub, Austria (4 July – 5 September 2027) — a warm editorial wiki for people thinking of coming and people already here. Built with Next.js, shadcn/ui, SQLite, and Qdrant.
 
 ## Features
 
-- **3-column wiki shell** — sticky 56px top bar, fixed 260px left sidebar with collapsible category navigation, and a centered reading column.
-- **Standard wiki pages** — Main Page directory, breadcrumbs, Read / Edit / History tabs, Wikipedia-style quick-facts infobox, sticky Contents table of contents, and revision snapshots.
+- **Exact Valley of the Commons design system** — Warm Editorial Commons palette in light mode (`#fff8df` parchment reading surface, `#fffaf0` ivory paper cards, `#fff0cd` sunlit sand sidebar, `#233b30` pine ink, `#214e3f` forest-emerald primary) and Deep Forest Commons Night dark mode (`#0f1d18` background, `#152821` cards/sidebar, `#fff8df` cream text, `#60987e` valley-sage primary, warm coral `#f7a297` and gold `#f6be57` highlights). Georgia serif headings, Avenir Next / system body, 14px radii.
+- **Zero-flash Light / Dark / System theme** — inline pre-paint script applies the stored theme; animated toggle lives in the top bar.
+- **Unified Post / Sub-post model** — no separate feed silo. Every top-level Post lives in the category tree; Sub-posts (threads) attach beneath posts and are counted in the sidebar, directory, and article view. `/feed` redirects to `/`.
+- **Editorial Home** — serif “Valley of the Commons Wiki” heading, calm intro, two quick-start cards (“Thinking of coming?” and “Already at Commons Hub?”), full Posts Directory grouped by category, and a Recently updated Posts & Sub-posts table.
+- **2-column post composer** — `/create?parent=<slug>&mode=type|voice|video` with a 3-pill Type / Voice / Video switcher, voice capture (MediaRecorder timer + pulsing waveform) and walk-and-talk video (live camera preview + AI highlights with inline Edit / Remove Highlights), always-available Markdown draft editor, and a sticky right rail with live Qdrant related posts (“Make sub-post” / “Link related”) and Placement & Access controls.
+- **Connected reading experience** — sub-post back-card, animated Read / Sub-posts (N) / Edit / History tabs, embedded video/voice players, warm `.wiki-prose` typography, rules callout, always-visible Sub-posts list with Type / Voice / Video quick-add buttons, and a right-rail Related Posts card (linked + backlinked).
 - **Command search** — `⌘K` / `Ctrl+K` opens a dialog with debounced semantic search via `GET /api/search?q=` (Qdrant with deterministic local embeddings, falling back to SQLite search).
-- **Simple editing** — member+ editors with title, summary, metadata grid, rules list, Markdown Write / Preview tabs, and photo/file attachment uploads via `POST /api/uploads`.
-- **Spaces directory** — clean table of rooms and outdoor zones; hosts/admins can add or edit spaces (name, floor, type, description).
-- **Sign in with Belfry + RBAC** — real OAuth 2.0 PKCE against Belfry, with optional local demo sessions (`viewer` / `member` / `host` / `admin`). Members+ edit pages; hosts/admins manage spaces.
-- **SQLite storage** — rooms, wiki pages, and revision history in `DATA_DIR/wiki.db`; uploads in `DATA_DIR/uploads`.
-- **No external font fetches** — clean system-ui / Inter CSS font stack so Docker builds work offline.
+- **Spaces directory** — clean table of rooms and outdoor zones; hosts/admins can add or edit spaces.
+- **Sign in with Belfry + RBAC** — OAuth 2.0 PKCE against Belfry, with optional local demo sessions (`viewer` / `member` / `host` / `admin`). Members+ create posts; hosts/admins manage spaces.
+- **SQLite + Qdrant** — rooms, posts, sub-posts, revisions, and uploads in `DATA_DIR`; semantic related-post matching in Qdrant.
+- **No external font fetches** — local Georgia / Avenir Next / system stacks so Docker builds work offline.
 
 ## Quickstart with Docker Compose
 
@@ -68,7 +71,7 @@ Other scripts:
 
 ```bash
 npm run typecheck
-npm test          # vitest run (84 tests)
+npm test          # vitest run (88 tests)
 npm run lint
 npm run build && npm start
 ```
@@ -86,16 +89,18 @@ npm run build && npm start
 | `SESSION_SECRET` | dev secret in compose | HMAC key for signed session cookies (`openssl rand -hex 32` in prod). |
 | `DATA_DIR` | `/data` | SQLite DB and uploads directory. |
 | `QDRANT_URL` | `http://qdrant:6333` | Qdrant HTTP endpoint. |
-| `GEMINI_API_KEY` | empty | Enables Gemini embeddings; empty uses local deterministic embeddings. |
+| `GEMINI_API_KEY` | empty | Enables Gemini embeddings and media analysis; empty uses local fallbacks. |
 
 ## API routes
 
 | Route | Methods | Notes |
 | --- | --- | --- |
-| `/api/health` | GET | SQLite + Qdrant status; lazily syncs wiki pages into Qdrant. |
+| `/api/health` | GET | SQLite + Qdrant status; lazily syncs posts into Qdrant. |
 | `/api/auth/login`, `/callback`, `/logout`, `/session`, `/demo` | GET/POST | Belfry OAuth PKCE + session + demo roles. |
 | `/api/rooms`, `/api/rooms/[id]` | GET, POST, PATCH | Host/admin manage spaces (name, floor, zone type, description). |
-| `/api/wiki`, `/api/wiki/[slug]`, `/api/wiki/[slug]/revisions` | GET, POST, PATCH | Member+ author/update pages with revisions + Qdrant upsert. |
+| `/api/wiki`, `/api/wiki/[slug]`, `/api/wiki/[slug]/revisions` | GET, POST, PATCH | Member+ author/update posts & sub-posts with revisions + Qdrant upsert. |
+| `/api/wiki/related` | POST | Live related top-level posts with `thread` / `link` / `new` suggestion. |
+| `/api/media/analyze` | POST | Member+ multipart voice/video analysis into a structured draft + highlights. |
 | `/api/search` | GET | `?q=&category=&room_id=` Qdrant semantic search with SQLite fallback. |
 | `/api/uploads`, `/api/uploads/[filename]` | POST, GET/HEAD | Member+ media uploads; range-capable streaming. |
 | `/api/belfry/export`, `/api/belfry/me` | GET | Belfry member data export / profile proxy. |
@@ -104,10 +109,11 @@ npm run build && npm start
 
 ```
 src/app/            Next.js App Router pages and API routes
-src/components/     WikiShell, TopBar, SidebarNav, SearchModal, Markdown, page clients
+src/components/     WikiShell, TopBar, SidebarNav, MainPageClient, WikiEditorClient,
+                    WikiArticleClient, VideoHighlightPlayer, SearchModal, Markdown, …
 src/components/ui/  shadcn/ui primitives (button, dialog, tabs, select, sheet, …)
-src/lib/            SQLite (db.ts), Qdrant (qdrant.ts), auth, RBAC, config, helpers
-tests/              Vitest suites for auth, session, export, API routes
+src/lib/            SQLite (db.ts), Qdrant (qdrant.ts), auth, RBAC, related, helpers
+tests/              Vitest suites for auth, session, export, API routes, backend Pass 1
 Dockerfile          Multi-stage node:22-bookworm-slim image
 docker-compose.yml  hub-wiki (:8182) + qdrant (v1.13.4)
 ```

@@ -12,20 +12,25 @@ interface WikiShellProps {
   children: ReactNode;
 }
 
-/** Shared 3-column wiki shell: top bar, left navigation, and reading column. */
+/** Shared 3-column editorial shell: top bar, left navigation, and reading column. */
 export function WikiShell({ rooms, pages, children }: WikiShellProps) {
   return (
     <div className="flex min-h-screen flex-col bg-background">
       <TopBar rooms={rooms} pages={pages} />
       <div className="mx-auto flex w-full max-w-[1440px] flex-1">
-        <aside className="hidden w-[260px] shrink-0 border-r border-border bg-[var(--sidebar)] lg:block">
+        <aside className="hidden w-[260px] shrink-0 border-r border-sidebar-border bg-sidebar lg:block">
           <div className="sticky top-14 h-[calc(100vh-3.5rem)]">
             <SidebarNav pages={pages} rooms={rooms} />
           </div>
         </aside>
-        <main id="main" className="min-w-0 flex-1 px-4 py-8 sm:px-6 lg:px-8">
-          <PageTransition>{children}</PageTransition>
-        </main>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <main id="main" className="min-w-0 flex-1 px-4 py-8 sm:px-6 lg:px-8">
+            <PageTransition>{children}</PageTransition>
+          </main>
+          <footer className="border-t border-border/70 px-4 py-5 text-center text-xs text-muted-foreground sm:px-6 lg:px-8">
+            Valley of the Commons · Commons Hub, Austria · Powered by OpenBelfry
+          </footer>
+        </div>
       </div>
     </div>
   );

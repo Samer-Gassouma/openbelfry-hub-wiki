@@ -10,16 +10,19 @@ type Db = InstanceType<typeof Database>;
 
 export type LocationMode = "indoor" | "outdoor";
 
-export type EntryType = "wiki" | "blog" | "thread";
+export type EntryType = "post" | "wiki" | "blog" | "thread";
 
-export const ENTRY_TYPES: readonly EntryType[] = ["wiki", "blog", "thread"] as const;
+export const ENTRY_TYPES: readonly EntryType[] = ["post", "wiki", "blog", "thread"] as const;
+
+/** Entry types that represent top-level posts (anything that is not a sub-post thread). */
+export const TOP_LEVEL_ENTRY_TYPES: readonly EntryType[] = ["post", "wiki", "blog"] as const;
 
 export function isEntryType(value: unknown): value is EntryType {
   return typeof value === "string" && (ENTRY_TYPES as readonly string[]).includes(value);
 }
 
 function normalizeEntryType(value: unknown): EntryType {
-  return isEntryType(value) ? value : "wiki";
+  return isEntryType(value) ? value : "post";
 }
 
 export interface Room {
@@ -155,6 +158,8 @@ export interface WikiPageFilters {
   roomId?: string;
   status?: string;
   entryType?: EntryType;
+  /** When true, only return top-level posts (entry_type != 'thread'). */
+  topLevel?: boolean;
   parentSlug?: string | null;
 }
 
@@ -338,10 +343,10 @@ function mapRevision(row: RevisionRow): WikiRevision {
 const SEED_ROOMS: Room[] = [
   {
     id: "main-hall",
-    name: "Main Hall",
+    name: "Main Hall & Gathering Space",
     floor: 0,
     zoneType: "indoor",
-    description: "Open presentation and demo stage with seating for 60, the AV rig, and community boards.",
+    description: "Open gathering hall for weekly theme sessions, lightning talks, demos, and community meals.",
     x: -4.5,
     y: 0,
     z: -3.5,
@@ -351,25 +356,11 @@ const SEED_ROOMS: Room[] = [
     scanGlbUrl: null,
   },
   {
-    id: "hardware-lab",
-    name: "Hardware Lab",
-    floor: 0,
-    zoneType: "indoor",
-    description: "Soldering benches with fume extraction, three 3D printers, test equipment, and component storage.",
-    x: 4.0,
-    y: 0,
-    z: -3.5,
-    width: 6.5,
-    depth: 6,
-    color: "#f59e0b",
-    scanGlbUrl: null,
-  },
-  {
     id: "kitchen-coffee",
-    name: "Kitchen & Coffee Bar",
+    name: "Community Kitchen & Coffee Bar",
     floor: 0,
     zoneType: "indoor",
-    description: "Shared kitchen, espresso bar, house grinder, fridge, and dishwashing station.",
+    description: "Shared kitchen, espresso bar, grinder, fridge, and dishwashing station for community meals and coffee.",
     x: -4.5,
     y: 0,
     z: 3.8,
@@ -380,10 +371,10 @@ const SEED_ROOMS: Room[] = [
   },
   {
     id: "quiet-coworking",
-    name: "Quiet Co-working",
+    name: "Quiet Coworking & Call Booths",
     floor: 1,
     zoneType: "indoor",
-    description: "Upstairs focus area with monitor desks, two bookable call booths, and a reading nook.",
+    description: "Upstairs focus area with monitor desks, bookable call booths, and a reading nook.",
     x: 4.0,
     y: 3.4,
     z: 3.8,
@@ -393,11 +384,25 @@ const SEED_ROOMS: Room[] = [
     scanGlbUrl: null,
   },
   {
+    id: "hardware-lab",
+    name: "Convivial Tech & Hardware Workshop",
+    floor: 0,
+    zoneType: "indoor",
+    description: "Soldering benches with fume extraction, 3D printers, test equipment, and tools for open hardware prototyping.",
+    x: 4.0,
+    y: 0,
+    z: -3.5,
+    width: 6.5,
+    depth: 6,
+    color: "#f59e0b",
+    scanGlbUrl: null,
+  },
+  {
     id: "outdoor-courtyard",
-    name: "Outdoor Courtyard",
+    name: "Courtyard, Trails & Alpine Valley",
     floor: 0,
     zoneType: "outdoor",
-    description: "Garden courtyard with bike racks, picnic tables, rooftop access, and the sunset BBQ grill.",
+    description: "Garden courtyard and gateway to alpine trails, rivers, forests, and the surrounding valley.",
     x: -0.25,
     y: 0,
     z: 10.2,
@@ -411,42 +416,50 @@ const SEED_ROOMS: Room[] = [
 function seedPages(now: string): WikiPage[] {
   return [
     {
-      id: "page-welcome-to-the-hub",
-      slug: "welcome-to-the-hub",
-      title: "Welcome to the Hub",
+      id: "page-welcome-to-valley-of-the-commons",
+      slug: "welcome-to-valley-of-the-commons",
+      title: "Welcome to Valley of the Commons",
       summary:
-        "Start here: Wi-Fi and door access, a floor-by-floor tour of Hack the Hub, and how to contribute to this community wiki.",
-      markdownBody: `Hack the Hub is a shared community workspace spread across two floors and a garden courtyard. This guide covers the basics you need for a great first visit — getting online, getting in, finding each room, and helping keep this wiki useful.
+        "Start here: what Valley of the Commons is, when the Second Edition runs at Commons Hub in Austria, and the nine weekly worlds to explore.",
+      markdownBody: `Valley of the Commons is a nine-week gathering at Commons Hub in Austria. The Second Edition runs from 4 July to 5 September 2027 in an alpine valley surrounded by rocky mountains, lush forests, and pristine rivers.
 
-## Getting connected
+## What Valley of the Commons is
 
-### Wi-Fi
-Connect to \`HackTheHub\` with the password written on the chalkboard beside the espresso bar. Guests can use \`HackTheHub-Guest\`, which is rate-limited and asks for a code from the front desk. Wired Ethernet and an open guest outlet live under the tables in the Main Hall if you need a stable connection for a demo.
+### A shared gathering in an alpine valley
+Valley of the Commons brings people together at Commons Hub to live, learn, build, and practice commoning for nine weeks. Expect a mix of shared meals, hands-on workshops, deep conversations, outdoor time, and open space to start your own sessions.
 
-### Door access
-The street entrance and the courtyard gate use your Belfry pass. Scan at the reader and wait for the green light before pulling the door. The building is open to members from 07:00 to 23:00; hosts can approve after-hours access for events. Never prop the street door open, and always pull it fully shut behind you.
+### Nine weeks. Nine worlds to explore
+Each week of the Second Edition opens a different world:
+- **Commoning** — shared stewardship, governance, and everyday practices for living and working together.
+- **Distributed Computing & Convivial Technologies** — resilient, community-owned tools and technology that fits human scale.
+- **AI: Promise & Peril** — honest exploration of what AI enables, what it risks, and how communities can shape it.
+- **Prologue to Protopia** — prototypes, stories, and practices for a better-than-present future.
+- **Intersect** — connections across disciplines, communities, and ways of knowing.
+- **The Happening** — participation, co-creation, and collective experience.
+- **Privacy & Autonomy** — practical digital safety, self-determination, and control over your own data.
+- **More-than-Human** — ecology, rivers, forests, mountains, and the living world we share.
+- **Mutualism & Solidarity Economies** — cooperation, care, and economies built on mutual support.
 
-### Finding your way around
-- **Ground floor** — Main Hall and demo stage at the north end, Hardware Lab to the east, Kitchen & Coffee Bar to the west, and the Outdoor Courtyard through the back doors.
-- **First floor** — Quiet Coworking, monitor desks, and two bookable call booths up the main stairs.
-- **Rooftop access** — through the east stairwell off the courtyard, weather permitting.
-- Room pages on this wiki list their pin on the map and the steward to contact if something is wrong.
+## Getting ready
 
-## Using the wiki
+### Planning to join
+Start with Visiting & Preparing for the Valley for practical guidance on preparing for an alpine summer and connecting with hosts before you travel. Check the official Valley of the Commons website and messages from @commons-hosts on Belfry for current dates, registration, and arrival details.
 
-### Reading and searching
-Every published guide is readable by anyone with a Belfry sign-in (the \`viewer\` role). Use the search box on the Explore page to search semantically — try phrases like "backflush the espresso machine" or "book a call booth". Each page has a contents list on the right so you can jump straight to a section.
+### Once you are here
+Sign in with Belfry, read Belfry Accounts, Roles & House Culture, and find your way around the five hub spaces: the Main Hall & Gathering Space, the Community Kitchen & Coffee Bar, Quiet Coworking & Call Booths, the Convivial Tech & Hardware Workshop, and the Courtyard, Trails & Alpine Valley.
 
-### Contributing
-Members and hosts can create and edit guides. Click **Create** in the navigation bar, choose a category and the room the guide belongs to, and write in plain Markdown. Use \`##\` for main sections and \`###\` for subsections so the contents list stays tidy. Keep rules short and actionable, and name the steward who can answer questions.
+## Using this wiki
 
-### Reporting problems
-Spotted an out-of-date rule, a broken link, or a hazard? Ping \`@hub-hosts\` in the community chat or leave a note in the steward log at the front desk. For urgent safety issues, contact a host on duty immediately rather than editing the page alone.`,
+### Find what you need
+Every published post is readable with a Belfry sign-in. Search by phrase, browse by category, or open a space to see its guide and sub-posts.
+
+### Add what you learn
+Members and hosts can create top-level posts and reply with sub-posts (threads). Use ## headings for main sections and ### for subsections, name a steward, and link related posts so the next person can follow the thread.`,
       category: "guide",
       status: "published",
-      entryType: "wiki",
+      entryType: "post",
       parentSlug: null,
-      relatedSlugs: [],
+      relatedSlugs: ["visiting-and-getting-here", "belfry-accounts-and-roles"],
       videoUrl: null,
       audioUrl: null,
       roomId: "main-hall",
@@ -459,393 +472,139 @@ Spotted an out-of-date rule, a broken link, or a hazard? Ping \`@hub-hosts\` in 
       pinY: 0.4,
       pinZ: -2.2,
       requiredRole: "viewer",
-      stewardContact: "@hub-hosts",
+      stewardContact: "@commons-hosts",
       rules: [
         "Sign in with Belfry before using shared space or equipment.",
-        "Scan your pass at the reader and never prop the street door open.",
         "Treat every room like a shared library — leave it cleaner than you found it.",
-        "Ping @hub-hosts if something is broken, missing, or unsafe.",
+        "Ping @commons-hosts if something is broken, missing, or unsafe.",
       ],
       media: [],
       highlights: [],
       videoHighlights: [],
       authorPubkey: "hub-seed-stewards",
-      authorName: "Hack the Hub Stewards",
+      authorName: "Valley of the Commons Stewards",
       createdAt: now,
       updatedAt: now,
     },
     {
-      id: "page-espresso-machine-coffee-bar",
-      slug: "espresso-machine-coffee-bar",
-      title: "Espresso Machine & Coffee Bar",
+      id: "page-visiting-and-getting-here",
+      slug: "visiting-and-getting-here",
+      title: "Visiting & Preparing for the Valley",
       summary:
-        "How to start the bar, pull a clean shot, steam milk, backflush the group head, and keep beans and milk stocked.",
-      markdownBody: `The coffee bar runs along the north wall of the Kitchen & Coffee Bar. It pairs a dual-boiler espresso machine with a shared grinder, a kettle for tea, and a small milk fridge. Anyone with a Belfry sign-in may use it — please leave it ready for the next person.
+        "Practical preparation for people planning to join the valley: what to expect, what to pack for mountains, rivers, and forests, how arrival orientation works, and how to connect with hosts on Belfry.",
+      markdownBody: `Valley of the Commons takes place at Commons Hub in Austria, in an alpine valley surrounded by rocky mountains, lush forests, and pristine rivers. This guide is for people thinking about coming to the Second Edition (4 July - 5 September 2027), and for anyone preparing to arrive.
 
-## Starting up
+## Before you travel
 
-### Water and power
-Check that the water reservoir is at least half full and use the filtered tap beside the sink to top it up. Flip the red rocker switch beside the grinder and give the machine about 12 minutes to come to temperature. The pressure gauge should settle in the green band before you pull a shot.
+### Confirm your plans
+The Second Edition runs from 4 July to 5 September 2027 at Commons Hub in Austria. Check the official Valley of the Commons website and messages from @commons-hosts on Belfry for registration, travel advice, and arrival details before you book anything.
 
-### Checking the grinder
-The grinder is dialled in for the current house beans and marked with a green tape line. Do not move the collar unless you are dialling in a brand-new bag, and write the new setting on the whiteboard if you do.
+### What to expect in an alpine village
+Expect mountain weather that can change quickly: warm sunny afternoons, cool evenings, and occasional rain. Village life is quieter and more seasonal than a city. Bring patience, flexibility, and a willingness to share space and meals with others.
 
-## Pulling a shot
+### Packing for mountains, rivers, and forests
+For a full list, open the sub-post Packing checklist for an alpine summer at Commons Hub. At a minimum, bring:
+- Layers and a waterproof outer shell.
+- Sturdy shoes for walking and a separate pair of sandals or water shoes for rivers.
+- A refillable water bottle, sun protection, and a warm layer for evenings.
+- Any personal medication you need, plus a small first-aid kit.
 
-### Dose and tamp
-Weigh 18 g of ground coffee into the double basket, level the bed with your finger, and tamp straight down with steady pressure. Wipe the rim and lock the portafilter firmly into the group head.
+## Arriving and orientation
 
-### Timing the extraction
-Start the shot and aim for roughly 28–32 seconds and about 36 g of espresso out for a double. If it runs fast and tastes sour, grind finer; if it chokes and tastes bitter, grind coarser. Tap the puck into the knock box, rinse the basket, and wipe the group head.
+### Arrival orientation
+Arrival orientation introduces the Commons Hub spaces, shared house culture, safety basics, and the weekly rhythm of the nine worlds. Look out for the orientation notice from your hosts and ask at the Main Hall & Gathering Space if you are unsure where to start.
 
-## Steaming milk
+### Connecting with hosts on Belfry
+Sign in to this wiki with Belfry. In Belfry, find the valley group and message @commons-hosts with your arrival questions. Hosts and stewards also post updates here and in community channels, so check your notifications before travelling.
 
-### Pitcher and temperature
-Fill a cold pitcher about one-third full, purge the steam wand for a second, and start steaming with the tip just under the surface to stretch the milk. Roll the pitcher to incorporate the foam and stop at 60–65 °C — never let it boil. Wipe the wand with a damp cloth and give a short purge after every use.
+## Supporting each other
 
-## Cleaning and backflushing
+### Ask early
+If you have accessibility needs, dietary requirements, or questions about the programme, contact @commons-hosts in advance so the community can help.
 
-### After every use
-Knock out the puck, rinse the basket and portafilter, wipe the steam wand and drip tray, and return the tamper and cloth to the bar. If you spill milk, clean it immediately so it does not bake onto the counter.
-
-### Weekly backflush
-Each Sunday the closing steward runs a detergent backflush with the blind basket and a daily water rinse is enough on other days. If you want to learn the routine, ask \`@barista-steward\` for a two-minute walkthrough.
-
-## Restocking beans and milk
-
-### Beans
-Keep unopened bags sealed in the drawer under the grinder and note the roast date on the clipboard when you open a new bag. When only the last quarter bag remains, message \`@barista-steward\` so a replacement is ordered before the weekend.
-
-### Milk
-Oat milk on the labelled upper shelf is for guests and anyone who prefers it; dairy milk stays on the lower shelf. Rotate stock so the oldest carton is used first, and discard anything past its date. Refill the kettle and wipe the counter before you leave.`,
-      category: "equipment",
+### Share what you learn
+After you arrive, add notes, photos, or short voice/video explainers to this wiki. If you find something missing in this guide, start a sub-post on this page so others can benefit.`,
+      category: "guide",
       status: "published",
-      entryType: "wiki",
+      entryType: "post",
       parentSlug: null,
-      relatedSlugs: [],
-      videoUrl: null,
-      audioUrl: null,
-      roomId: "kitchen-coffee",
-      locationMode: "indoor",
-      lat: null,
-      lng: null,
-      altitude: null,
-      heading: null,
-      pinX: -4.2,
-      pinY: 0.9,
-      pinZ: 4.1,
-      requiredRole: "viewer",
-      stewardContact: "@barista-steward",
-      rules: [
-        "Do not adjust the grinder unless dialling in a fresh bag of beans.",
-        "Clean the steam wand, basket, and drip tray after every use.",
-        "Aim for 18 g in, ~36 g out in 28–32 seconds for a double shot.",
-        "Log each new bean bag on the clipboard and flag the last bag.",
-        "Turn off the machine after 21:00 or when the floor is left empty.",
-      ],
-      media: [],
-      highlights: [],
-      videoHighlights: [],
-      authorPubkey: "hub-seed-stewards",
-      authorName: "Hack the Hub Stewards",
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: "page-hardware-lab-soldering-3d-printers",
-      slug: "hardware-lab-soldering-3d-printers",
-      title: "Hardware Lab & 3D Printers",
-      summary:
-        "Soldering bench setup and temperatures, fume extraction, the 3D printer queue, filament logging, and tool return.",
-      markdownBody: `The Hardware Lab has four soldering stations, two fume extractors, an oscilloscope bench, and three FDM printers — two Bambu Lab P1S units and one Prusa MK4. Members who have completed a bench induction may use the room; ask \`@lab-host\` if you need a walkthrough.
-
-## Soldering stations
-
-### Safety setup
-Put on safety glasses and turn on the fume extractor before heating an iron. Work on the ESD mat, keep drinks off the bench, and clear paper and packaging away from hot tips. If you are unsure which iron or tip to use, pick the medium chisel tip for wires and the fine conical tip for boards.
-
-### Temperature guide
-Set the station to 350 °C for leaded solder and 370 °C for lead-free solder; never exceed 400 °C. Tin the tip with a little solder before starting and again before returning the iron to its stand. Switch the station off at the wall when you finish — never leave a powered iron unattended.
-
-### Solder and supplies
-Lead-free solder lives in the blue spool holder and leaded solder is sealed in the grey drawer. Heat-shrink, flux, braid, and spare tips are in the labelled drawers under the bench. Return anything you borrow so the next member can find it.
-
-## Fume extraction
-
-### Using the extractor
-Position the extractor hood about 15 cm from the joint, on the side away from your face, so smoke is pulled away from you. Check that the airflow indicator ribbon moves before you start. Leave the fan running for two minutes after the last joint to clear residual smoke.
-
-### Filters and maintenance
-Report a clogged filter or a noisy fan to \`@lab-host\` and note it on the maintenance tag. Do not remove or tape over the filters. If the extractor fails, stop soldering and move the work to another station.
-
-## 3D printer queue
-
-### Selecting a printer
-Slice with the shared \`Hub PLA\` profile unless the guide for your material says otherwise. The two Bambu P1S printers are best for quick PLA parts; the Prusa MK4 is reserved for flexibles, PETG, and jobs that need a textured sheet.
-
-### Booking the queue
-Reserve a printer on the lab calendar before you slice, and cancel promptly if your plans change. Peak slots are limited to two hours, and you should stay for the first layer whenever you can. Remove purge lines, skirts, and brims from the plate before you leave.
-
-### Overnight prints
-Unattended overnight prints must be under six hours and started before 22:00. Check the first layer in person before you walk away, and only run PLA or PETG overnight — no ABS or harsh materials.
-
-## Filament logging
-
-### Spools and storage
-Open spools go back into the sealed dry box under the printers, and unopened spools stay on the top shelf. Note the humidity reading from the hygrometer on the whiteboard each morning. PETG should always return to a sealed box with desiccant.
-
-### Logging usage
-When you start a print, write the spool ID, printer, and estimated grams on the whiteboard queue log. If a spool runs out mid-print, mark it empty on the log and message \`@lab-host\` so it can be reordered.
-
-## Tool return
-
-### Shadow board
-Calipers, hex keys, wire cutters, the multimeter, and the hot-air station each have a painted outline on the shadow board. Put every tool back on its outline before you leave the bench. If a tool is missing, post in the lab channel rather than taking one from another bench.
-
-### End of session
-Clear the build plate, sweep scraps and wire clippings into the bin, wipe the bench, and switch off the iron and fume extractor. Close the lab door and make sure the coffee pot is not left running.`,
-      category: "equipment",
-      status: "published",
-      entryType: "wiki",
-      parentSlug: null,
-      relatedSlugs: [],
-      videoUrl: null,
-      audioUrl: null,
-      roomId: "hardware-lab",
-      locationMode: "indoor",
-      lat: null,
-      lng: null,
-      altitude: null,
-      heading: null,
-      pinX: 3.8,
-      pinY: 0.9,
-      pinZ: -3.2,
-      requiredRole: "member",
-      stewardContact: "@lab-host",
-      rules: [
-        "Safety glasses and fume extraction are mandatory at soldering benches.",
-        "Never leave a powered soldering iron unattended; keep the tip under 400 °C.",
-        "Book the 3D printer queue before slicing and cancel if you cannot make it.",
-        "Log spool ID and estimated grams on the whiteboard, and return spools to the dry box.",
-        "Overnight prints must run under six hours and start before 22:00.",
-        "Return every tool to its outline on the shadow board when finished.",
-      ],
-      media: [],
-      highlights: [],
-      videoHighlights: [],
-      authorPubkey: "hub-seed-stewards",
-      authorName: "Hack the Hub Stewards",
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: "page-quiet-coworking-call-booths",
-      slug: "quiet-coworking-call-booths",
-      title: "Quiet Coworking & Call Booths",
-      summary:
-        "Upstairs focus rules: deep-work hours, using the monitor desks, booking the two call booths, and desk etiquette.",
-      markdownBody: `Quiet Coworking is the upstairs focus room. Treat it like a library: quiet conversation is welcome, but calls, meetings, and anything with sound belong in a call booth or the courtyard.
-
-## The quiet floor
-
-### Hours and expectations
-The room is open from 07:00 to 22:00 for anyone with a Belfry sign-in. Use headphones for music, videos, and notifications, and switch notifications to silent when you sit down. Short, quiet questions are fine; anything longer than a minute or two should move to a booth or the hallway.
-
-### Room layout
-The window wall has the monitor desks and standing desks, the reading nook sits in the back corner, and the two call booths are beside the stairs. Whiteboards are available for quick sketches — wipe them clean before you leave.
-
-## Deep-work hours
-
-### Peak focus blocks
-Weekday mornings (09:00–12:00) and afternoons (14:00–17:00) are deep-work hours. During these blocks, keep voices low, take all calls out of the room, and avoid holding stand-up meetings at desks. If you need to pair on a screen-heavy task, use the reading nook or a booth.
-
-### Reading nook
-The nook is reserved for silent reading and screen-free pairing. Please do not take calls, play audio, or hold group discussions there. Leave the cushions and blanket folded when you finish.
-
-## Monitor desks
-
-### Available desks
-There are six hot desks, four of them fitted with a 27-inch monitor, keyboard, and USB-C dock. Desks are first-come, first-served; if you step away for more than 30 minutes, pack up your things so someone else can use the space. The docks support HDMI or USB-C and charge a laptop at up to 60 W.
-
-### Desk etiquette
-No food or uncovered drinks at monitor desks — use the kitchen bar for meals. Wipe the desk, coil or tuck your cables, and log out of shared browser profiles before leaving. Report a broken monitor, dock, or lamp to \`@hub-hosts\` and add a note to the whiteboard.
-
-## Call booths
-
-### Booking a booth
-The two booths are bookable on the shared calendar; scan the QR code on each door to check availability or book. Sessions are capped at 45 minutes with a 5-minute buffer between bookings. If you finish early, release the rest of your slot so other members can use it.
-
-### Inside the booth
-Close the door fully, use headphones, and keep your voice at a normal conversational level. The booths are ventilated but not soundproof — avoid speakerphone. Switch off the light and fan, and leave the door open when you leave.
-
-## Reporting issues
-
-### Escalation
-If someone is being disruptive, ping \`@hub-hosts\` instead of confronting them directly. For urgent building or safety issues, contact the host on duty. Lost and found items are held at the front desk for one week.`,
-      category: "space",
-      status: "published",
-      entryType: "wiki",
-      parentSlug: null,
-      relatedSlugs: [],
-      videoUrl: null,
-      audioUrl: null,
-      roomId: "quiet-coworking",
-      locationMode: "indoor",
-      lat: null,
-      lng: null,
-      altitude: null,
-      heading: null,
-      pinX: 4.1,
-      pinY: 3.6,
-      pinZ: 4.2,
-      requiredRole: "viewer",
-      stewardContact: "@hub-hosts",
-      rules: [
-        "Take calls and meetings in a call booth or the courtyard, never at a desk.",
-        "Use headphones for all audio and keep phone notifications silent.",
-        "Respect deep-work hours (weekday 09:00–12:00 and 14:00–17:00).",
-        "Leave a hot desk after 30 minutes away so others can use it.",
-        "Book call booths on the shared calendar and release unused time.",
-        "No food or uncovered drinks at monitor desks.",
-      ],
-      media: [],
-      highlights: [],
-      videoHighlights: [],
-      authorPubkey: "hub-seed-stewards",
-      authorName: "Hack the Hub Stewards",
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: "page-outdoor-courtyard-and-rooftop",
-      slug: "outdoor-courtyard-and-rooftop",
-      title: "Outdoor Courtyard & Rooftop",
-      summary:
-        "Evening hangouts, shared bikes and racks, running the BBQ grill safely, and neighbor quiet hours after 22:00.",
-      markdownBody: `The Outdoor Courtyard is the garden space behind the Kitchen & Coffee Bar, with the rooftop reached through the east stairwell. It hosts evening hangouts and the Thursday sunset BBQ during the warmer months. The courtyard gate pin sits at latitude 48.2082, longitude 16.3738.
-
-## Courtyard and rooftop access
-
-### Hours
-The courtyard is open to members from 07:00 to 22:00. The rooftop closes at 21:30 and may be closed at short notice for wind or rain. Both areas are closed during storms because of falling branches and loose furniture. Hosts may extend hours for a booked event.
-
-### Weather rules
-If it starts to rain, move into the Main Hall or the covered walkway by the front entrance. Bring cushions, paper, and any borrowed blankets inside. In high wind, fold the parasols and move the picnic tables closer to the building.
-
-## Evening hangouts
-
-### Regular nights
-Thursday evenings are the sunset BBQ; Fridays alternate between board games and outdoor film nights — check the community calendar. Quiet conversation, drinks, and non-amplified music are welcome until 22:00. Keep the walkway to the kitchen clear for catering and accessibility.
-
-### Furniture and dishes
-Use the folding tables in the shed and return them to the same spot when you finish. Take all plates, cups, and rubbish inside to the kitchen — the courtyard bins are for dry recycling only. Put chairs back around the tables; do not leave them scattered across the lawn.
-
-## Shared bikes and racks
-
-### Using shared bikes
-The two community bikes are labelled **Hub 1** and **Hub 2** and live in the covered east rack. Members may borrow them for errands during the day; take the lock key from the hook by the courtyard door and return it with the bike. Wear a helmet (two spares hang on the rack) and report a flat tyre or brake problem to \`@outdoor-steward\` immediately. Do not take the shared bikes overnight.
-
-### Bike parking
-Lock personal bikes only to the covered racks along the east wall. Cargo bikes and trailers use the two long racks by the gate. Never lock bikes to picnic tables, planters, or the gate itself, and bring bikes inside only for repairs in the Hardware Lab.
-
-## Grill and BBQ cleanup
-
-### Lighting the grill
-Wheel the grill from under the tarp to the marked concrete pad away from the trees and the building. Open the gas valve slowly at the bottle, then press the igniter; if it does not light within a few seconds, turn the gas off, wait, and try again. Never walk away from a lit grill, and keep the fire extinguisher mounted by the courtyard door within arm's reach. Vegan and veggie options go on the upper rack with the labelled tongs.
-
-### Cleanup checklist
-Close the gas valve at the bottle first, then let the grill burn off and cool completely before covering it. Scrape the grates, empty the grease tray into the kitchen bin, wipe the side shelves, and wheel the grill back under the tarp. Confirm the gas bottle is closed and the extinguisher is back on its bracket.
-
-## Neighbor quiet hours
-
-### After 22:00
-The courtyard borders residential gardens, so quiet hours run from 22:00 to 07:00. After 22:00 there is no amplified music or speaker use in the courtyard, and voices should stay low. Move evening conversations inside the Main Hall or to the Kitchen; close the courtyard gate gently and make sure the string lights are switched off.`,
-      category: "activity-outside",
-      status: "published",
-      entryType: "wiki",
-      parentSlug: null,
-      relatedSlugs: [],
+      relatedSlugs: ["welcome-to-valley-of-the-commons", "alpine-trails-rivers-and-outdoor-life"],
       videoUrl: null,
       audioUrl: null,
       roomId: "outdoor-courtyard",
       locationMode: "outdoor",
-      lat: 48.2082,
-      lng: 16.3738,
-      altitude: 171,
-      heading: 0,
+      lat: null,
+      lng: null,
+      altitude: null,
+      heading: null,
       pinX: -0.25,
-      pinY: 0,
+      pinY: 0.2,
       pinZ: 10.2,
-      requiredRole: "member",
-      stewardContact: "@outdoor-steward",
+      requiredRole: "viewer",
+      stewardContact: "@commons-hosts",
       rules: [
-        "Courtyard is open 07:00–22:00; rooftop closes at 21:30.",
-        "Never leave a lit grill unattended; keep the extinguisher within reach.",
-        "Close the gas bottle after cooking and let the grill cool before covering.",
-        "Lock personal bikes only to the designated racks; return shared bikes and keys.",
-        "Respect neighbor quiet hours after 22:00 — no amplified sound, keep voices low.",
-        "Take dishes and rubbish inside and return furniture to where you found it.",
+        "Check the official valley website and Belfry updates before you travel.",
+        "Prepare for changing mountain weather with layers and rain protection.",
+        "Message @commons-hosts early if you have accessibility or dietary needs.",
       ],
       media: [],
       highlights: [],
       videoHighlights: [],
       authorPubkey: "hub-seed-stewards",
-      authorName: "Hack the Hub Stewards",
+      authorName: "Valley of the Commons Stewards",
       createdAt: now,
       updatedAt: now,
     },
     {
-      id: "page-guest-access-and-house-rules",
-      slug: "guest-access-and-house-rules",
-      title: "Guest Access & House Rules",
+      id: "page-belfry-accounts-and-roles",
+      slug: "belfry-accounts-and-roles",
+      title: "Belfry Accounts, Roles & House Culture",
       summary:
-        "Belfry membership roles explained, bringing day guests, kitchen cleanup, and the closing checklist for the last person out.",
-      markdownBody: `Hack the Hub runs on a simple trust model: everyone signs in with Belfry, and the role attached to your account decides what you can do. This page explains the roles, how to bring a guest for the day, and the shared house rules that keep the building welcoming and safe.
+        "How Sign in with Belfry works, what viewers, members, and hosts can do, and the commoning and guest etiquette that keeps the hub welcoming.",
+      markdownBody: `Valley of the Commons uses Belfry as the shared identity and account layer for the wiki and hub spaces. This page explains the account roles, how stewardship works, and how to take part in the wiki.
 
-## Belfry membership roles
+## Signing in with Belfry
+
+### One account for the hub
+Choose "Sign in with Belfry" in the top bar. Your Belfry account identifies you across the wiki, messages, and hub tools without a separate password for each service.
+
+### If you cannot sign in
+Make sure you are using the right Belfry domain, or ask @commons-hosts for help. Local demo accounts may be available in development environments, but real participation uses a real Belfry sign-in.
+
+## Roles
 
 ### Viewer
-Anyone who signs in with a Belfry account is a \`viewer\` by default. Viewers can read every published wiki guide, browse the room directory, and use search. They cannot edit pages, book equipment, or bring guests.
+Anyone signed in with Belfry can read published posts, browse spaces, and use search. Viewers can comment through hosts and attend public sessions.
 
 ### Member
-Belfry members are \`member\` role. Members can create and edit wiki pages, book call booths and the 3D printers after an induction, use the coffee bar and shared bikes, and bring day guests. Some equipment and outdoor activities require a member sign-in before use.
+Members can create and edit posts on the wiki, start sub-posts (threads), and use shared rooms and equipment after any required orientation. Check each space guide for its access requirements.
 
 ### Host
-Hosts are community stewards. They can manage rooms and pins, approve after-hours access and events, publish closing notices, and help with incidents. Hosts are listed as \`@hub-hosts\` in this wiki; specific spaces have their own stewards such as \`@lab-host\` and \`@av-steward\`.
+Hosts are community stewards who welcome newcomers, look after spaces, moderate the wiki, and coordinate weekly gatherings. Steward contacts are listed on each post (for example @commons-hosts, @kitchen-stewards, @workshop-stewards, @av-stewards, and @outdoor-stewards).
 
-## Bringing day guests
+## Commoning and house culture
 
-### Signing in guests
-Each member may bring up to two day guests at a time. Sign them in at the front desk in the Main Hall, write their name and your name in the guest log, and hand them a visitor badge. Guests should stay with their host in shared rooms and must not enter the Hardware Lab without a host present.
+### Stewardship, not service
+Everyone helps keep shared spaces usable: wipe counters, return tools, reset chairs, and report problems early. Stewards coordinate, but the hub works because everyone participates.
 
-### Guest responsibilities
-Guests are welcome to use the Main Hall, Kitchen, Quiet Coworking, and Courtyard while accompanied. They may not operate the soldering stations, 3D printers, or BBQ grill without a member present, and they cannot use the Belfry door pass to enter alone. After-hours guests require host approval at least 24 hours in advance.
+### Guest etiquette
+Guests should stay with the member who invited them, respect shared-space quiet and safety rules, and leave rooms as they found them. Ask @commons-hosts before bringing guests into restricted workshop areas.
 
-## Kitchen cleanup
+### Safety and respect
+Use safety equipment where required, respect others' privacy and boundaries, and raise concerns with a host rather than confronting someone alone. For urgent safety issues, find a host right away.
 
-### After eating
-Wash, dry, and return every dish to the cupboard on the same visit — do not leave items in the drying rack overnight. Wipe the counter and table, clear crumbs from the sink, and put the sponge back on the riser. Take recycling to the bin by the courtyard door and compost to the green caddy.
+## Contributing to this wiki
 
-### Shared fridge rules
-Label anything you put in the fridge with your name and the date. Unlabelled or expired food is cleared every Friday at 17:00. Keep strong-smelling food sealed and use the lower shelf for large containers. Clean up spills immediately so the fridge stays pleasant for everyone.
+### Creating posts and sub-posts
+Top-level posts cover a space, guide, rule, or project. Use sub-posts (threads) for questions, updates, and detailed notes under an existing post. Link related posts so readers can move between them.
 
-## Closing checklist
-
-### Last person out
-If you are the last person in the building, run the closing checklist before leaving:
-1. Check the Main Hall, Hardware Lab, Kitchen, Quiet Coworking, and Courtyard are empty and tidy.
-2. Switch off soldering irons, fume extractors, and the espresso machine; confirm the grill gas is closed.
-3. Close and latch all windows; shut the courtyard gate and lock the rooftop stair door.
-4. Turn off lights and the projector, then arm the alarm and lock the street entrance.
-5. Post a short closing note in the community chat tagging \`@hub-hosts\`.
-
-### Handover notes
-Log any damage, missing supply, or broken equipment in the steward log and tag the relevant steward. If something is unsafe, do not leave it for the next day — contact the host on duty.`,
+### Writing style
+Write in plain Markdown with ## main sections and ### subsections. Keep summaries short, name the responsible steward, and update rules when the community agrees on a change.`,
       category: "rule",
       status: "published",
-      entryType: "wiki",
+      entryType: "post",
       parentSlug: null,
-      relatedSlugs: [],
+      relatedSlugs: ["welcome-to-valley-of-the-commons", "main-hall-and-gatherings"],
       videoUrl: null,
       audioUrl: null,
       roomId: "main-hall",
@@ -858,78 +617,287 @@ Log any damage, missing supply, or broken equipment in the steward log and tag t
       pinY: 0.4,
       pinZ: -3.5,
       requiredRole: "viewer",
-      stewardContact: "@hub-hosts",
+      stewardContact: "@commons-hosts",
       rules: [
-        "Sign in with Belfry to enter; only members and hosts may bring day guests.",
-        "Members must stay with their guests at all times and log them in at the front desk.",
-        "Wash, dry, and put away dishes immediately after eating.",
-        "Label fridge items with name and date; unlabelled food is cleared Fridays at 17:00.",
-        "Complete the closing checklist if you are the last person out of the building.",
-        "Report damage or safety issues to @hub-hosts the same day.",
+        "Sign in with Belfry to read and contribute to the wiki.",
+        "Members and hosts may create posts and sub-posts; keep edits constructive.",
+        "Stay with your guests, respect shared spaces, and ask before entering restricted areas.",
+        "Report damage or safety issues to @commons-hosts the same day.",
       ],
       media: [],
       highlights: [],
       videoHighlights: [],
       authorPubkey: "hub-seed-stewards",
-      authorName: "Hack the Hub Stewards",
+      authorName: "Valley of the Commons Stewards",
       createdAt: now,
       updatedAt: now,
     },
     {
-      id: "page-main-hall-av-demo-stage",
-      slug: "main-hall-av-demo-stage",
-      title: "Main Hall & Demo Stage",
+      id: "page-espresso-machine-coffee-bar",
+      slug: "espresso-machine-coffee-bar",
+      title: "Community Kitchen & Coffee Bar",
       summary:
-        "Connect a laptop over HDMI or USB-C, run the wireless mics, host lightning talks, and reset the hall after an event.",
-      markdownBody: `The Main Hall seats 60 people and hosts Thursday lightning talks, community demos, and workshops. The low stage at the north end has a lectern with laptop inputs and a small AV rack; the mixer and projector are controlled from the wall panel labelled **Screen**.
+        "How to start the shared espresso machine, pull a clean shot, steam milk, backflush, and keep the community kitchen clean and stocked.",
+      markdownBody: `The Community Kitchen & Coffee Bar is where people cook together, make coffee, and talk. It is a shared space, so leave it cleaner than you found it and help the next person start their day easily.
 
-## The hall and stage
+## Espresso machine basics
 
-### Capacity and layout
-The default layout is six rows of ten chairs facing the stage, with an accessible aisle down the left side and space for wheelchairs at the front right. The demo tables fold away into the storage alcove behind the stage. Keep the emergency exits clear at all times.
+### Startup
+Check that the water reservoir is filled with fresh water and that the drip tray is empty. Turn the machine on and let it heat until the pressure and temperature indicators are stable, usually around 10 to 15 minutes. Purge the group head briefly before your first shot.
 
-### Booking the stage
-Reserve the hall on the shared calendar at least 24 hours before a talk or workshop, and tell \`@av-steward\` if you need extra mics or a rehearsal slot. Community lightning talks take priority on Thursday evenings; workshops should be scheduled on weekday mornings or afternoons.
+### Pulling a shot
+Weigh about 18 g of ground coffee into the double basket, level the bed, and tamp evenly. Lock the portafilter and start the shot. A useful starting point is roughly 36 g of espresso out in 28 to 32 seconds. Adjust the grind finer if the shot runs fast and tastes sour, or coarser if it chokes and tastes bitter.
 
-## Projector and display
+### Steaming milk
+Fill a cold pitcher about one third full. Purge the steam wand, then stretch the milk with the tip just under the surface and roll to incorporate foam. Stop around 60 to 65 °C so the milk stays sweet. Wipe the wand with a damp cloth and purge again after use.
 
-### HDMI connection
-The lectern has a tethered HDMI cable on input 2; an external HDMI cable for a guest laptop runs to the wall plate on input 3. Select the input on the **Screen** wall panel. If the picture does not appear, press the source button once to rescan, then check the laptop's display mirroring setting.
+### Cleaning and backflushing
+After every shot, knock out the puck, rinse the basket, and wipe the group head. Rinse the steam wand and clean any milk spills immediately. Run a water backflush at the end of the day, and follow @kitchen-stewards' posted routine for detergent backflushing.
 
-### USB-C connection
-A USB-C cable is also tethered to the lectern and supports video plus 60 W laptop charging. Use the same **Screen** panel to choose the USB-C input. Some laptops need a minute to negotiate the display; if it stays blank, unplug and replug the cable firmly.
+## Shared cooking
 
-### Powering down
-Switch the projector off using the **Screen** wall panel so the fan can finish its cool-down cycle. Never cut power at the wall or unplug the projector mid-cycle. Leave the remote in its cradle on the lectern.
+### Using the kitchen together
+Coordinate around meals and give others space at the stove and sink. Label any food you store with your name and date, and keep shared shelves and the fridge tidy. Ask before using ingredients that belong to someone else.
 
-## Wireless microphones
+### Cleaning up
+Wash, dry, and put away dishes after eating. Wipe counters and the table, clear the sink, and sort waste according to the labels by the bins. Take dishes and leftovers out of shared areas before leaving.
 
-### Handheld mics
-Two handheld wireless microphones live in the charging dock beside the AV rack and are labelled 1 and 2 on the mixer. Check the battery indicator before a session and swap the mic into the dock when you are done. Keep the antennas upright and unobstructed.
+## Restocking and upkeep
 
-### Lavalier and gain
-One clip-on lavalier mic is kept in the dock's third slot for presenters who prefer hands-free. Set the mixer gain so speech peaks below the yellow zone; if feedback starts, lower the gain slightly and move away from the speakers. Mute the mic when not in use and return it to its slot at the end.
+### Beans, milk, and supplies
+Keep unopened coffee beans sealed and note the roast date when a new bag is opened. Rotate milk and other shared supplies so older items are used first. If something is running low, message @kitchen-stewards so it can be restocked before the next meal.
 
-## Lightning talks
+### Reporting problems
+If the grinder needs recalibrating, the machine leaks, or a refrigerator is not keeping food cold, message @kitchen-stewards and add a note near the equipment. Do not attempt repairs you are not trained for.`,
+      category: "equipment",
+      status: "published",
+      entryType: "post",
+      parentSlug: null,
+      relatedSlugs: ["belfry-accounts-and-roles", "main-hall-and-gatherings"],
+      videoUrl: null,
+      audioUrl: null,
+      roomId: "kitchen-coffee",
+      locationMode: "indoor",
+      lat: null,
+      lng: null,
+      altitude: null,
+      heading: null,
+      pinX: -4.2,
+      pinY: 0.9,
+      pinZ: 4.1,
+      requiredRole: "viewer",
+      stewardContact: "@kitchen-stewards",
+      rules: [
+        "Clean the steam wand, basket, and drip tray after every use.",
+        "Aim for about 18 g in and 36 g out in 28–32 seconds for a double shot.",
+        "Label stored food with your name and date, and rotate shared supplies.",
+        "Wash, dry, and put away dishes immediately after eating.",
+        "Report machine faults or low stock to @kitchen-stewards.",
+      ],
+      media: [],
+      highlights: [],
+      videoHighlights: [],
+      authorPubkey: "hub-seed-stewards",
+      authorName: "Valley of the Commons Stewards",
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "page-quiet-coworking-call-booths",
+      slug: "quiet-coworking-call-booths",
+      title: "Quiet Coworking & Call Booths",
+      summary:
+        "Deep-work hours, monitor desks, call booths, and shared workspace etiquette for the upstairs focus area.",
+      markdownBody: `Quiet Coworking & Call Booths is the upstairs focus area for writing, coding, remote work, and online meetings. Treat it like a shared library: quiet conversation is welcome, but calls and meetings belong in a booth.
 
-### Format and timing
-Thursday lightning talks start at 18:30 and run five minutes per speaker with a one-minute changeover. The countdown timer sits on the lectern — give speakers a one-minute warning card and stop at five. Sign up on the talk sheet pinned beside the hall door or message \`@av-steward\`.
+## Deep-work hours
 
-### Running a slot
-As host, introduce each speaker by name and topic, keep an eye on the time, and take one or two questions if the schedule allows. Ask speakers to join the front row after their talk. Keep an eye on the back exit and remind attendees to move conversations to the Kitchen afterwards.
+### Respecting focus time
+Mornings and early afternoons are the busiest deep-work blocks. During these hours, keep voices low, use headphones for audio, and take calls to a booth. If a topic needs a longer discussion, move to the courtyard or the Main Hall & Gathering Space.
 
-## Resetting the space
+### Room layout
+The room has hot desks along the window wall, several desks with monitors and docking stations, a small reading nook, and two call booths. Whiteboards are for short sketches; wipe them when you finish.
 
-### Chairs and tables
-After an event, return chairs to the posted six-row layout (the diagram is on the wall by the light switch). Fold any demo tables and slide them back into the storage alcove. Check under seats for bottles, cables, and lost property.
+## Monitor desks
 
-### Clean and ready
-Wipe the lectern, coil cables and hang them on the blue hook behind the curtain, clear the whiteboard, and return the mixer to its home settings. Switch off the projector via the wall panel, turn off the stage lights, and confirm the mics are docked. Walk the hall once more before locking up.`,
+### Using a desk
+Monitors, keyboards, and docks are shared and available on a first-come basis. If you step away for more than about 30 minutes, pack up your things so someone else can use the space. Keep food and uncovered drinks away from desks and charge laptops using the dock or the marked outlets.
+
+### Leaving a desk
+Log out of shared browsers, wipe the desk, and tuck cables away before leaving. Report a broken monitor, dock, or lamp to @commons-hosts so it can be fixed.
+
+## Call booths
+
+### Booking and using booths
+Both booths can be reserved on the shared calendar; scan the code on the door or ask a host for the booking link. Keep sessions to the length of your slot and release unused time early if you finish. Close the door fully, use headphones, and keep your voice at a normal level. The booths reduce noise but are not fully soundproof, so avoid speakerphone.
+
+### After a call
+Switch off the light and fan if you used them, leave the door open, and take any cups or paper with you.
+
+## Shared workspace etiquette
+
+### Quiet and safety
+Use headphones for music and video, silence notifications, and avoid strong-smelling food. Keep walkways and emergency exits clear. If someone is disruptive, ping @commons-hosts instead of confronting them directly.`,
       category: "space",
       status: "published",
-      entryType: "wiki",
+      entryType: "post",
       parentSlug: null,
-      relatedSlugs: [],
+      relatedSlugs: ["belfry-accounts-and-roles", "workshops-hardware-and-tools"],
+      videoUrl: null,
+      audioUrl: null,
+      roomId: "quiet-coworking",
+      locationMode: "indoor",
+      lat: null,
+      lng: null,
+      altitude: null,
+      heading: null,
+      pinX: 4.1,
+      pinY: 3.6,
+      pinZ: 4.2,
+      requiredRole: "viewer",
+      stewardContact: "@commons-hosts",
+      rules: [
+        "Take calls and meetings in a call booth or the courtyard, never at a desk.",
+        "Use headphones for all audio and keep phone notifications silent.",
+        "Leave a hot desk after 30 minutes away so others can use it.",
+        "Book call booths on the shared calendar and release unused time.",
+        "No food or uncovered drinks at monitor desks.",
+      ],
+      media: [],
+      highlights: [],
+      videoHighlights: [],
+      authorPubkey: "hub-seed-stewards",
+      authorName: "Valley of the Commons Stewards",
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "page-workshops-hardware-and-tools",
+      slug: "workshops-hardware-and-tools",
+      title: "Convivial Tech & Hardware Workshop",
+      summary:
+        "Soldering stations, fume extraction, 3D printers, open hardware prototyping, and how to return tools in the Convivial Tech & Hardware Workshop.",
+      markdownBody: `The Convivial Tech & Hardware Workshop is a shared space for repairing, prototyping, and building open hardware. Members who have completed a safety orientation may use the soldering and fabrication tools; ask @workshop-stewards if you need an introduction.
+
+## Soldering stations
+
+### Safety setup
+Put on safety glasses and turn on the fume extractor before heating an iron. Work on the heat-resistant mat, keep drinks off the bench, and clear paper and packaging away from hot tips. Never leave a powered soldering iron unattended.
+
+### Temperature and technique
+Set the station to about 350 °C for leaded solder and 370 °C for lead-free solder, and never exceed 400 °C. Tin the tip before use and again before returning the iron to its stand. Use the correct tip for the job: a medium chisel tip for wires and a fine conical tip for circuit boards.
+
+### Supplies
+Solder, flux, heat-shrink, braid, and spare tips live in the labelled drawers. Return anything you borrow so the next person can find it.
+
+## Fume extraction
+
+### Using the extractor
+Position the hood about 15 cm from the joint and on the side away from your face. Check that the airflow indicator moves before you start. Leave the fan running for a couple of minutes after the last joint.
+
+### Maintenance
+Do not remove or cover filters. If the extractor is noisy or the airflow is weak, stop soldering, move to another station, and tag the equipment for @workshop-stewards.
+
+## 3D printers
+
+### Preparing a print
+Slice with the shared profile unless a steward has approved another material. Book the printer in the shared calendar before starting, and stay for the first layer whenever possible. Remove purge lines and support material from the build plate when you finish.
+
+### Materials and overnight prints
+Use the labelled filament spools and return open spools to the sealed storage box so they stay dry. Overnight prints must be checked in person for the first layer and limited to safe, supported materials; check the posted rules before leaving anything running.
+
+## Open hardware prototyping
+
+### Sharing designs
+Document what you build: schematics, firmware notes, part lists, and photos. Open hardware projects are easier to reproduce when the next person can follow your notes, so link to related posts and add a thread when you post an update.
+
+### Borrowing tools
+Calipers, hex keys, cutters, multimeters, and hot-air tools have marked places on the tool board. Put every tool back when you finish, and report missing or damaged tools to @workshop-stewards.
+
+## Leaving the workshop
+
+### End-of-session checklist
+Switch off the iron and fume extractor, clear the bench, sweep clippings into the bin, and wipe the work surface. Close the tool drawers and make sure the room is ready for the next member.`,
+      category: "equipment",
+      status: "published",
+      entryType: "post",
+      parentSlug: null,
+      relatedSlugs: ["quiet-coworking-call-booths", "main-hall-and-gatherings"],
+      videoUrl: null,
+      audioUrl: null,
+      roomId: "hardware-lab",
+      locationMode: "indoor",
+      lat: null,
+      lng: null,
+      altitude: null,
+      heading: null,
+      pinX: 3.8,
+      pinY: 0.9,
+      pinZ: -3.2,
+      requiredRole: "member",
+      stewardContact: "@workshop-stewards",
+      rules: [
+        "Safety glasses and fume extraction are mandatory at soldering benches.",
+        "Never leave a powered soldering iron unattended; keep the tip under 400 °C.",
+        "Book the 3D printer before slicing and cancel if you cannot make it.",
+        "Return open filament spools to the sealed storage box.",
+        "Return every tool to its marked place on the tool board when finished.",
+      ],
+      media: [],
+      highlights: [],
+      videoHighlights: [],
+      authorPubkey: "hub-seed-stewards",
+      authorName: "Valley of the Commons Stewards",
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "page-main-hall-and-gatherings",
+      slug: "main-hall-and-gatherings",
+      title: "Main Hall, Talks & Weekly Gatherings",
+      summary:
+        "Hosting weekly theme sessions and lightning talks in the Main Hall, setting up the AV and projector, and resetting the room afterwards.",
+      markdownBody: `The Main Hall & Gathering Space is the largest shared room at Commons Hub. It hosts weekly theme sessions for the nine worlds, lightning talks, demos, community meals, and open gatherings.
+
+## Weekly theme sessions
+
+### Booking a session
+Each week explores one of the nine worlds: Commoning, Distributed Computing & Convivial Technologies, AI: Promise & Peril, Prologue to Protopia, Intersect, The Happening, Privacy & Autonomy, More-than-Human, and Mutualism & Solidarity Economies. Reserve a slot on the shared calendar and tell @av-stewards if you need extra microphones, a projector, or rehearsal time.
+
+### Format
+Start with a clear question or invitation, leave time for discussion, and end with a short shared note for the wiki. Weekly sessions work well when they mix a short presentation with a participatory activity.
+
+## Lightning talks and demos
+
+### Running a slot
+Lightning talks are short, focused talks with a few minutes each and a quick changeover. Introduce each speaker by name and topic, give a one-minute warning, and remind attendees to take longer conversations to the kitchen afterwards.
+
+### Demo tables
+Use the folding tables for demos and keep emergency exits and aisles clear. Put a label beside each demo so people know who to ask.
+
+## AV and projector setup
+
+### Connecting a laptop
+The lectern has HDMI and USB-C inputs plus adapters for common laptop ports. Select the matching input on the wall panel labelled Screen. If the picture does not appear, press the source button once to rescan and check that your laptop is mirroring the display.
+
+### Microphones and sound
+Handheld and lavalier microphones live in the charging dock by the AV rack. Check battery levels before a session, keep mic gain below feedback level, and return every microphone to its dock when finished.
+
+### Powering down
+Switch the projector off with the Screen wall panel so the fan can cool down, then turn off the stage lights. Never cut power at the wall while the projector is running.
+
+## Resetting the room
+
+### Chairs, tables, and cables
+After an event, return chairs to the posted layout, fold demo tables back into the storage area, check under seats for lost property, and coil cables on the marked hooks. Clear the whiteboard and wipe the lectern.
+
+### Final check
+Confirm the projector and stage lights are off, microphones are docked, windows are closed, and the hall is tidy. If something is broken or missing, message @av-stewards the same day.`,
+      category: "space",
+      status: "published",
+      entryType: "post",
+      parentSlug: null,
+      relatedSlugs: ["welcome-to-valley-of-the-commons", "espresso-machine-coffee-bar"],
       videoUrl: null,
       audioUrl: null,
       roomId: "main-hall",
@@ -942,58 +910,126 @@ Wipe the lectern, coil cables and hang them on the blue hook behind the curtain,
       pinY: 0.4,
       pinZ: -5.2,
       requiredRole: "member",
-      stewardContact: "@av-steward",
+      stewardContact: "@av-stewards",
       rules: [
-        "Book the stage at least 24 hours ahead and tell @av-steward about extra AV needs.",
+        "Book the Main Hall ahead and tell @av-stewards about extra AV needs.",
         "Use the Screen wall panel to switch inputs and power the projector down.",
-        "Keep mic gain below the yellow zone and return mics to the charging dock.",
-        "Thursday lightning talks are five minutes per speaker with a one-minute changeover.",
-        "Reset chairs to the posted six-row layout and coil cables on the blue hook.",
+        "Keep mic gain below feedback level and return mics to the charging dock.",
+        "Reset chairs and tables after events and coil cables on the marked hooks.",
       ],
       media: [],
       highlights: [],
       videoHighlights: [],
       authorPubkey: "hub-seed-stewards",
-      authorName: "Hack the Hub Stewards",
+      authorName: "Valley of the Commons Stewards",
       createdAt: now,
       updatedAt: now,
     },
-  ];
-}
+    {
+      id: "page-alpine-trails-rivers-and-outdoor-life",
+      slug: "alpine-trails-rivers-and-outdoor-life",
+      title: "Alpine Trails, Rivers & Outdoor Courtyard",
+      summary:
+        "Hiking nearby mountain trails, swimming in rivers, forest walks, courtyard hangouts, and neighbour quiet hours in the alpine valley.",
+      markdownBody: `Valley of the Commons sits in an alpine valley surrounded by rocky mountains, lush forests, and pristine rivers. The Outdoor Courtyard connects the hub to that landscape and is a favourite place for meals, conversations, and quiet evenings.
 
-function seedExampleEntries(now: string): WikiPage[] {
-  return [
+## The courtyard
+
+### Using the outdoor space
+The courtyard is shared with other people in the building and with our neighbours. Keep paths and gateways clear, return chairs and tables where you found them, and take dishes and rubbish inside to the kitchen.
+
+### Weather
+Alpine weather can change quickly. If a storm approaches, move cushions, paper, and electronics inside. Fold parasols in high wind and avoid sheltering under trees during lightning.
+
+## Hiking and mountain trails
+
+### Choosing a route
+Check local trail maps and current conditions before setting out. Tell someone where you are going and when you expect to return. Choose a route that matches your fitness and experience, and turn back early if weather or conditions change.
+
+### Mountain safety
+Carry water, snacks, a rain layer, sun protection, and a charged phone. Wear sturdy shoes with good grip. Stay on marked trails, respect wildlife and grazing animals, and never hike alone in unfamiliar terrain.
+
+## Rivers and forest walks
+
+### River swims
+Only swim where locals and stewards confirm it is safe. Mountain rivers are cold and can rise quickly after rain. Use water shoes on slippery rocks, watch for currents, and never swim alone or after heavy rain.
+
+### Forest walks
+Forests around the valley are working ecosystems and neighbours' land. Stay on trails, take everything back with you, keep dogs under control where permitted, and avoid disturbing wildlife.
+
+## Courtyard hangouts
+
+### Shared meals and evenings
+The courtyard is a great place for shared meals and conversations. Keep music low or unamplified, and move inside after dark when the neighbours' quiet hours begin.
+
+### Neighbour quiet hours
+Quiet hours apply in the courtyard and around the building in the evening and overnight. No amplified music after quiet hours start, keep voices low, close gates gently, and switch off outdoor lights when you head in.
+
+## Respect and safety
+
+### Leave no trace
+Pack out rubbish, keep recycling separate, and report anything broken or unsafe to @outdoor-stewards. In an emergency, alert a host and contact local emergency services.`,
+      category: "activity-outside",
+      status: "published",
+      entryType: "post",
+      parentSlug: null,
+      relatedSlugs: ["visiting-and-getting-here", "espresso-machine-coffee-bar"],
+      videoUrl: null,
+      audioUrl: null,
+      roomId: "outdoor-courtyard",
+      locationMode: "outdoor",
+      lat: null,
+      lng: null,
+      altitude: null,
+      heading: null,
+      pinX: -0.25,
+      pinY: 0,
+      pinZ: 10.2,
+      requiredRole: "viewer",
+      stewardContact: "@outdoor-stewards",
+      rules: [
+        "Check trail conditions before hiking and tell someone your route.",
+        "Only swim where locals and stewards confirm the river is safe.",
+        "Respect neighbour quiet hours — no amplified music, keep voices low.",
+        "Take dishes and rubbish inside and return furniture where you found it.",
+        "Stay on marked trails and pack out everything you bring.",
+      ],
+      media: [],
+      highlights: [],
+      videoHighlights: [],
+      authorPubkey: "hub-seed-stewards",
+      authorName: "Valley of the Commons Stewards",
+      createdAt: now,
+      updatedAt: now,
+    },
     {
       id: "page-dialing-in-light-roast-espresso-beans",
       slug: "dialing-in-light-roast-espresso-beans",
-      title: "Dialing in the new Ethiopian light roast beans",
+      title: "Dialing in light-roast espresso beans",
       summary:
-        "Quick grind-setting notes and extraction timing for the batch currently in the hopper.",
-      markdownBody: `The new Ethiopian light roast batch is now in the hopper. Light roasts are denser and a little harder to extract, so expect to grind noticeably finer and pull slightly longer than the previous house blend. This thread collects the settings the baristas have landed on so far — add a reply if you find a better recipe.
+        "Grind settings, dose, yield, and timing notes for dialling in the light-roast espresso beans on the coffee bar grinder.",
+      markdownBody: `Light-roast beans are denser and often need a finer grind and a slightly longer extraction than darker roasts. This sub-post collects settings that people on the coffee bar have found useful for the current light-roast beans — reply with your own notes.
 
 ## Starting recipe
 
 ### Dose and yield
-Start at 18 g in and aim for 36–38 g out. Light roasts tolerate a touch more water, so do not be afraid to let the shot run a few seconds longer.
+Start with 18 g in and aim for about 36 to 38 g out. Light roasts can take a little more water, so do not worry if the shot runs a few seconds longer than a classic double.
 
 ### Grind setting
-Begin about two clicks finer than the green tape line on the collar and adjust from there. The grinder collar is currently marked "Ethiopia — 2 clicks finer" on the whiteboard.
+Begin one or two steps finer than the current marked setting and adjust in small increments. Change only one variable at a time so you can tell what made the difference.
 
 ## Reading the shot
 
 ### Fast and sour
-If the shot runs under 25 seconds and tastes sharp or grassy, grind finer in small steps. Light roasts can channel easily — give the puck a quick WDT stir before tamping.
+If the shot runs under about 25 seconds and tastes sharp or grassy, grind finer. Light roasts can channel easily — stir the grounds with a WDT tool before tamping to level the bed.
 
 ### Slow and bitter
-If it chokes past 38 seconds and tastes dry, back off a click. Check that the beans have rested at least five days after roast; very fresh beans degas and pull erratically.
+If the shot chokes past about 38 seconds and tastes dry, back off the grind slightly. Beans that are very fresh also degas and pull erratically; letting them rest a few days helps.
 
-## Notes for the next person
+## Sharing your results
 
-### Keep the log updated
-Write any successful setting on the whiteboard beside the grinder and mention the roast date. When the bag gets low, ping \`@barista-steward\` so a fresh batch is ordered before the weekend.
-
-### Milk drinks
-For flat whites, these beans stay bright through oat milk at 60–65 °C. Keep the milk slightly less sweet than usual — stopping a degree earlier helps the berry notes come through.`,
+### Update the log
+Write any successful recipe on the whiteboard beside the grinder or reply here with the dose, yield, time, and taste notes. When the bag is nearly empty, ping @kitchen-stewards so a replacement is ordered before the weekend.`,
       category: "equipment",
       status: "published",
       entryType: "thread",
@@ -1011,77 +1047,105 @@ For flat whites, these beans stay bright through oat milk at 60–65 °C. Keep t
       pinY: 0.9,
       pinZ: 4.1,
       requiredRole: "viewer",
-      stewardContact: "@barista-steward",
+      stewardContact: "@kitchen-stewards",
       rules: [
-        "Adjust the grinder only while dialling in the new beans and mark the setting on the whiteboard.",
-        "Leave the bar clean and ready for the next person after each session.",
+        "Change the grind in small steps and log the recipe beside the grinder.",
+        "Leave the coffee bar clean and ready for the next person.",
       ],
       media: [],
       highlights: [],
       videoHighlights: [],
       authorPubkey: "hub-seed-stewards",
-      authorName: "Hack the Hub Stewards",
+      authorName: "Valley of the Commons Stewards",
       createdAt: now,
       updatedAt: now,
     },
     {
-      id: "page-hack-the-hub-week-one-recap",
-      slug: "hack-the-hub-week-one-recap",
-      title: "Hack the Hub: Week One Recap & New Builds",
+      id: "page-what-to-pack-for-alpine-summer",
+      slug: "what-to-pack-for-alpine-summer",
+      title: "Packing checklist for an alpine summer at Commons Hub",
       summary:
-        "Highlights from the first demo night, hardware lab projects, and upcoming courtyard sessions.",
-      markdownBody: `Week one at Hack the Hub wrapped up with a packed Main Hall for our first demo night. Here is a quick recap of what people built and what is coming up next.
+        "A practical packing checklist for an alpine summer at Commons Hub, covering mountain weather, rivers, trails, shared workspaces, and everyday comfort.",
+      markdownBody: `The valley has rocky mountains, lush forests, and pristine rivers, and the summer weather can shift quickly from warm sunshine to cool rain. Use this checklist to pack comfortably for the Second Edition (4 July - 5 September 2027) without overpacking.
 
-## Demo night highlights
+## Mountains and weather
 
-### Hardware Lab builds
-Three teams showed off their first builds: a solar-powered weather station, a custom mechanical keyboard with hot-swap sockets, and a motion-activated courtyard lamp. The weather station logs readings to the shared dashboard and is mounted near the rooftop stairwell.
+### Layers and rain gear
+- Breathable base layers and warm mid-layers.
+- A waterproof jacket with a hood and a small packable umbrella.
+- Warm socks and a beanie or light hat for cool evenings.
+- Sun hat, sunglasses, and high-factor sunscreen.
 
-### Kitchen experiments
-The coffee bar crew dialled in the new Ethiopian light roast and served pour-overs during the break. Notes for the current batch live in the espresso thread on the wiki.
+### Footwear
+- Broken-in walking or hiking shoes with good grip.
+- Sandals or water shoes for rivers and the courtyard.
+- Comfy indoor shoes or slippers for shared spaces.
 
-## Upcoming sessions
+## Rivers and trails
 
-### Courtyard evenings
-Thursday sunset BBQs continue through the month, weather permitting. Bring a dish to share and remember neighbor quiet hours start at 22:00.
+### Day walks and swims
+- A refillable water bottle and a small daypack.
+- Quick-dry towel and swimwear.
+- A dry bag or waterproof pouch for your phone and valuables.
+- Basic first-aid items, including blister plasters.
 
-### Workshops to watch for
-The Hardware Lab is planning a soldering 101 refresher and a 3D-printing finishing workshop. Dates will be posted on the community calendar and in the Main Hall.
+## Work and shared spaces
 
-## How to get involved
+### Tools and tech
+- Laptop and charger, plus headphones for quiet coworking and call booths.
+- Adapters for shared monitors and projectors if you plan to present.
+- Notebook or reusable note-taking setup.
+- Any specialist tools or components for workshops, packed safely.
 
-### Join a build
-Anyone with a Belfry sign-in can start a thread on a room page or add a guide to the wiki. Share your project notes, photos, or a short walk-and-talk clip so others can learn from it.
+### For the kitchen and community
+- An apron or clothes you do not mind getting messy.
+- A favourite recipe or snack to share.
+- Reusable cup or bottle with your name on it.
 
-### Keep the hub tidy
-Reset the stage chairs after events, wipe the coffee bar, and log anything broken with \`@hub-hosts\`.`,
+## Comfort and community
+
+### Everyday essentials
+- Personal medications and toiletries.
+- Earplugs or an eye mask if you are sensitive to noise or light.
+- A small laundry bag and a few clothes pegs.
+- A book or instrument for quiet evenings.
+
+### Nice to have
+- A reusable shopping bag.
+- A small power strip for shared desk areas.
+- Photos, stickers, or small things from home to share your culture.
+
+## Before you close the bag
+
+### Check the forecast and limits
+Check the weather forecast for the valley close to departure, and check the official Valley of the Commons website or messages from @commons-hosts for any updates on what to bring or what is provided on site.`,
       category: "guide",
       status: "published",
-      entryType: "blog",
-      parentSlug: null,
-      relatedSlugs: ["welcome-to-the-hub", "main-hall-av-demo-stage"],
+      entryType: "thread",
+      parentSlug: "visiting-and-getting-here",
+      relatedSlugs: ["visiting-and-getting-here"],
       videoUrl: null,
       audioUrl: null,
-      roomId: "main-hall",
-      locationMode: "indoor",
+      roomId: "outdoor-courtyard",
+      locationMode: "outdoor",
       lat: null,
       lng: null,
       altitude: null,
       heading: null,
-      pinX: -4.5,
-      pinY: 0.4,
-      pinZ: -3.2,
+      pinX: -0.25,
+      pinY: 0.2,
+      pinZ: 10.2,
       requiredRole: "viewer",
-      stewardContact: "@hub-hosts",
+      stewardContact: "@commons-hosts",
       rules: [
-        "Reset the Main Hall chairs and tables after community events.",
-        "Report damaged equipment or missing tools to @hub-hosts the same day.",
+        "Check the forecast before departure and pack layers for changing mountain weather.",
+        "Bring sturdy shoes for trails and separate footwear for rivers.",
       ],
       media: [],
       highlights: [],
       videoHighlights: [],
       authorPubkey: "hub-seed-stewards",
-      authorName: "Hack the Hub Stewards",
+      authorName: "Valley of the Commons Stewards",
       createdAt: now,
       updatedAt: now,
     },
@@ -1180,7 +1244,7 @@ function createSchema(db: Db): void {
       markdown_body TEXT NOT NULL DEFAULT '',
       category TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'published',
-      entry_type TEXT NOT NULL DEFAULT 'wiki',
+      entry_type TEXT NOT NULL DEFAULT 'post',
       parent_slug TEXT,
       related_slugs TEXT NOT NULL DEFAULT '[]',
       video_url TEXT,
@@ -1258,37 +1322,21 @@ function migrateSchema(db: Db): void {
 }
 
 function seedDatabase(db: Db): void {
-  const roomCount = (db.prepare("SELECT COUNT(*) AS count FROM rooms").get() as { count: number }).count;
-  if (roomCount === 0) {
-    const insertRoom = db.prepare(
-      `INSERT INTO rooms (id, name, floor, zone_type, description, x, y, z, width, depth, color, scan_glb_url)
-       VALUES (@id, @name, @floor, @zoneType, @description, @x, @y, @z, @width, @depth, @color, @scanGlbUrl)`,
-    );
-    const insertMany = db.transaction((rooms: Room[]) => {
-      for (const room of rooms) insertRoom.run(room);
-    });
-    insertMany(SEED_ROOMS);
-  }
+  // Idempotently seed the Valley of the Commons rooms (insert missing by id).
+  const insertRoom = db.prepare(
+    `INSERT OR IGNORE INTO rooms (id, name, floor, zone_type, description, x, y, z, width, depth, color, scan_glb_url)
+     VALUES (@id, @name, @floor, @zoneType, @description, @x, @y, @z, @width, @depth, @color, @scanGlbUrl)`,
+  );
+  const seedRooms = db.transaction((rooms: Room[]) => {
+    for (const room of rooms) insertRoom.run(room);
+  });
+  seedRooms(SEED_ROOMS);
 
-  const pageCount = (
-    db.prepare("SELECT COUNT(*) AS count FROM wiki_pages").get() as { count: number }
-  ).count;
-  if (pageCount === 0) {
-    const now = new Date().toISOString();
-    const pages = seedPages(now);
-    const insertAll = db.transaction((items: WikiPage[]) => {
-      for (const page of items) {
-        insertPageRow(db, page);
-        insertRevisionRow(db, page, 1, page.authorPubkey, page.authorName, page.createdAt);
-      }
-    });
-    insertAll(pages);
-  }
-
-  // Idempotently seed the example blog/thread entries even on existing databases.
+  // Idempotently seed the Valley of the Commons posts and sub-posts even on
+  // existing databases (matched by slug, so existing edits are preserved).
   const now = new Date().toISOString();
-  const examplePages = seedExampleEntries(now);
-  const seedExtras = db.transaction((items: WikiPage[]) => {
+  const seededPages = seedPages(now);
+  const seedPosts = db.transaction((items: WikiPage[]) => {
     for (const page of items) {
       const existing = db
         .prepare("SELECT id FROM wiki_pages WHERE slug = ?")
@@ -1298,7 +1346,7 @@ function seedDatabase(db: Db): void {
       insertRevisionRow(db, page, 1, page.authorPubkey, page.authorName, page.createdAt);
     }
   });
-  seedExtras(examplePages);
+  seedPosts(seededPages);
 }
 
 function initDb(): Db {
@@ -1423,6 +1471,11 @@ export function listWikiPages(filters: WikiPageFilters = {}): WikiPage[] {
     where.push("entry_type = ?");
     params.push(filters.entryType);
   }
+  if (filters.topLevel === true) {
+    where.push("entry_type != 'thread'");
+  } else if (filters.topLevel === false) {
+    where.push("entry_type = 'thread'");
+  }
   if (filters.parentSlug !== undefined) {
     if (filters.parentSlug === null) {
       where.push("parent_slug IS NULL");
@@ -1456,12 +1509,12 @@ export function countThreadsByParentSlug(): Record<string, number> {
   return counts;
 }
 
-/** Lists threads attached to a parent slug in chronological order. */
+/** Lists sub-post threads attached to a parent slug in chronological order. */
 export function listThreadsByParentSlug(parentSlug: string): WikiPage[] {
   const rows = getDb()
     .prepare(
       `SELECT * FROM wiki_pages
-       WHERE parent_slug = ?
+       WHERE parent_slug = ? AND entry_type = 'thread'
        ORDER BY created_at ASC, id ASC`,
     )
     .all(parentSlug) as PageRow[];

@@ -6,8 +6,19 @@ export const EMBEDDING_DIMENSION = 768;
 export const WIKI_COLLECTION = "wiki_entries";
 export const ANCHOR_COLLECTION = "hub_anchors";
 
+export type EmbeddingModel = "gemini-embedding-001" | "text-embedding-004" | "local";
+
 const DEFAULT_QDRANT_URL = "http://127.0.0.1:6333";
 const DEFAULT_TIMEOUT_MS = 4_000;
+const GEMINI_EMBEDDING_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+
+/** Last embedding engine that produced a vector (or the expected engine before first use). */
+let activeEmbeddingModel: EmbeddingModel | null = null;
+
+export function getEmbeddingModel(): EmbeddingModel {
+  if (activeEmbeddingModel) return activeEmbeddingModel;
+  return process.env.GEMINI_API_KEY?.trim() ? "gemini-embedding-001" : "local";
+}
 
 export interface QdrantPointPayload {
   page_id: string;
@@ -35,6 +46,7 @@ export interface QdrantHealth {
   ok: boolean;
   url: string;
   collections: string[] | null;
+  embeddingModel: EmbeddingModel;
   error?: string;
 }
 
@@ -107,49 +119,92 @@ export function localEmbedding(text: string): number[] {
   return vector.map((value) => value / norm);
 }
 
-async function geminiEmbedding(text: string, apiKey: string): Promise<number[] | null> {
+type RemoteEmbeddingModel = Exclude<EmbeddingModel, "local">;
+
+interface GeminiEmbeddingAttempt {
+  status: number;
+  values: number[] | null;
+}
+
+function isValidEmbeddingVector(values: unknown): values is number[] {
+  return (
+    Array.isArray(values) &&
+    values.length === EMBEDDING_DIMENSION &&
+    values.every((value) => typeof value === "number" && Number.isFinite(value))
+  );
+}
+
+async function requestGeminiEmbedding(
+  text: string,
+  apiKey: string,
+  model: RemoteEmbeddingModel,
+): Promise<GeminiEmbeddingAttempt> {
   try {
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent?key=${encodeURIComponent(apiKey)}`,
+      `${GEMINI_EMBEDDING_BASE}/${model}:embedContent?key=${encodeURIComponent(apiKey)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: "models/text-embedding-004",
           content: { parts: [{ text }] },
+          outputDimensionality: EMBEDDING_DIMENSION,
         }),
         cache: "no-store",
         signal: AbortSignal.timeout(12_000),
       },
     );
-    if (!response.ok) return null;
+    if (!response.ok) {
+      return { status: response.status, values: null };
+    }
     const payload = (await response.json()) as {
       embedding?: { values?: unknown };
     };
     const values = payload.embedding?.values;
-    if (
-      !Array.isArray(values) ||
-      values.length !== EMBEDDING_DIMENSION ||
-      !values.every((value) => typeof value === "number" && Number.isFinite(value))
-    ) {
-      return null;
+    if (!isValidEmbeddingVector(values)) {
+      return { status: response.status, values: null };
     }
-    return values as number[];
+    return { status: response.status, values };
   } catch {
-    return null;
+    return { status: 0, values: null };
   }
 }
 
 /**
- * Embeds text into a 768-dim vector. Uses Gemini text-embedding-004 when
- * GEMINI_API_KEY is set, falling back to a deterministic local hash embedding.
+ * Tries gemini-embedding-001 first (768-dim via outputDimensionality), then
+ * falls back to text-embedding-004 only when the primary model returns 404.
+ */
+async function geminiEmbedding(
+  text: string,
+  apiKey: string,
+): Promise<{ model: RemoteEmbeddingModel; values: number[] } | null> {
+  const primary = await requestGeminiEmbedding(text, apiKey, "gemini-embedding-001");
+  if (primary.values) {
+    return { model: "gemini-embedding-001", values: primary.values };
+  }
+  if (primary.status === 404) {
+    const fallback = await requestGeminiEmbedding(text, apiKey, "text-embedding-004");
+    if (fallback.values) {
+      return { model: "text-embedding-004", values: fallback.values };
+    }
+  }
+  return null;
+}
+
+/**
+ * Embeds text into a 768-dim vector. Uses Gemini gemini-embedding-001 (falling
+ * back to text-embedding-004 on 404) when GEMINI_API_KEY is set, and cleanly
+ * falls back to a deterministic local hash embedding on missing/invalid keys.
  */
 export async function embedText(text: string): Promise<number[]> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (apiKey) {
     const remote = await geminiEmbedding(text, apiKey);
-    if (remote) return remote;
+    if (remote) {
+      activeEmbeddingModel = remote.model;
+      return remote.values;
+    }
   }
+  activeEmbeddingModel = "local";
   return localEmbedding(text);
 }
 
@@ -276,6 +331,8 @@ export interface SearchWikiEntriesOptions {
   category?: string;
   roomId?: string;
   limit?: number;
+  /** When true, exclude sub-post threads (entry_type == 'thread'). */
+  topLevelOnly?: boolean;
 }
 
 /** Semantic search over wiki_entries. Throws when Qdrant is unreachable or errors. */
@@ -293,6 +350,10 @@ export async function searchWikiEntries(
   if (options.roomId) {
     must.push({ key: "room_id", match: { value: options.roomId } });
   }
+  const filter: Record<string, unknown> = { must };
+  if (options.topLevelOnly) {
+    filter.must_not = [{ key: "entry_type", match: { value: "thread" } }];
+  }
 
   const response = await qdrantFetch(`/collections/${WIKI_COLLECTION}/points/search`, {
     method: "POST",
@@ -300,7 +361,7 @@ export async function searchWikiEntries(
       vector,
       limit: options.limit ?? 10,
       with_payload: true,
-      filter: { must },
+      filter,
     }),
   });
   if (!response.ok) {
@@ -321,10 +382,17 @@ export async function searchWikiEntries(
 /** Checks whether the Qdrant server is reachable and lists its collections. */
 export async function checkQdrantHealth(): Promise<QdrantHealth> {
   const url = getQdrantUrl();
+  const embeddingModel = getEmbeddingModel();
   try {
     const response = await qdrantFetch("/collections", { method: "GET" }, 2_500);
     if (!response.ok) {
-      return { ok: false, url, collections: null, error: `HTTP ${response.status}` };
+      return {
+        ok: false,
+        url,
+        collections: null,
+        embeddingModel,
+        error: `HTTP ${response.status}`,
+      };
     }
     const payload = (await response.json()) as {
       result?: { collections?: Array<{ name?: string }> };
@@ -332,12 +400,13 @@ export async function checkQdrantHealth(): Promise<QdrantHealth> {
     const collections = (payload.result?.collections ?? [])
       .map((collection) => collection.name)
       .filter((name): name is string => typeof name === "string");
-    return { ok: true, url, collections };
+    return { ok: true, url, collections, embeddingModel };
   } catch (error) {
     return {
       ok: false,
       url,
       collections: null,
+      embeddingModel,
       error: error instanceof Error ? error.message : "unreachable",
     };
   }

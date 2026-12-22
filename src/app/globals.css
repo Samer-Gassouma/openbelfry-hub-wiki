@@ -5,6 +5,7 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-heading: var(--heading);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
@@ -24,6 +25,12 @@
   --color-ring: var(--ring);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
+  --color-sage: var(--sage);
+  --color-terracotta: var(--terracotta);
+  --color-coral: var(--coral);
+  --color-coral-hover: var(--coral-hover);
+  --color-coral-ink: var(--coral-ink);
+  --color-glow: var(--glow);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -38,115 +45,133 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+/* Warm Editorial Commons Palette (Valley of the Commons light mode) */
 :root {
   color-scheme: light;
-  --radius: 0.625rem;
+  --radius: 0.875rem;
 
   /* Surfaces */
-  --background: #ffffff;
-  --foreground: #111827;
-  --card: #ffffff;
-  --card-foreground: #111827;
-  --popover: #ffffff;
-  --popover-foreground: #111827;
+  --background: #fff8df;
+  --foreground: #233b30;
+  --heading: #162e26;
+  --card: #fffaf0;
+  --card-foreground: #233b30;
+  --popover: #fffaf0;
+  --popover-foreground: #233b30;
 
   /* Primary ink */
-  --primary: #111827;
+  --primary: #214e3f;
   --primary-foreground: #ffffff;
 
-  /* Neutral chrome */
-  --secondary: #f3f4f6;
-  --secondary-foreground: #111827;
-  --muted: #f3f4f6;
-  --muted-foreground: #4b5563;
+  /* Soft warm sand chrome */
+  --secondary: #f9e3cb;
+  --secondary-foreground: #233b30;
+  --muted: #f9e3cb;
+  --muted-foreground: #435448;
 
-  /* Restrained accent */
-  --accent: #2563eb;
+  /* Accent + Valley of the Commons palette */
+  --accent: #214e3f;
   --accent-foreground: #ffffff;
-  --brand: #2563eb;
+  --brand: #214e3f;
   --brand-foreground: #ffffff;
-  --brand-hover: #1d4ed8;
+  --brand-hover: #1a3f33;
+
+  --sage: #60987e;
+  --terracotta: #902f29;
+  --coral: #f7a297;
+  --coral-hover: #fcbbb0;
+  --coral-ink: #39221f;
+  --glow: #f6be57;
 
   /* Feedback */
-  --destructive: #dc2626;
+  --destructive: #902f29;
   --destructive-foreground: #ffffff;
 
   /* Lines and focus */
-  --border: #e5e7eb;
-  --input: #e5e7eb;
-  --ring: #2563eb;
+  --border: rgba(26, 52, 43, 0.16);
+  --input: rgba(26, 52, 43, 0.16);
+  --ring: #214e3f;
 
   /* Sidebar */
-  --sidebar: #f8f9fa;
-  --sidebar-foreground: #111827;
-  --sidebar-primary: #111827;
+  --sidebar: #fff0cd;
+  --sidebar-foreground: #233b30;
+  --sidebar-primary: #214e3f;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f3f4f6;
-  --sidebar-accent-foreground: #111827;
-  --sidebar-border: #e5e7eb;
-  --sidebar-ring: #2563eb;
+  --sidebar-accent: #f9e3cb;
+  --sidebar-accent-foreground: #233b30;
+  --sidebar-border: rgba(26, 52, 43, 0.16);
+  --sidebar-ring: #214e3f;
 
   /* Prose and misc */
-  --selection: rgb(37 99 235 / 0.15);
-  --code-bg: #111827;
-  --code-border: #1f2937;
-  --code-foreground: #f9fafb;
-  --table-stripe: #fafafa;
+  --selection: rgb(33 78 63 / 0.16);
+  --code-bg: #162e26;
+  --code-border: #233b30;
+  --code-foreground: #fffaf0;
+  --table-stripe: #fffaf0;
 }
 
+/* Deep Forest Commons Night (Valley of the Commons dark mode) */
 .dark {
   color-scheme: dark;
 
   /* Surfaces */
-  --background: #09090b;
-  --foreground: #fafafa;
-  --card: #111113;
-  --card-foreground: #fafafa;
-  --popover: #18181b;
-  --popover-foreground: #fafafa;
+  --background: #0f1d18;
+  --foreground: #fff8df;
+  --heading: #fffaf0;
+  --card: #152821;
+  --card-foreground: #fff8df;
+  --popover: #1d352c;
+  --popover-foreground: #fff8df;
 
   /* Primary ink */
-  --primary: #fafafa;
-  --primary-foreground: #09090b;
+  --primary: #60987e;
+  --primary-foreground: #0f1d18;
 
-  /* Neutral chrome */
-  --secondary: #18181b;
-  --secondary-foreground: #fafafa;
-  --muted: #18181b;
-  --muted-foreground: #a1a1aa;
+  /* Chrome */
+  --secondary: #1d352c;
+  --secondary-foreground: #fff8df;
+  --muted: #1d352c;
+  --muted-foreground: #b5c7bc;
 
-  /* Restrained accent */
-  --accent: #60a5fa;
-  --accent-foreground: #09090b;
-  --brand: #60a5fa;
-  --brand-foreground: #09090b;
-  --brand-hover: #93c5fd;
+  /* Accent + warm highlights */
+  --accent: #60987e;
+  --accent-foreground: #0f1d18;
+  --brand: #60987e;
+  --brand-foreground: #0f1d18;
+  --brand-hover: #7bb195;
+
+  --sage: #60987e;
+  --terracotta: #f7a297;
+  --coral: #f7a297;
+  --coral-hover: #fcbbb0;
+  --coral-ink: #39221f;
+  --glow: #f6be57;
 
   /* Feedback */
-  --destructive: #ef4444;
-  --destructive-foreground: #fafafa;
+  --destructive: #f7a297;
+  --destructive-foreground: #231412;
 
   /* Lines and focus */
-  --border: #27272a;
-  --input: #27272a;
-  --ring: #60a5fa;
+  --border: rgba(255, 248, 223, 0.14);
+  --input: rgba(255, 248, 223, 0.14);
+  --ring: #60987e;
 
   /* Sidebar */
-  --sidebar: #111113;
-  --sidebar-foreground: #fafafa;
-  --sidebar-primary: #fafafa;
-  --sidebar-primary-foreground: #09090b;
-  --sidebar-accent: #18181b;
-  --sidebar-accent-foreground: #fafafa;
-  --sidebar-border: #27272a;
-  --sidebar-ring: #60a5fa;
+  --sidebar: #152821;
+  --sidebar-foreground: #fff8df;
+  --sidebar-primary: #60987e;
+  --sidebar-primary-foreground: #0f1d18;
+  --sidebar-accent: #1d352c;
+  --sidebar-accent-foreground: #fff8df;
+  --sidebar-border: rgba(255, 248, 223, 0.14);
+  --sidebar-ring: #60987e;
 
   /* Prose and misc */
-  --selection: rgb(96 165 250 / 0.28);
-  --code-bg: #18181b;
-  --code-border: #27272a;
-  --code-foreground: #f4f4f5;
-  --table-stripe: #111113;
+  --selection: rgb(96 152 126 / 0.32);
+  --code-bg: #0b1512;
+  --code-border: rgba(255, 248, 223, 0.14);
+  --code-foreground: #fff8df;
+  --table-stripe: #152821;
 }
 
 @layer base {
@@ -162,14 +187,24 @@
   body {
     @apply min-h-screen bg-background text-foreground antialiased;
     font-family:
-      "Inter",
-      ui-sans-serif,
+      "Avenir Next",
+      Avenir,
       system-ui,
       -apple-system,
       BlinkMacSystemFont,
       "Segoe UI",
       sans-serif;
-    line-height: 1.5;
+    font-size: 16px;
+    line-height: 1.7;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-serif-display {
+    font-family: Georgia, "Times New Roman", serif;
+    letter-spacing: -0.015em;
+    color: var(--heading);
   }
 
   body,
@@ -228,8 +263,9 @@
 .wiki-prose h4,
 .wiki-prose h5,
 .wiki-prose h6 {
-  color: var(--foreground);
-  font-weight: 650;
+  color: var(--heading);
+  font-family: Georgia, "Times New Roman", serif;
+  font-weight: 600;
   letter-spacing: -0.015em;
   scroll-margin-top: 6rem;
 }
@@ -292,7 +328,7 @@
 }
 
 .wiki-prose strong {
-  color: var(--foreground);
+  color: var(--heading);
   font-weight: 650;
 }
 
@@ -326,9 +362,9 @@
 
 .wiki-prose blockquote {
   margin: 1.25rem 0;
-  padding: 0.625rem 1rem;
-  border-left: 3px solid var(--brand);
-  border-radius: 0 0.5rem 0.5rem 0;
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--sage);
+  border-radius: 0 0.625rem 0.625rem 0;
   background-color: var(--sidebar);
   color: var(--muted-foreground);
 }
@@ -387,7 +423,7 @@
 
 .wiki-prose thead th {
   background-color: var(--sidebar);
-  color: var(--foreground);
+  color: var(--heading);
   font-weight: 600;
 }
 
@@ -407,6 +443,37 @@
   margin: 2rem 0;
   border: 0;
   border-top: 1px solid var(--border);
+}
+
+/* --------------------------------------------------------------------------
+   Editor serif title field
+   -------------------------------------------------------------------------- */
+
+.editor-title-input {
+  font-family: Georgia, "Times New Roman", serif;
+  letter-spacing: -0.015em;
+  color: var(--heading);
+}
+
+/* --------------------------------------------------------------------------
+   Voice waveform pulse animation
+   -------------------------------------------------------------------------- */
+
+@keyframes waveform-pulse {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.waveform-bar {
+  transform-origin: center;
+  animation: waveform-pulse 0.9s ease-in-out infinite;
 }
 
 /* --------------------------------------------------------------------------

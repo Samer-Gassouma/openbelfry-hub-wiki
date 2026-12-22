@@ -7,9 +7,9 @@ import { listRooms, listWikiPages } from "@/lib/db";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Main Page",
+  title: "Home",
   description:
-    "Directory of community guides, spaces, equipment, activities, and house rules for Hack the Hub.",
+    "The shared community wiki for Commons Hub, Austria (4 July - 5 September 2027) — guides, spaces, equipment, activities, and house rules for Valley of the Commons.",
 };
 
 export default function HomePage() {

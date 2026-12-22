@@ -1,5 +1,6 @@
 "use client";
 
+import { motion } from "framer-motion";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -19,6 +20,7 @@ import {
   RotateCcw,
   Sparkles,
   Square,
+  Trash2,
   Upload,
   Video,
   X,
@@ -55,6 +57,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { Textarea } from "./ui/textarea";
 import { notifySessionChange, useHubSession } from "./useHubSession";
 
+type CreateMode = "type" | "voice" | "video";
+type MediaMode = "audio" | "video";
+
 interface WikiEditorClientProps {
   mode: "create" | "edit";
   rooms: Room[];
@@ -62,6 +67,7 @@ interface WikiEditorClientProps {
   page?: WikiPage;
   initialEntryType?: EntryType;
   initialParentSlug?: string | null;
+  initialMode?: CreateMode;
 }
 
 const ACCESS_OPTIONS: Array<{ value: HubRole; label: string }> = [
@@ -71,16 +77,17 @@ const ACCESS_OPTIONS: Array<{ value: HubRole; label: string }> = [
   { value: "admin", label: "Admins" },
 ];
 
-const ENTRY_TYPE_OPTIONS: Array<{ value: EntryType; label: string }> = [
-  { value: "wiki", label: "Wiki Page" },
-  { value: "blog", label: "Blog Post" },
-  { value: "thread", label: "Thread" },
+const MODE_OPTIONS: Array<{
+  value: CreateMode;
+  label: string;
+  icon: typeof PenLine;
+}> = [
+  { value: "type", label: "Type", icon: PenLine },
+  { value: "voice", label: "Voice", icon: Mic },
+  { value: "video", label: "Video", icon: Video },
 ];
 
 const NO_ROOM = "__none__";
-const NO_PARENT = "__none__";
-
-type MediaMode = "audio" | "video";
 
 interface AnalysisStatus {
   mediaMode: MediaMode;
@@ -99,10 +106,10 @@ function AnalysisBanner({ status }: { status: AnalysisStatus }) {
     <div
       role="status"
       className={cn(
-        "flex items-start gap-2 rounded-lg border px-3 py-2 text-xs leading-relaxed",
+        "flex items-start gap-2 rounded-xl border px-3 py-2 text-xs leading-relaxed",
         isGemini
-          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-          : "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+          ? "border-sage/45 bg-sage/15 text-primary"
+          : "border-glow/60 bg-glow/15 text-terracotta",
       )}
     >
       {isGemini ? (
@@ -116,6 +123,37 @@ function AnalysisBanner({ status }: { status: AnalysisStatus }) {
         </span>
         <span className="mt-0.5 block">{status.notice}</span>
       </div>
+    </div>
+  );
+}
+
+function Waveform({ active }: { active: boolean }) {
+  const bars = useMemo(
+    () =>
+      Array.from({ length: 28 }, (_, index) => ({
+        height: 10 + ((index * 7) % 26),
+        delay: ((index * 11) % 9) * 0.08,
+      })),
+    [],
+  );
+  return (
+    <div
+      className="flex h-12 items-center gap-1"
+      aria-hidden="true"
+    >
+      {bars.map((bar, index) => (
+        <span
+          key={index}
+          className={cn(
+            "w-1 rounded-full bg-primary/70",
+            active && "waveform-bar",
+          )}
+          style={{
+            height: `${active ? bar.height : 6}px`,
+            animationDelay: active ? `${bar.delay}s` : undefined,
+          }}
+        />
+      ))}
     </div>
   );
 }
@@ -153,14 +191,16 @@ function SignInGate({ demoEnabled }: { demoEnabled: boolean }) {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <Card className="mx-auto max-w-lg gap-4 py-0">
+      <Card className="mx-auto max-w-lg gap-4 rounded-xl py-0">
         <CardHeader className="px-6 pt-6 text-center">
           <div className="mx-auto flex size-10 items-center justify-center rounded-full bg-secondary">
             <Lock className="size-5 text-muted-foreground" aria-hidden="true" />
           </div>
-          <CardTitle className="mt-1 text-lg">Members can edit the wiki</CardTitle>
+          <CardTitle className="mt-1 font-serif-display text-xl">
+            Members can post to the wiki
+          </CardTitle>
           <CardDescription>
-            Sign in with a Belfry member account to create and edit wiki pages.
+            Sign in with a Belfry member account to create posts and sub-posts.
           </CardDescription>
         </CardHeader>
         <CardContent className="px-6 pb-6">
@@ -202,16 +242,14 @@ export function WikiEditorClient({
   page,
   initialEntryType,
   initialParentSlug,
+  initialMode,
 }: WikiEditorClientProps) {
   const router = useRouter();
   const { session, loading } = useHubSession();
   const { toast } = useToast();
 
-  const [entryType, setEntryType] = useState<EntryType>(
-    page?.entryType ?? initialEntryType ?? "wiki",
-  );
-  const [parentSlug, setParentSlug] = useState<string>(
-    page ? (page.parentSlug ?? NO_PARENT) : (initialParentSlug ?? NO_PARENT),
+  const [parentSlug, setParentSlug] = useState<string | null>(
+    page ? (page.parentSlug ?? null) : (initialParentSlug ?? null),
   );
   const [relatedSlugs, setRelatedSlugs] = useState<string[]>(
     page?.relatedSlugs ?? [],
@@ -221,6 +259,7 @@ export function WikiEditorClient({
   const [videoHighlights, setVideoHighlights] = useState<WikiHighlight[]>(
     page?.videoHighlights ?? [],
   );
+  const [createMode, setCreateMode] = useState<CreateMode>(initialMode ?? "type");
 
   const [title, setTitle] = useState(page?.title ?? "");
   const [summary, setSummary] = useState(page?.summary ?? "");
@@ -233,7 +272,6 @@ export function WikiEditorClient({
   const [rules, setRules] = useState<string[]>(page?.rules ?? []);
   const [body, setBody] = useState(page?.markdownBody ?? "");
   const [bodyTab, setBodyTab] = useState("write");
-  const [inputMethod, setInputMethod] = useState("write");
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -241,7 +279,7 @@ export function WikiEditorClient({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Related pages panel
+  // Related posts panel (live Qdrant suggestions)
   const [relatedMatches, setRelatedMatches] = useState<RelatedMatchSummary[]>([]);
   const [relatedSource, setRelatedSource] = useState<
     "qdrant" | "sqlite-fallback" | null
@@ -284,22 +322,10 @@ export function WikiEditorClient({
     return [...CATEGORY_OPTIONS, { value: category, label: categoryLabel(category) }];
   }, [category]);
 
-  const parentOptions = useMemo(() => {
-    const options = pages
-      .filter(
-        (candidate) =>
-          candidate.entryType === "wiki" && candidate.slug !== page?.slug,
-      )
-      .map((candidate) => ({ slug: candidate.slug, title: candidate.title }));
-    if (
-      parentSlug !== NO_PARENT &&
-      !options.some((option) => option.slug === parentSlug)
-    ) {
-      const match = relatedMatches.find((candidate) => candidate.slug === parentSlug);
-      options.push({ slug: parentSlug, title: match?.title ?? parentSlug });
-    }
-    return options;
-  }, [pages, page?.slug, parentSlug, relatedMatches]);
+  const parentPage = useMemo(
+    () => (parentSlug ? pages.find((candidate) => candidate.slug === parentSlug) : undefined),
+    [pages, parentSlug],
+  );
 
   // Revoke local preview object URLs when replaced or unmounted.
   useEffect(() => {
@@ -324,22 +350,23 @@ export function WikiEditorClient({
     };
   }, []);
 
-  // Debounced related-page suggestions when the title or summary changes.
+  // Debounced related-post suggestions as Title, Summary, or Body changes.
   useEffect(() => {
     const qTitle = title.trim();
     const qSummary = summary.trim();
-    if (qTitle.length < 2 && qSummary.length < 2) return;
+    const qBody = body.trim();
+    if (qTitle.length < 2 && qSummary.length < 2 && qBody.length < 2) return;
     const timer = window.setTimeout(() => {
       void checkRelated({ silent: true });
-    }, 700);
+    }, 800);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [title, summary]);
+  }, [title, summary, body]);
 
   if (loading && !session) {
     return (
       <div className="mx-auto max-w-3xl">
-        <div className="rounded-lg border border-border bg-[var(--sidebar)] p-6 text-center text-sm text-muted-foreground">
+        <div className="rounded-xl border border-border bg-sidebar p-6 text-center text-sm text-muted-foreground">
           Checking permissions…
         </div>
       </div>
@@ -369,16 +396,24 @@ export function WikiEditorClient({
     );
   }
 
-  function postAsThread(slug: string) {
-    setEntryType("thread");
-    setParentSlug(slug);
+  function toggleParent(slug: string) {
+    setParentSlug((current) => {
+      if (current === slug) return null;
+      // A parent is its own relation — avoid also listing it as a related pill.
+      setRelatedSlugs((previous) => previous.filter((item) => item !== slug));
+      return slug;
+    });
+  }
+
+  function detachParent() {
+    setParentSlug(null);
   }
 
   function labelForSlug(slug: string): string {
     if (page?.slug === slug) return page.title;
     return (
       relatedMatches.find((match) => match.slug === slug)?.title ??
-      parentOptions.find((option) => option.slug === slug)?.title ??
+      pages.find((candidate) => candidate.slug === slug)?.title ??
       slug
     );
   }
@@ -386,8 +421,9 @@ export function WikiEditorClient({
   async function checkRelated(options: { silent?: boolean } = {}) {
     const qTitle = title.trim();
     const qSummary = summary.trim();
-    if (!qTitle && !qSummary) {
-      if (!options.silent) setRelatedError("Add a title or summary first.");
+    const qBody = body.trim();
+    if (!qTitle && !qSummary && !qBody) {
+      if (!options.silent) setRelatedError("Add a title, summary, or body first.");
       return;
     }
     const requestId = relatedRequestIdRef.current + 1;
@@ -401,7 +437,7 @@ export function WikiEditorClient({
         body: JSON.stringify({
           title: qTitle,
           summary: qSummary,
-          content: body.slice(0, 4000),
+          content: qBody.slice(0, 4000),
           excludeSlug: page?.slug,
         }),
       });
@@ -409,7 +445,7 @@ export function WikiEditorClient({
         | (RelatedResponse & { message?: string })
         | null;
       if (!response.ok || !data) {
-        throw new Error(data?.message || "Could not check related pages.");
+        throw new Error(data?.message || "Could not check related posts.");
       }
       if (requestId !== relatedRequestIdRef.current) return;
       setRelatedMatches(Array.isArray(data.matches) ? data.matches : []);
@@ -419,7 +455,7 @@ export function WikiEditorClient({
       if (requestId !== relatedRequestIdRef.current) return;
       if (!options.silent) {
         setRelatedError(
-          caught instanceof Error ? caught.message : "Could not check related pages.",
+          caught instanceof Error ? caught.message : "Could not check related posts.",
         );
       }
     } finally {
@@ -644,6 +680,24 @@ export function WikiEditorClient({
   }
 
   // -------------------------------------------------------------------------
+  // Highlight editing (inline chips before publish)
+  // -------------------------------------------------------------------------
+
+  function updateHighlight(index: number, patch: Partial<WikiHighlight>) {
+    setVideoHighlights((previous) =>
+      previous.map((highlight, current) =>
+        current === index ? { ...highlight, ...patch } : highlight,
+      ),
+    );
+  }
+
+  function removeHighlight(index: number) {
+    setVideoHighlights((previous) =>
+      previous.filter((_, current) => current !== index),
+    );
+  }
+
+  // -------------------------------------------------------------------------
   // AI analysis
   // -------------------------------------------------------------------------
 
@@ -656,10 +710,8 @@ export function WikiEditorClient({
       const formData = new FormData();
       formData.append("file", file);
       formData.append("mode", mediaMode);
-      formData.append("entryType", entryType);
-      if (entryType === "thread" && parentSlug !== NO_PARENT) {
-        formData.append("parentSlug", parentSlug);
-      }
+      formData.append("entryType", parentSlug ? "thread" : "post");
+      if (parentSlug) formData.append("parentSlug", parentSlug);
       const response = await fetch("/api/media/analyze", {
         method: "POST",
         body: formData,
@@ -712,7 +764,7 @@ export function WikiEditorClient({
       toast(mediaMode === "video" ? "Video analyzed" : "Voice analyzed", {
         description:
           data.aiMode === "gemini"
-            ? "Review the AI draft below before publishing."
+            ? "Review the AI draft and highlights before publishing."
             : "A fallback draft is ready to review below.",
         variant: data.aiMode === "gemini" ? "success" : "default",
       });
@@ -784,6 +836,14 @@ export function WikiEditorClient({
       return;
     }
 
+    const resolvedEntryType: EntryType = parentSlug
+      ? "thread"
+      : mode === "edit" && page && (page.entryType === "wiki" || page.entryType === "blog")
+        ? page.entryType
+        : (initialEntryType && (initialEntryType === "wiki" || initialEntryType === "blog")
+            ? initialEntryType
+            : "post");
+
     setSaving(true);
     const payload = {
       title: trimmedTitle,
@@ -795,9 +855,8 @@ export function WikiEditorClient({
       rules: rules.map((rule) => rule.trim()).filter(Boolean),
       markdownBody: body,
       status: "published",
-      entryType,
-      parentSlug:
-        entryType === "thread" && parentSlug !== NO_PARENT ? parentSlug : null,
+      entryType: resolvedEntryType,
+      parentSlug: parentSlug,
       relatedSlugs,
       videoUrl,
       audioUrl,
@@ -820,7 +879,7 @@ export function WikiEditorClient({
         | { page?: { slug?: string }; message?: string }
         | null;
       if (!response.ok) {
-        setError(data?.message || "Could not save the page.");
+        setError(data?.message || "Could not save the post.");
         setSaving(false);
         return;
       }
@@ -845,390 +904,54 @@ export function WikiEditorClient({
   const cancelHref =
     mode === "edit" && page
       ? `/wiki/${page.slug}`
-      : entryType === "thread" && parentSlug !== NO_PARENT
+      : parentSlug
         ? `/wiki/${parentSlug}`
-        : entryType === "blog"
-          ? "/feed"
-          : "/";
+        : "/";
 
   const publishLabel =
-    entryType === "blog"
-      ? "Publish blog post"
-      : entryType === "thread"
-        ? "Publish thread"
-        : "Publish page";
+    mode === "edit"
+      ? "Save changes"
+      : parentSlug
+        ? "Publish Sub-post"
+        : "Publish Post";
+
+  const parentTitle =
+    parentPage?.title ??
+    relatedMatches.find((match) => match.slug === parentSlug)?.title ??
+    parentSlug;
 
   const audioPreviewUrl = audioUrl ?? voicePreviewUrl;
   const videoPreviewUrlResolved = videoUrl ?? videoPreviewUrl;
 
-  const formFields = (
-    <div className="space-y-6">
-      <div className="space-y-4">
-        <div className="space-y-1.5">
-          <label htmlFor="page-title" className="text-sm font-medium text-foreground">
-            Title
-          </label>
-          <Input
-            id="page-title"
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            placeholder="Page title"
-            required
-          />
-        </div>
-        <div className="space-y-1.5">
-          <label htmlFor="page-summary" className="text-sm font-medium text-foreground">
-            Summary
-          </label>
-          <Textarea
-            id="page-summary"
-            value={summary}
-            onChange={(event) => setSummary(event.target.value)}
-            placeholder="One or two sentences shown in the directory and search results."
-            rows={2}
-            className="min-h-[60px]"
-          />
-        </div>
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <label htmlFor="page-category" className="text-sm font-medium text-foreground">
-            Category
-          </label>
-          <Select value={category} onValueChange={setCategory}>
-            <SelectTrigger id="page-category" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {categoryOptions.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="page-space" className="text-sm font-medium text-foreground">
-            Space / room
-          </label>
-          <Select value={roomId} onValueChange={setRoomId}>
-            <SelectTrigger id="page-space" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NO_ROOM}>No specific space</SelectItem>
-              {rooms.map((room) => (
-                <SelectItem key={room.id} value={room.id}>
-                  {room.name}
-                  {room.zoneType === "outdoor" ? " (outdoor)" : ""}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="page-access" className="text-sm font-medium text-foreground">
-            Access role
-          </label>
-          <Select
-            value={requiredRole}
-            onValueChange={(value) => setRequiredRole(value as HubRole)}
-          >
-            <SelectTrigger id="page-access" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {ACCESS_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="page-steward" className="text-sm font-medium text-foreground">
-            Steward
-          </label>
-          <Input
-            id="page-steward"
-            value={stewardContact}
-            onChange={(event) => setStewardContact(event.target.value)}
-            placeholder="@hub-hosts"
-          />
-        </div>
-      </div>
-
-      <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <label className="text-sm font-medium text-foreground">
-            Rules &amp; key points
-          </label>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setRules((previous) => [...previous, ""])}
-          >
-            <Plus />
-            Add rule
-          </Button>
-        </div>
-        {rules.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            No rules added yet. Add short, actionable points for visitors.
-          </p>
-        ) : (
-          <div className="space-y-2">
-            {rules.map((rule, index) => (
-              <div key={index} className="flex items-center gap-2">
-                <Input
-                  value={rule}
-                  onChange={(event) => updateRule(index, event.target.value)}
-                  placeholder={`Rule ${index + 1}`}
-                  aria-label={`Rule ${index + 1}`}
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => removeRule(index)}
-                  aria-label={`Remove rule ${index + 1}`}
-                >
-                  <X />
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="text-sm font-medium text-foreground">Body</label>
-          <div>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*,video/*,.glb"
-              className="hidden"
-              onChange={(event) => void handleFileChange(event)}
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={uploading}
-            >
-              {uploading ? <Loader2 className="animate-spin" /> : <Paperclip />}
-              {uploading ? "Uploading…" : "Attach photo / file"}
-            </Button>
-          </div>
-        </div>
-        {uploadError ? (
-          <p className="text-sm text-destructive" role="alert">
-            {uploadError}
-          </p>
-        ) : null}
-
-        <Tabs value={bodyTab} onValueChange={setBodyTab}>
-          <TabsList>
-            <TabsTrigger value="write">Write</TabsTrigger>
-            <TabsTrigger value="preview">Preview</TabsTrigger>
-          </TabsList>
-          <TabsContent value="write">
-            <Textarea
-              value={body}
-              onChange={(event) => setBody(event.target.value)}
-              placeholder="Write your page in Markdown. Use ## for sections and ### for subsections."
-              className="min-h-[360px] font-mono text-sm leading-relaxed"
-              aria-label="Page body in Markdown"
-            />
-          </TabsContent>
-          <TabsContent value="preview">
-            <div className="min-h-[360px] rounded-md border border-border bg-background p-4">
-              {body.trim() ? (
-                <Markdown source={body} />
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  Nothing to preview yet.
-                </p>
-              )}
-            </div>
-          </TabsContent>
-        </Tabs>
-      </div>
-
-      <div className="space-y-2 border-t border-border pt-6">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <p className="flex items-center gap-2 text-sm font-medium text-foreground">
-              <Link2 className="size-4 text-muted-foreground" aria-hidden="true" />
-              Related existing wiki pages
-            </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Suggestions appear as you type, or check manually. Use them to pick
-              a thread parent or link related pages.
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void checkRelated()}
-            disabled={relatedLoading || (!title.trim() && !summary.trim())}
-          >
-            {relatedLoading ? (
-              <Loader2 className="animate-spin" aria-hidden="true" />
-            ) : (
-              <RefreshCw className="size-3.5" aria-hidden="true" />
-            )}
-            Check related pages
-          </Button>
-        </div>
-
-        {relatedSource ? (
-          <p className="text-[11px] text-muted-foreground">
-            Results via{" "}
-            {relatedSource === "qdrant"
-              ? "Qdrant semantic search"
-              : "keyword fallback"}
-          </p>
-        ) : null}
-
-        {relatedSlugs.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-muted-foreground">Linked:</span>
-            {relatedSlugs.map((slug) => (
-              <Badge
-                key={slug}
-                variant="secondary"
-                className="gap-1 pr-1 text-xs font-normal"
-              >
-                {labelForSlug(slug)}
-                <button
-                  type="button"
-                  onClick={() => toggleRelated(slug)}
-                  className="rounded-sm p-0.5 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
-                  aria-label={`Remove related link ${labelForSlug(slug)}`}
-                >
-                  <X className="size-3" aria-hidden="true" />
-                </button>
-              </Badge>
-            ))}
-          </div>
-        ) : null}
-
-        {relatedError ? (
-          <p className="text-xs text-destructive" role="alert">
-            {relatedError}
-          </p>
-        ) : null}
-
-        {relatedMatches.length > 0 ? (
-          <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
-            {relatedMatches.map((match) => {
-              const isParent = entryType === "thread" && parentSlug === match.slug;
-              const isLinked = relatedSlugs.includes(match.slug);
-              const percent = Math.round(Math.max(0, Math.min(1, match.score)) * 100);
-              return (
-                <li
-                  key={match.slug}
-                  className="flex flex-col gap-2 bg-card p-3 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <a
-                        href={`/wiki/${match.slug}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="truncate text-sm font-medium text-brand hover:underline"
-                      >
-                        {match.title}
-                      </a>
-                      <Badge variant="secondary" className="text-[11px]">
-                        {percent}% match
-                      </Badge>
-                      <Badge variant="outline" className="text-[11px] capitalize">
-                        {match.entryType}
-                      </Badge>
-                    </div>
-                    <p className="line-clamp-1 text-xs text-muted-foreground">
-                      {match.matchReason}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={isParent ? "default" : "outline"}
-                      className="h-7 px-2 text-xs"
-                      onClick={() => postAsThread(match.slug)}
-                      aria-pressed={isParent}
-                    >
-                      {isParent ? (
-                        <Check className="size-3.5" aria-hidden="true" />
-                      ) : (
-                        <MessagesSquare className="size-3.5" aria-hidden="true" />
-                      )}
-                      Post as Thread on this page
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={isLinked ? "secondary" : "outline"}
-                      className="h-7 px-2 text-xs"
-                      onClick={() => toggleRelated(match.slug)}
-                      aria-pressed={isLinked}
-                    >
-                      {isLinked ? (
-                        <Check className="size-3.5" aria-hidden="true" />
-                      ) : (
-                        <Link2 className="size-3.5" aria-hidden="true" />
-                      )}
-                      Link as Related
-                    </Button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            {relatedTouched && !relatedLoading
-              ? "No closely related pages found yet."
-              : "Start with a title or summary to see related pages."}
-          </p>
-        )}
-      </div>
-    </div>
-  );
+  // -------------------------------------------------------------------------
+  // Capture cards
+  // -------------------------------------------------------------------------
 
   const voiceCard = (
-    <Card className="gap-4 rounded-lg border border-border bg-card py-5 shadow-none">
-      <CardHeader className="gap-1 px-5">
-        <CardTitle className="flex items-center gap-2 text-sm font-semibold">
-          <Mic className="size-4 text-muted-foreground" aria-hidden="true" />
-          Voice note
-        </CardTitle>
-        <CardDescription>
-          Record directly from your microphone or upload an audio file, then let AI
-          draft the page.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4 px-5">
-        <div className="flex flex-wrap items-center gap-2">
-          {voiceRecording ? (
-            <>
-              <span className="inline-flex items-center gap-2 rounded-md border border-border bg-muted/60 px-3 py-1.5 text-sm font-medium text-foreground">
+    <section
+      aria-label="Voice capture"
+      className="rounded-2xl border border-border bg-card p-5 shadow-sm"
+    >
+      <div className="flex items-start gap-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-sage/15 text-primary">
+          <Mic className="size-4.5" aria-hidden="true" />
+        </span>
+        <div>
+          <h2 className="font-serif-display text-lg">Voice capture</h2>
+          <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">
+            Record a voice memo or upload an audio file, then let AI draft the post
+            for you.
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-4 space-y-4">
+        {voiceRecording ? (
+          <div className="rounded-xl border border-border bg-background p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="inline-flex items-center gap-2 text-sm font-medium text-heading">
                 <span
-                  className="size-2 animate-pulse rounded-full bg-red-500"
+                  className="size-2.5 animate-pulse rounded-full bg-terracotta"
                   aria-hidden="true"
                 />
                 Recording {formatTimestamp(voiceElapsed)}
@@ -1242,56 +965,62 @@ export function WikiEditorClient({
                 <Square className="size-3.5 fill-current" aria-hidden="true" />
                 Stop
               </Button>
-            </>
-          ) : voiceFile ? (
-            <>
-              <Button type="button" variant="outline" size="sm" onClick={resetVoiceNote}>
-                <RotateCcw className="size-3.5" aria-hidden="true" />
-                Retake
-              </Button>
+            </div>
+            <div className="mt-3">
+              <Waveform active />
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            {voiceFile ? (
+              <>
+                <Button type="button" variant="outline" size="sm" onClick={resetVoiceNote}>
+                  <RotateCcw className="size-3.5" aria-hidden="true" />
+                  Retake
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void analyzeMedia("audio")}
+                  disabled={analyzing !== null}
+                >
+                  {analyzing === "audio" ? (
+                    <Loader2 className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Sparkles className="size-3.5" aria-hidden="true" />
+                  )}
+                  {analyzing === "audio" ? "Generating…" : "Generate Post with AI"}
+                </Button>
+              </>
+            ) : (
               <Button
                 type="button"
                 size="sm"
-                onClick={() => void analyzeMedia("audio")}
-                disabled={analyzing !== null}
+                onClick={() => void startVoiceRecording()}
               >
-                {analyzing === "audio" ? (
-                  <Loader2 className="animate-spin" aria-hidden="true" />
-                ) : (
-                  <Sparkles className="size-3.5" aria-hidden="true" />
-                )}
-                {analyzing === "audio" ? "Analyzing…" : "Analyze Voice with AI"}
+                <Mic className="size-3.5" aria-hidden="true" />
+                Record from mic
               </Button>
-            </>
-          ) : (
+            )}
+            <input
+              ref={voiceFileInputRef}
+              type="file"
+              accept="audio/*,.webm,.mp3,.m4a,.wav,.ogg"
+              className="hidden"
+              onChange={handleVoiceFileChange}
+            />
             <Button
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => void startVoiceRecording()}
+              onClick={() => voiceFileInputRef.current?.click()}
+              disabled={voiceRecording || analyzing !== null}
             >
-              <Mic className="size-3.5" aria-hidden="true" />
-              Record from microphone
+              <Upload className="size-3.5" aria-hidden="true" />
+              Upload audio file
             </Button>
-          )}
-          <input
-            ref={voiceFileInputRef}
-            type="file"
-            accept="audio/*,.webm,.mp3,.m4a,.wav,.ogg"
-            className="hidden"
-            onChange={handleVoiceFileChange}
-          />
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => voiceFileInputRef.current?.click()}
-            disabled={voiceRecording || analyzing !== null}
-          >
-            <Upload className="size-3.5" aria-hidden="true" />
-            Upload audio file
-          </Button>
-        </div>
+          </div>
+        )}
 
         {voiceFile && !voiceRecording ? (
           <p className="truncate text-xs text-muted-foreground">{voiceFile.name}</p>
@@ -1317,95 +1046,31 @@ export function WikiEditorClient({
             title={voiceFile?.name ?? "Voice recording"}
           />
         ) : null}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 
   const videoCard = (
-    <Card className="gap-4 rounded-lg border border-border bg-card py-5 shadow-none">
-      <CardHeader className="gap-1 px-5">
-        <CardTitle className="flex items-center gap-2 text-sm font-semibold">
-          <Video className="size-4 text-muted-foreground" aria-hidden="true" />
-          Video walk-and-talk
-        </CardTitle>
-        <CardDescription>
-          Record from your camera or upload a clip, then let AI transcribe it, draft
-          the page, and mark highlights.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4 px-5">
-        <div className="flex flex-wrap items-center gap-2">
-          {videoRecording ? (
-            <>
-              <span className="inline-flex items-center gap-2 rounded-md border border-border bg-muted/60 px-3 py-1.5 text-sm font-medium text-foreground">
-                <span
-                  className="size-2 animate-pulse rounded-full bg-red-500"
-                  aria-hidden="true"
-                />
-                Recording {formatTimestamp(videoElapsed)}
-              </span>
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                onClick={stopVideoRecording}
-              >
-                <Square className="size-3.5 fill-current" aria-hidden="true" />
-                Stop
-              </Button>
-            </>
-          ) : videoFile ? (
-            <>
-              <Button type="button" variant="outline" size="sm" onClick={resetVideoNote}>
-                <RotateCcw className="size-3.5" aria-hidden="true" />
-                Retake
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void analyzeMedia("video")}
-                disabled={analyzing !== null}
-              >
-                {analyzing === "video" ? (
-                  <Loader2 className="animate-spin" aria-hidden="true" />
-                ) : (
-                  <Sparkles className="size-3.5" aria-hidden="true" />
-                )}
-                {analyzing === "video" ? "Analyzing…" : "Analyze Video with AI"}
-              </Button>
-            </>
-          ) : (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void startVideoRecording()}
-            >
-              <Video className="size-3.5" aria-hidden="true" />
-              Record from camera
-            </Button>
-          )}
-          <input
-            ref={videoFileInputRef}
-            type="file"
-            accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
-            className="hidden"
-            onChange={handleVideoFileChange}
-          />
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => videoFileInputRef.current?.click()}
-            disabled={videoRecording || analyzing !== null}
-          >
-            <Upload className="size-3.5" aria-hidden="true" />
-            Upload video file
-          </Button>
+    <section
+      aria-label="Video capture"
+      className="rounded-2xl border border-border bg-card p-5 shadow-sm"
+    >
+      <div className="flex items-start gap-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-glow/20 text-terracotta">
+          <Video className="size-4.5" aria-hidden="true" />
+        </span>
+        <div>
+          <h2 className="font-serif-display text-lg">Walk-and-talk video</h2>
+          <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">
+            Record from your camera or upload a clip, then let AI draft the post and
+            mark highlights.
+          </p>
         </div>
+      </div>
 
+      <div className="mt-4 space-y-4">
         {videoRecording ? (
-          <div className="relative aspect-video w-full overflow-hidden rounded-lg border border-border bg-black">
+          <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black">
             <video
               ref={(element) => {
                 liveVideoRef.current = element;
@@ -1421,11 +1086,22 @@ export function WikiEditorClient({
             />
             <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-sm">
               <span
-                className="size-2 animate-pulse rounded-full bg-red-500"
+                className="size-2 animate-pulse rounded-full bg-coral"
                 aria-hidden="true"
               />
               REC {formatTimestamp(videoElapsed)}
             </span>
+            <div className="absolute right-3 bottom-3">
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={stopVideoRecording}
+              >
+                <Square className="size-3.5 fill-current" aria-hidden="true" />
+                Stop
+              </Button>
+            </div>
           </div>
         ) : videoPreviewUrlResolved ? (
           <VideoHighlightPlayer
@@ -1433,6 +1109,60 @@ export function WikiEditorClient({
             highlights={videoUrl ? videoHighlights : []}
             title={videoFile?.name ?? "Walk-and-talk preview"}
           />
+        ) : null}
+
+        {!videoRecording ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {videoFile ? (
+              <>
+                <Button type="button" variant="outline" size="sm" onClick={resetVideoNote}>
+                  <RotateCcw className="size-3.5" aria-hidden="true" />
+                  Retake
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void analyzeMedia("video")}
+                  disabled={analyzing !== null}
+                >
+                  {analyzing === "video" ? (
+                    <Loader2 className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Sparkles className="size-3.5" aria-hidden="true" />
+                  )}
+                  {analyzing === "video"
+                    ? "Analyzing…"
+                    : "Analyze Video & Highlight with AI"}
+                </Button>
+              </>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void startVideoRecording()}
+              >
+                <Video className="size-3.5" aria-hidden="true" />
+                Record from camera
+              </Button>
+            )}
+            <input
+              ref={videoFileInputRef}
+              type="file"
+              accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+              className="hidden"
+              onChange={handleVideoFileChange}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => videoFileInputRef.current?.click()}
+              disabled={videoRecording || analyzing !== null}
+            >
+              <Upload className="size-3.5" aria-hidden="true" />
+              Upload video file
+            </Button>
+          </div>
         ) : null}
 
         {videoFile && !videoRecording ? (
@@ -1452,98 +1182,352 @@ export function WikiEditorClient({
         {mediaStatus?.mediaMode === "video" ? (
           <AnalysisBanner status={mediaStatus} />
         ) : null}
-      </CardContent>
-    </Card>
+
+        {videoHighlights.length > 0 ? (
+          <div className="rounded-xl border border-border bg-background p-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-serif-display text-sm">
+                Edit / Remove Highlights
+              </h3>
+              <Badge variant="secondary" className="text-[11px]">
+                {videoHighlights.length} highlight
+                {videoHighlights.length === 1 ? "" : "s"}
+              </Badge>
+            </div>
+            <ul className="mt-2.5 space-y-2">
+              {videoHighlights.map((highlight, index) => (
+                <li
+                  key={`${highlight.start_sec}-${highlight.end_sec}-${index}`}
+                  className="rounded-lg border border-border bg-card p-2.5"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-medium whitespace-nowrap text-muted-foreground tabular-nums">
+                      {formatTimestamp(highlight.start_sec)} –{" "}
+                      {formatTimestamp(highlight.end_sec)}
+                    </span>
+                    <Input
+                      value={highlight.label}
+                      onChange={(event) =>
+                        updateHighlight(index, { label: event.target.value })
+                      }
+                      placeholder="Highlight label"
+                      aria-label={`Highlight ${index + 1} label`}
+                      className="h-7 flex-1 text-xs"
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                      onClick={() => removeHighlight(index)}
+                      aria-label={`Remove highlight ${index + 1}`}
+                    >
+                      <Trash2 className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </div>
+                  <div className="mt-2 grid grid-cols-[1fr_1fr] gap-2 sm:grid-cols-[80px_80px_1fr]">
+                    <Input
+                      type="number"
+                      step={0.1}
+                      min={0}
+                      value={highlight.start_sec}
+                      onChange={(event) =>
+                        updateHighlight(index, {
+                          start_sec: Number(event.target.value) || 0,
+                        })
+                      }
+                      aria-label={`Highlight ${index + 1} start seconds`}
+                      className="h-7 text-xs"
+                    />
+                    <Input
+                      type="number"
+                      step={0.1}
+                      min={0}
+                      value={highlight.end_sec}
+                      onChange={(event) =>
+                        updateHighlight(index, {
+                          end_sec: Number(event.target.value) || 0,
+                        })
+                      }
+                      aria-label={`Highlight ${index + 1} end seconds`}
+                      className="h-7 text-xs"
+                    />
+                    <Input
+                      value={highlight.note ?? ""}
+                      onChange={(event) =>
+                        updateHighlight(index, { note: event.target.value })
+                      }
+                      placeholder="Note (optional)"
+                      aria-label={`Highlight ${index + 1} note`}
+                      className="col-span-2 h-7 text-xs sm:col-span-1"
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+
+  // -------------------------------------------------------------------------
+  // Draft editor
+  // -------------------------------------------------------------------------
+
+  const draftEditor = (
+    <section
+      aria-label="Post draft"
+      className="space-y-5 rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-6"
+    >
+      <div className="space-y-2">
+        <label
+          htmlFor="page-title"
+          className="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+        >
+          Title
+        </label>
+        <Input
+          id="page-title"
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          placeholder="Post title"
+          required
+          className="editor-title-input h-12 border-border bg-background px-3.5 text-xl sm:text-2xl"
+        />
+      </div>
+
+      <div className="space-y-2">
+        <label
+          htmlFor="page-summary"
+          className="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+        >
+          Summary
+        </label>
+        <Textarea
+          id="page-summary"
+          value={summary}
+          onChange={(event) => setSummary(event.target.value)}
+          placeholder="One or two sentences shown in the directory and related matches."
+          rows={2}
+          className="min-h-[64px] bg-background"
+        />
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label
+            htmlFor="page-body"
+            className="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+          >
+            Body
+          </label>
+          <div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*,video/*,.glb"
+              className="hidden"
+              onChange={(event) => void handleFileChange(event)}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploading}
+            >
+              {uploading ? (
+                <Loader2 className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Paperclip aria-hidden="true" />
+              )}
+              {uploading ? "Uploading…" : "Attach photo / file"}
+            </Button>
+          </div>
+        </div>
+        {uploadError ? (
+          <p className="text-sm text-destructive" role="alert">
+            {uploadError}
+          </p>
+        ) : null}
+
+        <Tabs value={bodyTab} onValueChange={setBodyTab}>
+          <TabsList>
+            <TabsTrigger value="write">Write</TabsTrigger>
+            <TabsTrigger value="preview">Preview</TabsTrigger>
+          </TabsList>
+          <TabsContent value="write">
+            <Textarea
+              id="page-body"
+              value={body}
+              onChange={(event) => setBody(event.target.value)}
+              placeholder="Write the post in Markdown. Use ## for sections and ### for subsections."
+              className="min-h-[360px] bg-background font-mono text-sm leading-relaxed"
+              aria-label="Post body in Markdown"
+            />
+          </TabsContent>
+          <TabsContent value="preview">
+            <div className="min-h-[360px] rounded-lg border border-border bg-background p-4">
+              {body.trim() ? (
+                <Markdown source={body} />
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Nothing to preview yet.
+                </p>
+              )}
+            </div>
+          </TabsContent>
+        </Tabs>
+      </div>
+
+      <div className="space-y-2 border-t border-border pt-5">
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            Rules &amp; key points
+          </label>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setRules((previous) => [...previous, ""])}
+          >
+            <Plus aria-hidden="true" />
+            Add rule
+          </Button>
+        </div>
+        {rules.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No rules added yet. Add short, actionable key points for visitors.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {rules.map((rule, index) => (
+              <div key={index} className="flex items-center gap-2">
+                <Input
+                  value={rule}
+                  onChange={(event) => updateRule(index, event.target.value)}
+                  placeholder={`Rule or key point ${index + 1}`}
+                  aria-label={`Rule ${index + 1}`}
+                  className="bg-background"
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => removeRule(index)}
+                  aria-label={`Remove rule ${index + 1}`}
+                >
+                  <X aria-hidden="true" />
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
   );
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="mx-auto max-w-[1180px]">
       <header className="mb-6 border-b border-border pb-4">
         <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          {mode === "edit" ? "Edit page" : "New entry"}
-        </p>
-        <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground">
           {mode === "edit"
-            ? `Edit ${page?.title ?? "page"}`
-            : entryType === "blog"
-              ? "Create a blog post"
-              : entryType === "thread"
-                ? "Create a thread"
-                : "Create a wiki page"}
+            ? "Edit post"
+            : parentSlug
+              ? "New sub-post"
+              : "New post"}
+        </p>
+        <h1 className="mt-1 font-serif-display text-3xl leading-tight">
+          {mode === "edit"
+            ? `Edit ${page?.title ?? "post"}`
+            : parentSlug
+              ? "Add a sub-post"
+              : "Create a post"}
         </h1>
       </header>
 
-      <form onSubmit={(event) => void handleSubmit(event)} className="space-y-6">
-        <div className="space-y-4">
-          <div className="space-y-1.5">
-            <span className="text-sm font-medium text-foreground">Entry type</span>
-            <Tabs
-              value={entryType}
-              onValueChange={(value) => setEntryType(value as EntryType)}
-            >
-              <TabsList>
-                {ENTRY_TYPE_OPTIONS.map((option) => (
-                  <TabsTrigger key={option.value} value={option.value} className="px-3">
-                    {option.label}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-          </div>
+      <form onSubmit={(event) => void handleSubmit(event)}>
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+          {/* Left column — main creation & editor surface */}
+          <div className="min-w-0 space-y-5">
+            {parentSlug ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-secondary/60 px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2.5 text-sm">
+                  <MessagesSquare
+                    className="size-4 shrink-0 text-primary"
+                    aria-hidden="true"
+                  />
+                  <span className="text-muted-foreground">Adding sub-post under</span>
+                  <Link
+                    href={`/wiki/${parentSlug}`}
+                    className="min-w-0 truncate font-medium text-heading underline decoration-border underline-offset-4 hover:text-primary"
+                  >
+                    {parentTitle}
+                  </Link>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={detachParent}
+                >
+                  Detach as standalone post
+                </Button>
+              </div>
+            ) : null}
 
-          {entryType === "thread" ? (
-            <div className="space-y-1.5">
-              <label htmlFor="page-parent" className="text-sm font-medium text-foreground">
-                Parent wiki page
-              </label>
-              <Select value={parentSlug} onValueChange={setParentSlug}>
-                <SelectTrigger id="page-parent" className="w-full">
-                  <SelectValue placeholder="Select a parent page" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_PARENT}>No parent page</SelectItem>
-                  {parentOptions.map((option) => (
-                    <SelectItem key={option.slug} value={option.slug}>
-                      {option.title}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                Threads show up on the parent page&apos;s Threads tab.
-              </p>
-            </div>
-          ) : null}
-        </div>
+            {mode === "create" ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div
+                  role="tablist"
+                  aria-label="Creation mode"
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary/60 p-1"
+                >
+                  {MODE_OPTIONS.map((option) => {
+                    const Icon = option.icon;
+                    const active = createMode === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setCreateMode(option.value)}
+                        className={cn(
+                          "relative inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition-colors",
+                          active
+                            ? "text-primary-foreground"
+                            : "text-muted-foreground hover:text-heading",
+                        )}
+                      >
+                        {active ? (
+                          <motion.span
+                            layoutId="composer-mode-pill"
+                            className="absolute inset-0 rounded-full bg-primary shadow-sm"
+                            transition={{ duration: 0.2, ease: "easeOut" }}
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                        <Icon className="relative z-10 size-4" aria-hidden="true" />
+                        <span className="relative z-10">{option.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {createMode === "type"
+                    ? "Write directly in Markdown below."
+                    : createMode === "voice"
+                      ? "Speak your post and let AI draft it."
+                      : "Walk and talk, then review AI highlights."}
+                </p>
+              </div>
+            ) : null}
 
-        {mode === "create" ? (
-          <Tabs value={inputMethod} onValueChange={setInputMethod} className="gap-4">
-            <TabsList>
-              <TabsTrigger value="write" className="px-3">
-                <PenLine aria-hidden="true" />
-                Write
-              </TabsTrigger>
-              <TabsTrigger value="voice" className="px-3">
-                <Mic aria-hidden="true" />
-                Voice / Mic
-              </TabsTrigger>
-              <TabsTrigger value="video" className="px-3">
-                <Video aria-hidden="true" />
-                Video Walk-and-Talk
-              </TabsTrigger>
-            </TabsList>
-            <TabsContent value="write">{formFields}</TabsContent>
-            <TabsContent value="voice" className="space-y-5">
-              {voiceCard}
-              {formFields}
-            </TabsContent>
-            <TabsContent value="video" className="space-y-5">
-              {videoCard}
-              {formFields}
-            </TabsContent>
-          </Tabs>
-        ) : (
-          <>
+            {mode === "create" && createMode === "voice" ? voiceCard : null}
+            {mode === "create" && createMode === "video" ? videoCard : null}
+
             {mode === "edit" && (videoUrl || audioUrl) ? (
               <div className="space-y-4">
                 {videoUrl ? (
@@ -1556,27 +1540,296 @@ export function WikiEditorClient({
                 {audioUrl ? <VoiceNotePlayer audioUrl={audioUrl} /> : null}
               </div>
             ) : null}
-            {formFields}
-          </>
-        )}
 
-        {error ? (
-          <div
-            className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
-            role="alert"
-          >
-            {error}
+            {draftEditor}
           </div>
-        ) : null}
 
-        <div className="flex items-center justify-end gap-2 border-t border-border pt-4">
-          <Button asChild variant="outline">
-            <Link href={cancelHref}>Cancel</Link>
-          </Button>
-          <Button type="submit" disabled={saving}>
-            {saving ? <Loader2 className="animate-spin" /> : null}
-            {saving ? "Saving…" : mode === "edit" ? "Save changes" : publishLabel}
-          </Button>
+          {/* Right column — Connect & Publish rail */}
+          <aside className="space-y-5 lg:sticky lg:top-20 lg:self-start">
+            <Card className="gap-3 rounded-2xl border border-border bg-card py-4 shadow-sm">
+              <CardHeader className="gap-1 px-4">
+                <div className="flex items-start justify-between gap-2">
+                  <CardTitle className="flex items-center gap-2 font-serif-display text-base">
+                    <Link2 className="size-4 text-primary" aria-hidden="true" />
+                    Connect to the Wiki
+                  </CardTitle>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-7 shrink-0"
+                    onClick={() => void checkRelated()}
+                    disabled={
+                      relatedLoading ||
+                      (!title.trim() && !summary.trim() && !body.trim())
+                    }
+                    aria-label="Refresh related posts"
+                    title="Refresh related posts"
+                  >
+                    {relatedLoading ? (
+                      <Loader2 className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <RefreshCw aria-hidden="true" />
+                    )}
+                  </Button>
+                </div>
+                <CardDescription className="text-xs">
+                  Live semantic matches from existing posts. Attach as a sub-post or
+                  link them as related.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3 px-4">
+                {relatedSource ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    {relatedSource === "qdrant"
+                      ? "Live Qdrant semantic related posts"
+                      : "Keyword fallback matches"}
+                  </p>
+                ) : null}
+
+                {relatedSlugs.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+                      Linked related posts
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {relatedSlugs.map((slug) => (
+                        <Badge
+                          key={slug}
+                          variant="secondary"
+                          className="gap-1 pr-1 text-xs font-normal"
+                        >
+                          {labelForSlug(slug)}
+                          <button
+                            type="button"
+                            onClick={() => toggleRelated(slug)}
+                            className="rounded-sm p-0.5 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+                            aria-label={`Remove related link ${labelForSlug(slug)}`}
+                          >
+                            <X className="size-3" aria-hidden="true" />
+                          </button>
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {relatedError ? (
+                  <p className="text-xs text-destructive" role="alert">
+                    {relatedError}
+                  </p>
+                ) : null}
+
+                {relatedMatches.length > 0 ? (
+                  <ul className="space-y-2">
+                    {relatedMatches.map((match) => {
+                      const isParent = parentSlug === match.slug;
+                      const isLinked = relatedSlugs.includes(match.slug);
+                      const percent = Math.round(
+                        Math.max(0, Math.min(1, match.score)) * 100,
+                      );
+                      return (
+                        <li
+                          key={match.slug}
+                          className={cn(
+                            "rounded-xl border p-3 transition-colors",
+                            isParent
+                              ? "border-primary/50 bg-primary/5"
+                              : "border-border bg-background",
+                          )}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <a
+                              href={`/wiki/${match.slug}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="min-w-0 truncate text-sm font-medium text-heading hover:text-primary hover:underline"
+                            >
+                              {match.title}
+                            </a>
+                            <Badge
+                              variant="secondary"
+                              className="shrink-0 text-[10px] font-normal"
+                            >
+                              {percent}%
+                            </Badge>
+                          </div>
+                          <div className="mt-1 flex items-center gap-1.5">
+                            <Badge
+                              variant="outline"
+                              className="text-[10px] font-normal capitalize"
+                            >
+                              {categoryLabel(match.category)}
+                            </Badge>
+                          </div>
+                          <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                            {match.summary || match.matchReason}
+                          </p>
+                          <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={isParent ? "default" : "outline"}
+                              className="h-7 px-2 text-xs"
+                              onClick={() => toggleParent(match.slug)}
+                              aria-pressed={isParent}
+                            >
+                              {isParent ? (
+                                <Check className="size-3.5" aria-hidden="true" />
+                              ) : (
+                                <MessagesSquare className="size-3.5" aria-hidden="true" />
+                              )}
+                              Make sub-post
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={isLinked ? "secondary" : "outline"}
+                              className={cn(
+                                "h-7 px-2 text-xs",
+                                isLinked &&
+                                  "border-primary/40 bg-primary/10 text-primary",
+                              )}
+                              onClick={() => toggleRelated(match.slug)}
+                              aria-pressed={isLinked}
+                            >
+                              {isLinked ? (
+                                <Check className="size-3.5" aria-hidden="true" />
+                              ) : (
+                                <Link2 className="size-3.5" aria-hidden="true" />
+                              )}
+                              Link related
+                            </Button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {relatedTouched && !relatedLoading
+                      ? "No closely related posts found yet."
+                      : "Start typing a title, summary, or body to see related posts."}
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card className="gap-3 rounded-2xl border border-border bg-card py-4 shadow-sm">
+              <CardHeader className="gap-1 px-4">
+                <CardTitle className="font-serif-display text-base">
+                  Placement &amp; Access
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Where this post lives and who can read it.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3.5 px-4">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="page-space"
+                    className="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+                  >
+                    Space / room
+                  </label>
+                  <Select value={roomId} onValueChange={setRoomId}>
+                    <SelectTrigger id="page-space" className="w-full bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_ROOM}>No specific space</SelectItem>
+                      {rooms.map((room) => (
+                        <SelectItem key={room.id} value={room.id}>
+                          {room.name}
+                          {room.zoneType === "outdoor" ? " (outdoor)" : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="page-category"
+                    className="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+                  >
+                    Category
+                  </label>
+                  <Select value={category} onValueChange={setCategory}>
+                    <SelectTrigger id="page-category" className="w-full bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {categoryOptions.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="page-access"
+                    className="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+                  >
+                    Access role
+                  </label>
+                  <Select
+                    value={requiredRole}
+                    onValueChange={(value) => setRequiredRole(value as HubRole)}
+                  >
+                    <SelectTrigger id="page-access" className="w-full bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {ACCESS_OPTIONS.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="page-steward"
+                    className="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+                  >
+                    Steward
+                  </label>
+                  <Input
+                    id="page-steward"
+                    value={stewardContact}
+                    onChange={(event) => setStewardContact(event.target.value)}
+                    placeholder="@commons-hosts"
+                    className="bg-background"
+                  />
+                </div>
+
+                {error ? (
+                  <div
+                    className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+                    role="alert"
+                  >
+                    {error}
+                  </div>
+                ) : null}
+
+                <Button type="submit" size="lg" className="w-full" disabled={saving}>
+                  {saving ? (
+                    <Loader2 className="animate-spin" aria-hidden="true" />
+                  ) : null}
+                  {saving ? "Saving…" : publishLabel}
+                </Button>
+                <Button asChild variant="ghost" size="sm" className="w-full">
+                  <Link href={cancelHref}>Cancel</Link>
+                </Button>
+              </CardContent>
+            </Card>
+          </aside>
         </div>
       </form>
     </div>

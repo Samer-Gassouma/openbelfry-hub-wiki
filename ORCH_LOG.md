@@ -246,3 +246,39 @@ Status: **complete** (`npm run typecheck`, `npm test`, and `npm run build` all e
 - `npm run typecheck` → `tsc --noEmit` exits 0.
 - `npm test` → 5 test files, 88 tests passing.
 - `npm run build` → Next.js 15.5.31 production build exits 0 (includes `/feed`).
+
+## Pass 2 — Valley of the Commons Theme, Unified Navigation & 2-Column Composer
+
+Status: **complete** (`npm run typecheck`, `npm test`, and `npm run build` all exit 0; 5 test files, 88 tests passing).
+
+### Valley of the Commons theme
+
+- `src/app/globals.css` updated to the exact Warm Editorial Commons palette in light mode (`--background: #fff8df`, `--card`/`--popover: #fffaf0`, `--sidebar: #fff0cd`, `--muted`/`--secondary: #f9e3cb`, `--border`/`--input: rgba(26, 52, 43, 0.16)`, `--foreground: #233b30`, `--heading: #162e26`, `--muted-foreground: #435448`, `--primary`/`--accent: #214e3f`, plus `--sage: #60987e`, `--terracotta: #902f29`, `--coral: #f7a297`, `--coral-hover: #fcbbb0`, `--coral-ink: #39221f`, `--glow: #f6be57`, `--radius: 0.875rem`) and Deep Forest Commons Night in `.dark` (`--background: #0f1d18`, `--card`/`--sidebar: #152821`, `--popover`/`--muted`/`--secondary: #1d352c`, `--border`/`--input: rgba(255, 248, 223, 0.14)`, `--foreground: #fff8df`, `--heading: #fffaf0`, `--muted-foreground: #b5c7bc`, `--primary`/`--accent: #60987e`, coral/gold highlights). Headings use Georgia, "Times New Roman", serif with `-0.015em` letter-spacing and `var(--heading)`; body uses "Avenir Next", Avenir, system-ui at 16px / 1.7 line-height. Added waveform pulse keyframes and `.editor-title-input` serif field styling.
+- `src/app/layout.tsx`: metadata title/description/applicationName branded "Valley of the Commons Wiki"; light/dark `themeColor`; zero-flash inline theme script preserved.
+- `src/components/TopBar.tsx`: "Valley of the Commons Wiki" serif brand, "New post" button, "Search posts" trigger; Light / Dark / System theme menu preserved.
+- `src/components/WikiShell.tsx`: sidebar uses `bg-sidebar`; added subtle footer attribution "Valley of the Commons · Commons Hub, Austria · Powered by OpenBelfry".
+- Copy updated across Main Page, Search modal, Spaces manager, media analyze prompt, and `package.json` description.
+
+### Unified navigation & Home
+
+- `src/app/feed/page.tsx` now calls `redirect("/")`; deleted unused `src/components/FeedClient.tsx`.
+- `src/components/SidebarNav.tsx`: top links "Home" (`/`) and "Spaces" (`/rooms`); collapsible "Posts" tree grouped by Category (Guides, Spaces, Equipment, Activities, House Rules) listing all top-level Posts (`entryType !== "thread"`) with a subtle sub-post count pill (thread icon + count) when sub-posts exist.
+- `src/components/MainPageClient.tsx`: serif "Valley of the Commons Wiki" heading with calm two-sentence intro for Commons Hub, Austria (4 July – 5 September 2027); quick-start cards "Thinking of coming?" (Welcome, Visiting & Preparing, Belfry Accounts & House Culture) and "Already at Commons Hub?" (Community Kitchen & Coffee Bar, Quiet Coworking & Call Booths, Hardware Workshop, Main Hall, Alpine Trails & Courtyard); full Posts Directory grouped by category with sub-post and related-link count badges; Recently updated Posts & Sub-posts table.
+
+### 2-column post composer
+
+- `src/app/create/page.tsx` supports `?parent=<slug>&mode=type|voice|video`; `src/app/wiki/[slug]/edit/page.tsx` uses the shared composer.
+- `src/components/WikiEditorClient.tsx` rebuilt as a spacious `lg:grid-cols-[minmax(0,1fr)_340px]` layout:
+  - Left: sub-post context banner ("Adding sub-post under [Parent]" + "Detach as standalone post"), 3-pill Type | Voice | Video switcher with animated pill, Voice capture (mic MediaRecorder live timer + pulsing waveform bars, upload, "Generate Post with AI"), Video walk-and-talk (live camera preview, upload, "Analyze Video & Highlight with AI", `VideoHighlightPlayer`, inline "Edit / Remove Highlights" list with editable label/note/timing and delete), and always-available draft editor (serif Title, Summary, Markdown Write | Preview with Attach photo/file, compact Rules).
+  - Right sticky rail: "Connect to the Wiki" (live Qdrant related posts updating after AI analysis and debounced on Title/Summary/Body plus manual Refresh; match cards with Title, Category, Match %, snippet, "Make sub-post" and "Link related" buttons; removable linked-related pills) and "Placement & Access" (Space, Category, Access Role, Steward, "Publish Post" / "Publish Sub-post" / "Save changes" + Cancel).
+
+### Connected reading experience
+
+- `src/components/WikiArticleClient.tsx`: parent breadcrumb + "Sub-post of [Parent]" back-card; animated Read | Sub-posts (N) | Edit | History tabs; Read tab embeds video/voice players above `.wiki-prose`, rules callout, attachments, and an always-visible "Sub-posts (N)" section (cards with title, summary, Video/Voice badges, author, date) with "+ Add sub-post" Type / Voice / Video quick links to `/create?parent=<slug>&mode=...`; right rail keeps Quick facts and Contents TOC and adds a Related Posts card for linked & backlinked posts.
+
+### Docs & verification
+
+- `README.md` and `ORCH_LOG.md` updated for Valley of the Commons Wiki branding, unified Post/Sub-post model, theme, and 2-column composer.
+- `npm run typecheck` → `tsc --noEmit` exits 0.
+- `npm test` → 5 test files, 88 tests passing.
+- `npm run build` → Next.js 15.5.31 production build exits 0.

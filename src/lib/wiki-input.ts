@@ -134,7 +134,7 @@ export function parseWikiBody(body: Record<string, unknown>): WikiBodyParseResul
   const entryTypeRaw = pickField(body, "entryType", "entry_type");
   if (entryTypeRaw !== undefined) {
     if (!isEntryType(entryTypeRaw)) {
-      return { fields, error: 'entry_type must be one of: wiki, blog, thread.' };
+      return { fields, error: 'entry_type must be one of: post, wiki, blog, thread.' };
     }
     fields.entryType = entryTypeRaw;
   }

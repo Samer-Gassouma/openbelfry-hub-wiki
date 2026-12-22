@@ -235,7 +235,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
 
       {copyError ? (
         <div
-          className="rounded-md border border-border bg-[var(--sidebar)] px-3 py-2 text-sm text-destructive"
+          className="rounded-md border border-border bg-sidebar px-3 py-2 text-sm text-destructive"
           role="alert"
         >
           {copyError}
@@ -246,7 +246,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
         aria-labelledby="identity-heading"
         className="overflow-hidden rounded-lg border border-border"
       >
-        <div className="flex items-center gap-3 border-b border-border bg-[var(--sidebar)] px-4 py-3">
+        <div className="flex items-center gap-3 border-b border-border bg-sidebar px-4 py-3">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-background text-sm font-semibold text-foreground ring-1 ring-border">
             {initials(displayName)}
           </div>
@@ -351,7 +351,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
         aria-labelledby="signer-heading"
         className="overflow-hidden rounded-lg border border-border"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-[var(--sidebar)] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-sidebar px-4 py-3">
           <div>
             <h2
               id="signer-heading"
@@ -368,7 +368,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
           </Badge>
         </div>
         <div className="space-y-3 px-4 py-4">
-          <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-[var(--sidebar)] px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-sidebar px-3 py-2">
             <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
               {session.bunkerUrl
                 ? bunkerRevealed
@@ -421,7 +421,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
         aria-labelledby="passes-heading"
         className="overflow-hidden rounded-lg border border-border"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-[var(--sidebar)] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-sidebar px-4 py-3">
           <h2
             id="passes-heading"
             className="text-base font-semibold text-foreground"
@@ -501,7 +501,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
         aria-labelledby="export-heading"
         className="overflow-hidden rounded-lg border border-border"
       >
-        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border bg-[var(--sidebar)] px-4 py-3">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border bg-sidebar px-4 py-3">
           <div>
             <h2
               id="export-heading"
@@ -649,7 +649,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
                 </Button>
               </div>
             </div>
-            <pre className="max-h-80 min-h-[180px] overflow-auto rounded-md border border-border bg-[var(--sidebar)] p-3 font-mono text-xs whitespace-pre text-foreground">
+            <pre className="max-h-80 min-h-[180px] overflow-auto rounded-md border border-border bg-sidebar p-3 font-mono text-xs whitespace-pre text-foreground">
               {preview || "Select at least one field to preview."}
             </pre>
           </div>

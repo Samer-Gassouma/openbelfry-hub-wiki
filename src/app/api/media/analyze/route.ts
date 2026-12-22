@@ -153,6 +153,13 @@ function humanizeFilename(fileName: string): string {
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
+/** Normalizes entry-type suggestions to the unified post/sub-post model. */
+function suggestedEntryType(value: unknown): "post" | "thread" | undefined {
+  if (value === "thread") return "thread";
+  if (value === "post" || value === "wiki" || value === "blog") return "post";
+  return undefined;
+}
+
 function fallbackDraft(
   context: GeminiRequestBodyContext,
   mediaUrl: string,
@@ -202,7 +209,7 @@ function fallbackDraft(
     room_id: null,
     required_role: "member",
     rules: [],
-    entry_type_suggestion: entryType ?? "wiki",
+    entry_type_suggestion: suggestedEntryType(entryType) ?? "post",
     video_highlights: [],
   };
 }
@@ -221,14 +228,14 @@ function buildGeminiPrompt(context: GeminiRequestBodyContext): string {
   const kind = context.mode;
   const instructions =
     context.mode === "video"
-      ? `You are analyzing a walk-and-talk VIDEO recording at a community makerspace.
+      ? `You are analyzing a walk-and-talk VIDEO recording at a community hub and makerspace.
 Identify the key objects, equipment, parts, or actions being shown or explained on screen.
-For each key moment, return a highlight with start_sec/end_sec timestamps, a short label, a practical note, and box_2d: a normalized bounding box [ymin, xmin, ymax, xmax] where every coordinate is an integer from 0 to 1000 (relative to the video frame). Use box_2d to highlight the main object or area being discussed.`
-      : `You are analyzing an AUDIO recording at a community makerspace.
-Transcribe the spoken content accurately, then synthesize it into a clean, well-structured Markdown article/blog/thread with useful headings, steps, rules, and takeaways.
+For each key moment, return a highlight with start_sec/end_sec timestamps, a short label, a practical note, and a tight box_2d: a normalized bounding box [ymin, xmin, ymax, xmax] where every coordinate is an integer from 0 to 1000 relative to the video frame. Draw the box tightly around the main object or area being discussed — do not return the full frame [0, 0, 1000, 1000] unless the whole frame is genuinely the subject. Keep ymin < ymax and xmin < xmax.`
+      : `You are analyzing an AUDIO recording at a community hub and makerspace.
+Transcribe the spoken content accurately, then synthesize it into a clean, well-structured Markdown post or sub-post with useful headings, steps, rules, and takeaways.
 Because this is audio only, video_highlights MUST be an empty array [].`;
 
-  return `You are the OpenBelfry Hub Wiki assistant. Analyze the attached ${kind} and produce a structured draft entry for the community hub wiki as strict JSON.
+  return `You are the Valley of the Commons Wiki assistant. Analyze the attached ${kind} and produce a structured draft entry for the Valley of the Commons community wiki at Commons Hub, Austria as strict JSON.
 
 ${instructions}
 
@@ -239,7 +246,7 @@ Existing published wiki pages (use these slugs/titles to situate the draft; do n
 ${pages || "(none yet)"}
 
 Author hints:
-- Requested entry type: ${context.entryType ?? "choose the best of wiki, blog, or thread"}
+- Requested entry type: ${suggestedEntryType(context.entryType) ?? "choose post or thread"}
 - Parent page slug: ${context.parentSlug ?? "none"}
 - Original filename: ${context.fileName}
 
@@ -254,7 +261,7 @@ Respond with ONLY a JSON object (no markdown fences, no commentary) with this ex
   "room_id": string | null,
   "required_role": "viewer" | "member" | "host" | "admin",
   "rules": string[],
-  "entry_type_suggestion": "wiki" | "blog" | "thread",
+  "entry_type_suggestion": "post" | "thread",
   "video_highlights": [
     {
       "start_sec": number,
@@ -270,32 +277,62 @@ Rules:
 - content_markdown must be valid Markdown using ## headings and ### subheadings where useful.
 - summary should be 1–2 sentences.
 - rules must be concrete, short safety or usage rules (may be empty).
-- video_highlights must be [] for audio; for video include the most useful moments with 0-1000 normalized box_2d coordinates.`;
+- entry_type_suggestion must be "post" for a new top-level post or "thread" for a sub-post under an existing page.
+- video_highlights must be [] for audio; for video include the most useful moments with tight box_2d coordinates in the 0-1000 range.`;
 }
 
 function stripCodeFences(text: string): string {
   const trimmed = text.trim();
-  const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
-  if (fence) return fence[1].trim();
-  return trimmed;
+  // Prefer the contents of a fenced block when the model wraps its JSON.
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+  if (fenced && fenced[1].trim()) return fenced[1].trim();
+  return trimmed.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+}
+
+/** Extracts the first balanced JSON object from arbitrary surrounding text. */
+function extractFirstJsonObject(text: string): string | null {
+  const start = text.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i += 1) {
+    const char = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === "{") depth += 1;
+    else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return null;
 }
 
 function parseGeminiJson(text: string): Record<string, unknown> {
   const cleaned = stripCodeFences(text);
-  try {
-    const parsed: unknown = JSON.parse(cleaned);
-    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // Try extracting the outermost JSON object below.
-  }
-  const start = cleaned.indexOf("{");
-  const end = cleaned.lastIndexOf("}");
-  if (start >= 0 && end > start) {
-    const parsed: unknown = JSON.parse(cleaned.slice(start, end + 1));
-    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
+  const candidates: string[] = [cleaned];
+  const extracted = extractFirstJsonObject(cleaned);
+  if (extracted && !candidates.includes(extracted)) candidates.push(extracted);
+  const fromOriginal = extractFirstJsonObject(text);
+  if (fromOriginal && !candidates.includes(fromOriginal)) candidates.push(fromOriginal);
+
+  for (const candidate of candidates) {
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Try the next candidate extraction.
     }
   }
   throw new Error("Gemini returned invalid JSON.");
@@ -334,11 +371,11 @@ function sanitizeGeminiDraft(
     }
   }
 
-  const entryTypeSuggestion = isEntryType(raw.entry_type_suggestion)
-    ? raw.entry_type_suggestion
-    : isEntryType(raw.entryTypeSuggestion)
-      ? raw.entryTypeSuggestion
-      : context.entryType ?? "wiki";
+  const entryTypeSuggestion =
+    suggestedEntryType(raw.entry_type_suggestion) ??
+    suggestedEntryType(raw.entryTypeSuggestion) ??
+    suggestedEntryType(context.entryType) ??
+    "post";
 
   const videoHighlights =
     context.mode === "audio"
@@ -507,7 +544,7 @@ async function analyzeWithGemini(
           },
         }),
         cache: "no-store",
-        signal: AbortSignal.timeout(180_000),
+        signal: AbortSignal.timeout(45_000),
       },
     );
     if (!response.ok) {
@@ -577,7 +614,7 @@ export async function POST(request: NextRequest) {
   if (typeof entryTypeRaw === "string" && entryTypeRaw.trim()) {
     const trimmedEntryType = entryTypeRaw.trim();
     if (!isEntryType(trimmedEntryType)) {
-      return errorJson(400, "invalid_input", "entryType must be one of: wiki, blog, thread.");
+      return errorJson(400, "invalid_input", "entryType must be one of: post, wiki, blog, thread.");
     }
     requestedEntryType = trimmedEntryType;
   }
@@ -641,7 +678,10 @@ export async function POST(request: NextRequest) {
     } catch (error) {
       const reason = error instanceof Error ? error.message : "unknown error";
       const shortReason = reason.length > 200 ? `${reason.slice(0, 197)}...` : reason;
-      notice = `Gemini analysis failed (${shortReason}). Showing a structured fallback draft — check GEMINI_API_KEY and try again for live video/audio analysis.`;
+      const authHint = /HTTP (?:401|403)\b/i.test(reason)
+        ? " GEMINI_API_KEY appears to be invalid or unauthorized."
+        : "";
+      notice = `Gemini analysis failed (${shortReason}).${authHint} Showing a structured fallback draft — check GEMINI_API_KEY and try again for live video/audio analysis.`;
       aiMode = "fallback";
       draft = fallback;
     }

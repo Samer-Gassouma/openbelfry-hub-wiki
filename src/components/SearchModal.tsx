@@ -143,9 +143,9 @@ export function SearchModal({ open, onOpenChange, rooms }: SearchModalProps) {
         showCloseButton={false}
         className="top-[12vh] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-xl"
       >
-        <DialogTitle className="sr-only">Search wiki pages</DialogTitle>
+        <DialogTitle className="sr-only">Search posts</DialogTitle>
         <DialogDescription className="sr-only">
-          Search community guides, spaces, equipment, activities, and house rules.
+          Search Valley of the Commons guides, spaces, equipment, activities, and house rules.
         </DialogDescription>
 
         <div className="flex items-center gap-2 border-b border-border px-3">
@@ -155,8 +155,8 @@ export function SearchModal({ open, onOpenChange, rooms }: SearchModalProps) {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Search pages..."
-            aria-label="Search wiki pages"
+            placeholder="Search posts..."
+            aria-label="Search posts"
             className="h-12 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
           />
           {loading ? (
@@ -167,7 +167,7 @@ export function SearchModal({ open, onOpenChange, rooms }: SearchModalProps) {
         <div className="max-h-[60vh] overflow-y-auto p-2">
           {!query.trim() ? (
             <div className="px-3 py-8 text-center text-sm text-muted-foreground">
-              Search guides, spaces, equipment, activities, and house rules.
+              Search posts, sub-posts, spaces, equipment, activities, and house rules.
             </div>
           ) : error ? (
             <div className="px-3 py-8 text-center text-sm text-destructive" role="alert">
@@ -179,7 +179,7 @@ export function SearchModal({ open, onOpenChange, rooms }: SearchModalProps) {
             </div>
           ) : searched && results.length === 0 ? (
             <div className="px-3 py-8 text-center text-sm text-muted-foreground">
-              No pages match “{query.trim()}”.
+              No posts match “{query.trim()}”.
             </div>
           ) : (
             <motion.ul
@@ -238,7 +238,7 @@ export function SearchModal({ open, onOpenChange, rooms }: SearchModalProps) {
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 border-t border-border bg-[var(--sidebar)] px-3 py-2 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-3 border-t border-border bg-sidebar px-3 py-2 text-[11px] text-muted-foreground">
           <span>
             <kbd className="rounded border border-border bg-background px-1">↑</kbd>{" "}
             <kbd className="rounded border border-border bg-background px-1">↓</kbd> to

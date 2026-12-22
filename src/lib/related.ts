@@ -56,7 +56,7 @@ export function significantTokens(text: string): string[] {
 }
 
 function entryPreferenceMultiplier(entryType: EntryType): number {
-  if (entryType === "wiki") return 1;
+  if (entryType === "post" || entryType === "wiki") return 1;
   if (entryType === "blog") return 0.97;
   return 0.82;
 }
@@ -148,7 +148,8 @@ function sqliteRelatedFallback(
   queryTokens: string[],
 ): RelatedMatch[] {
   const excludeSlug = input.excludeSlug?.trim();
-  const pages = listWikiPages({ status: "published" });
+  // Only top-level posts are suggested as related pages; threads are sub-posts.
+  const pages = listWikiPages({ status: "published", topLevel: true });
   const matches: RelatedMatch[] = [];
 
   for (const page of pages) {
@@ -197,7 +198,9 @@ function sqliteRelatedFallback(
 }
 
 function mapPageToEntryType(value: unknown, fallback: EntryType): EntryType {
-  if (value === "wiki" || value === "blog" || value === "thread") return value;
+  if (value === "post" || value === "wiki" || value === "blog" || value === "thread") {
+    return value;
+  }
   return fallback;
 }
 
@@ -213,8 +216,11 @@ async function qdrantRelated(
   }
 
   const excludeSlug = input.excludeSlug?.trim();
-  const raw = await searchWikiEntries(query, { limit: 20 });
-  const pagesBySlug = new Map(listWikiPages().map((page) => [page.slug, page]));
+  const raw = await searchWikiEntries(query, { limit: 20, topLevelOnly: true });
+  // Related suggestions only include top-level posts (entry_type != 'thread').
+  const pagesBySlug = new Map(
+    listWikiPages({ topLevel: true }).map((page) => [page.slug, page]),
+  );
 
   const matches: RelatedMatch[] = [];
   const seen = new Set<string>();
@@ -226,9 +232,11 @@ async function qdrantRelated(
     const page = pagesBySlug.get(slug);
     if (!page) continue;
     if (page.status !== "published") continue;
+    if (page.entryType === "thread") continue;
     seen.add(slug);
 
     const entryType = mapPageToEntryType(hit.payload.entry_type, page.entryType);
+    if (entryType === "thread") continue;
     const pageWithType: WikiPage = { ...page, entryType };
     const score = hit.score * entryPreferenceMultiplier(entryType);
     const reason = buildMatchReason(pageWithType, queryTokens, true);
@@ -241,8 +249,8 @@ async function qdrantRelated(
 }
 
 /**
- * Finds related wiki/blog/thread pages for a draft using Qdrant semantic
- * search, falling back to SQLite keyword scoring when Qdrant is unavailable.
+ * Finds related top-level posts for a draft using Qdrant semantic search,
+ * falling back to SQLite keyword scoring when Qdrant is unavailable.
  */
 export async function findRelatedPages(
   input: RelatedSearchInput,

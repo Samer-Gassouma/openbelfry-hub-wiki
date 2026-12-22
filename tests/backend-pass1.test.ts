@@ -104,13 +104,13 @@ describe("Pass 1 database model", () => {
       audioUrl: null,
     });
 
-    const blog = getWikiPageBySlug("hack-the-hub-week-one-recap");
-    expect(blog).toMatchObject({
-      entryType: "blog",
+    const post = getWikiPageBySlug("welcome-to-valley-of-the-commons");
+    expect(post).toMatchObject({
+      entryType: "post",
       parentSlug: null,
       category: "guide",
       roomId: "main-hall",
-      relatedSlugs: ["welcome-to-the-hub", "main-hall-av-demo-stage"],
+      relatedSlugs: ["visiting-and-getting-here", "belfry-accounts-and-roles"],
     });
 
     // Re-running initialization does not duplicate seeded entries.
@@ -118,7 +118,7 @@ describe("Pass 1 database model", () => {
     getDb();
     const count = (
       getDb().prepare("SELECT COUNT(*) AS count FROM wiki_pages WHERE slug = ?").get(
-        "hack-the-hub-week-one-recap",
+        "welcome-to-valley-of-the-commons",
       ) as { count: number }
     ).count;
     expect(count).toBe(1);
@@ -128,12 +128,17 @@ describe("Pass 1 database model", () => {
     const listResponse = await wikiListGet(makeRequest("/api/wiki?type=thread"));
     const listBody = await listResponse.json();
     expect(listResponse.status).toBe(200);
-    expect(listBody.pages).toHaveLength(1);
-    expect(listBody.pages[0].slug).toBe("dialing-in-light-roast-espresso-beans");
+    expect(listBody.pages).toHaveLength(2);
+    const threadSlugs = listBody.pages.map((page: { slug: string }) => page.slug);
+    expect(threadSlugs).toContain("dialing-in-light-roast-espresso-beans");
+    expect(threadSlugs).toContain("what-to-pack-for-alpine-summer");
     expect(listBody.pages[0].threadCount).toBe(0);
 
     const parentsResponse = await wikiListGet(makeRequest("/api/wiki?type=wiki"));
     const parentsBody = await parentsResponse.json();
+    expect(
+      parentsBody.pages.every((page: { entryType: string }) => page.entryType !== "thread"),
+    ).toBe(true);
     const espresso = parentsBody.pages.find(
       (page: { slug: string }) => page.slug === "espresso-machine-coffee-bar",
     );
@@ -147,15 +152,26 @@ describe("Pass 1 database model", () => {
     expect(detailResponse.status).toBe(200);
     expect(detail.threads).toHaveLength(1);
     expect(detail.threads[0].slug).toBe("dialing-in-light-roast-espresso-beans");
+    expect(detail.parentPage).toBeNull();
     expect(detail.relatedPages).toContainEqual(
       expect.objectContaining({
         slug: "dialing-in-light-roast-espresso-beans",
         entryType: "thread",
       }),
     );
+
+    const threadResponse = await wikiGet(
+      makeRequest("/api/wiki/dialing-in-light-roast-espresso-beans"),
+      { params: Promise.resolve({ slug: "dialing-in-light-roast-espresso-beans" }) },
+    );
+    const threadDetail = await threadResponse.json();
+    expect(threadDetail.parentPage).toMatchObject({
+      slug: "espresso-machine-coffee-bar",
+      entryType: "post",
+    });
   });
 
-  it("suggests related pages with a SQLite fallback when Qdrant is unreachable", async () => {
+  it("suggests top-level related pages with a SQLite fallback when Qdrant is unreachable", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
@@ -178,7 +194,12 @@ describe("Pass 1 database model", () => {
     expect(response.status).toBe(200);
     expect(body.source).toBe("sqlite-fallback");
     expect(body.matches.length).toBeGreaterThan(0);
-    expect(body.matches[0].slug).toBe("dialing-in-light-roast-espresso-beans");
+    expect(
+      body.matches.every((match: { entryType: string }) => match.entryType !== "thread"),
+    ).toBe(true);
+    expect(body.matches.map((match: { slug: string }) => match.slug)).toContain(
+      "espresso-machine-coffee-bar",
+    );
     expect(["thread", "link", "new"]).toContain(body.suggestedAction);
   });
 
