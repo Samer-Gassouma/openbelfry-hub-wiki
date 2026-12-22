@@ -312,3 +312,25 @@ Status: **complete** (`npm run typecheck`, `npm test` 88/88, `npm run build` pas
 - `src/components/WikiShell.tsx`: `<aside>` is now the sticky element (`sticky top-14 hidden h-[calc(100vh-3.5rem)] w-[264px] shrink-0 self-start overflow-hidden border-r border-sidebar-border bg-sidebar lg:block`); inner wrapper simplified to `h-full min-w-0` (removed nested sticky that was trapped by `overflow-x-hidden`).
 - `src/components/TopBar.tsx`: header raised to `sticky top-0 z-40`.
 - Verified no overflow-hidden ancestors in WikiShell wrappers, `layout.tsx`, or `globals.css` html/body.
+
+## Pass 6 — Grounded English Text + Voice Chatbot & Animated Guide Avatar
+
+Status: **complete** (`npm run typecheck`, `npm run lint`, `npm test` 113/113 across 6 files, and `npm run build` all exit 0).
+
+### Knowledge, grounding & API
+
+- `src/lib/website-knowledge.ts`: strictly factual knowledge base from https://valleyofthecommons.com/ (`WEBSITE_SOURCE`, `getWebsiteKnowledgeText()`) — Second Edition, Commons Hub, Austria | 4 July – 5 September 2027, David Graeber quote, overview statements, and the nine weekly worlds. No invented addresses, prices, schedules, or facts.
+- `src/lib/rbac.ts`: added `canAccessRole(role, requiredRole)` (viewer < member < host < admin) used for role-aware retrieval.
+- `src/lib/chat-grounding.ts`: `REFUSAL_MESSAGE`, chat types (`ChatHistoryItem`, `ChatSource`, `GeminiChatPayload`, `ChatResponseBody`), `sanitizeHistory` (last 8 valid turns, trimmed, 800-char cap), strict JSON `buildGroundedSystemPrompt`, `parseAndValidateChatResponse` (code-fence/JSON extraction, cited slug validation against retrieved accessible pages, strict refusal on `grounded: false`/empty answer/no valid sources, deduped wiki + website sources), `findKeywordMatchedPages`, and honest keyword-overlap `buildFallbackChatResponse`.
+- `src/app/api/chat/route.ts`: `POST /api/chat` (`force-dynamic`, `nodejs`) supports JSON `{ message, history? }` and multipart `audio` (audio/* or video/webm, ≤15 MB) + `message`/`history`; voice audio is transcribed via Gemini inlineData (`GEMINI_MODEL` or `gemini-3.5-flash-lite`, 30s timeout) with the transcript returned; role-aware accessible page filtering via `canAccessRole`; retrieval combines `findRelatedPages` (Qdrant `wiki_entries` + SQLite keyword fallback) with direct keyword matches, capped at 5 pages; grounded Gemini answering (`responseMimeType: application/json`, temperature 0.1) validated through `parseAndValidateChatResponse`; honest fallback `mode: 'fallback'` when `GEMINI_API_KEY` is missing or Gemini fails; API key never echoed or logged.
+
+### Animated Guide Avatar & chat widget
+
+- `src/components/GuideAvatar.tsx` + `src/app/globals.css`: editorial SVG portrait in the Valley palette (pine, parchment, terracotta/coral, sage, warm skin tones) with `sm`/`md` sizes and `idle` (breathing, head sway, periodic eyelid blink), `listening` (lean-in, pulsing sage rings, waveform pill), `thinking` (head tilt, glancing pupils, golden halo), and `speaking` (coral glow ring, subtle nod, synchronized jaw motion) states plus 5 mouth visemes (`closed`, `slight`, `open`, `round`, `wide`).
+- `src/components/WikiChatWidget.tsx`: floating bottom-right "Ask the Wiki" pill with mini avatar; editorial chat panel with avatar header + live status pill, Georgia-serif title, TTS toggle (`aria-pressed`), Reset, Close; starter question chips; Grounded / Not in wiki badges; per-message speaker button; clickable wiki/website source pills (no stray underlines); TTS via `window.speechSynthesis` with English voice preference, `onboundary` word→viseme lip-sync plus rhythmic fallback timer (resets to `closed`/`idle` on end/error); SpeechRecognition (`en-US`, interim results, auto-send) with MediaRecorder multipart fallback and live coral recording indicator; accessible labels and light/dark theme support.
+- `src/components/WikiShell.tsx`: mounts `<WikiChatWidget />` across all wiki pages.
+
+### Tests & verification
+
+- `tests/chat-grounding.test.ts`: 25 new tests covering `sanitizeHistory`, `buildGroundedSystemPrompt`, `parseAndValidateChatResponse` (valid wiki/website/both, fences + dedupe, hallucinated/inaccessible slug stripping + refusal, explicit `grounded: false`, empty answer, malformed JSON), `buildFallbackChatResponse` (in-scope wiki/website, out-of-scope refusal, inaccessible page refusal), and `POST /api/chat` (empty message 400, missing message 400, malformed JSON 400, audio without key 503, fallback integration in-scope + out-of-scope).
+- `npm run typecheck` → exits 0; `npm run lint` → exits 0; `npm test` → 6 test files, 113 tests passing; `npm run build` → exits 0 (includes `/api/chat`).

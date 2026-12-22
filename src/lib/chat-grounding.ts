@@ -1,0 +1,452 @@
+import type { WikiPage } from "./db";
+import { WEBSITE_SOURCE } from "./website-knowledge";
+
+export const REFUSAL_MESSAGE =
+  "I can only answer questions based on the Valley of the Commons website and this wiki, and I don't have information on that yet.";
+
+export interface ChatHistoryItem {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface ChatSource {
+  title: string;
+  url: string;
+  slug?: string;
+  kind: "wiki" | "website";
+}
+
+export interface GeminiChatPayload {
+  answer: string;
+  grounded: boolean;
+  citedSlugs: string[];
+  citedWebsite: boolean;
+}
+
+export interface ChatResponseBody {
+  answer: string;
+  grounded: boolean;
+  sources: ChatSource[];
+  transcript?: string;
+  mode: "gemini" | "fallback";
+}
+
+export interface GroundedChatResult {
+  answer: string;
+  grounded: boolean;
+  sources: ChatSource[];
+}
+
+const MAX_HISTORY_TURNS = 8;
+const MAX_HISTORY_CONTENT_CHARS = 800;
+
+/** Keeps the last 8 valid user/assistant turns, trimmed and capped at 800 chars each. */
+export function sanitizeHistory(raw: unknown): ChatHistoryItem[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: ChatHistoryItem[] = [];
+  for (const item of raw) {
+    if (item === null || typeof item !== "object") continue;
+    const record = item as { role?: unknown; content?: unknown };
+    if (record.role !== "user" && record.role !== "assistant") continue;
+    if (typeof record.content !== "string") continue;
+    const content = record.content.trim();
+    if (!content) continue;
+    cleaned.push({
+      role: record.role,
+      content:
+        content.length > MAX_HISTORY_CONTENT_CHARS
+          ? content.slice(0, MAX_HISTORY_CONTENT_CHARS)
+          : content,
+    });
+  }
+  return cleaned.slice(-MAX_HISTORY_TURNS);
+}
+
+/* --------------------------------------------------------------------------
+   Prompt construction
+   -------------------------------------------------------------------------- */
+
+function formatWikiPostContext(page: WikiPage, index: number): string {
+  const body = page.markdownBody.trim();
+  const bodyExcerpt = body.length > 4000 ? `${body.slice(0, 3997)}...` : body;
+  const rules =
+    page.rules.length > 0
+      ? `Rules:\n${page.rules.map((rule) => `- ${rule}`).join("\n")}`
+      : "";
+  return [
+    `### Wiki post ${index + 1}`,
+    `Title: ${page.title}`,
+    `Slug: ${page.slug}`,
+    `Category: ${page.category}`,
+    `Summary: ${page.summary || "(none)"}`,
+    `Body:\n${bodyExcerpt || "(none)"}`,
+    ...(rules ? [rules] : []),
+  ].join("\n");
+}
+
+/** Builds the strict grounding system instruction for Gemini. */
+export function buildGroundedSystemPrompt(websiteText: string, wikiPages: WikiPage[]): string {
+  const wikiContext =
+    wikiPages.length > 0
+      ? wikiPages.map((page, index) => formatWikiPostContext(page, index)).join("\n\n")
+      : "(No wiki posts are available.)";
+  const availableSlugs =
+    wikiPages.length > 0
+      ? wikiPages.map((page) => `- ${page.slug}`).join("\n")
+      : "(none)";
+
+  return `You are the grounded guide for the Valley of the Commons Wiki. You answer questions in clear, natural English.
+
+STRICT GROUNDING RULES:
+- Answer strictly and exclusively from the OFFICIAL WEBSITE FACTS and the WIKI POSTS provided below.
+- Never use outside knowledge. Never invent addresses, prices, schedules, names, rules, links, or facts.
+- If ANY part of the user's question is not covered by the provided website facts or wiki posts — including general trivia, external news, sports, prices/addresses/schedules not stated in the sources, or unrelated coding/advice — you MUST refuse.
+- You may cite a wiki post only by its exact slug from the list of available wiki post slugs below. Never invent or guess a slug, and never cite a wiki post that was not provided.
+- Set citedWebsite to true only when the answer draws on the OFFICIAL WEBSITE FACTS. Set citedSlugs to the exact slugs of the wiki posts the answer draws on.
+- When you refuse, respond with grounded: false, citedSlugs: [], citedWebsite: false, and answer exactly equal to:
+"${REFUSAL_MESSAGE}"
+- When you answer, set grounded: true, write a concise answer (2-5 sentences) in clear English, and cite only the sources you actually used.
+
+Respond with ONLY a strict JSON object (no markdown code fences, no commentary) with this exact shape:
+{
+  "answer": string,
+  "grounded": boolean,
+  "citedSlugs": string[],
+  "citedWebsite": boolean
+}
+
+=== OFFICIAL WEBSITE FACTS (${WEBSITE_SOURCE.url}) ===
+${websiteText.trim() || "(No website facts are available.)"}
+
+=== WIKI POSTS (${wikiPages.length} provided) ===
+${wikiContext}
+
+Available wiki post slugs:
+${availableSlugs}`;
+}
+
+/* --------------------------------------------------------------------------
+   Response parsing and validation
+   -------------------------------------------------------------------------- */
+
+function stripCodeFences(text: string): string {
+  const trimmed = text.trim();
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+  if (fenced && fenced[1].trim()) return fenced[1].trim();
+  return trimmed.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+}
+
+function extractFirstJsonObject(text: string): string | null {
+  const start = text.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i += 1) {
+    const char = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === "{") depth += 1;
+    else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+function parseGeminiJsonObject(text: string): Record<string, unknown> {
+  const cleaned = stripCodeFences(text);
+  const candidates: string[] = [cleaned];
+  const extracted = extractFirstJsonObject(cleaned);
+  if (extracted && !candidates.includes(extracted)) candidates.push(extracted);
+  const fromOriginal = extractFirstJsonObject(text);
+  if (fromOriginal && !candidates.includes(fromOriginal)) candidates.push(fromOriginal);
+
+  for (const candidate of candidates) {
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Try the next candidate extraction.
+    }
+  }
+  throw new Error("Invalid JSON.");
+}
+
+const STRICT_REFUSAL: GroundedChatResult = {
+  answer: REFUSAL_MESSAGE,
+  grounded: false,
+  sources: [],
+};
+
+/**
+ * Parses Gemini's JSON response and validates every citation against the
+ * actually retrieved accessible pages. Any refusal, malformed response, empty
+ * answer, or unsupported citation set collapses to the strict refusal.
+ */
+export function parseAndValidateChatResponse(
+  rawText: string,
+  accessiblePages: WikiPage[],
+): GroundedChatResult {
+  if (typeof rawText !== "string" || !rawText.trim()) {
+    return { ...STRICT_REFUSAL, sources: [] };
+  }
+
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = parseGeminiJsonObject(rawText);
+  } catch {
+    return { ...STRICT_REFUSAL, sources: [] };
+  }
+
+  if (parsed.grounded !== true) {
+    return { ...STRICT_REFUSAL, sources: [] };
+  }
+
+  const answer = typeof parsed.answer === "string" ? parsed.answer.trim() : "";
+  if (!answer) {
+    return { ...STRICT_REFUSAL, sources: [] };
+  }
+
+  const pageBySlug = new Map(accessiblePages.map((page) => [page.slug, page]));
+  const citedSlugsRaw = Array.isArray(parsed.citedSlugs) ? parsed.citedSlugs : [];
+  const wikiSources: ChatSource[] = [];
+  const seenSlugs = new Set<string>();
+
+  for (const value of citedSlugsRaw) {
+    if (typeof value !== "string") continue;
+    const slug = value.trim();
+    if (!slug || seenSlugs.has(slug)) continue;
+    const page = pageBySlug.get(slug);
+    if (!page) continue; // Hallucinated or inaccessible slugs are dropped.
+    seenSlugs.add(slug);
+    wikiSources.push({
+      title: page.title,
+      url: `/wiki/${page.slug}`,
+      slug: page.slug,
+      kind: "wiki",
+    });
+  }
+
+  const citedWebsite = parsed.citedWebsite === true;
+  if (wikiSources.length === 0 && !citedWebsite) {
+    return { ...STRICT_REFUSAL, sources: [] };
+  }
+
+  const sources: ChatSource[] = [...wikiSources];
+  if (citedWebsite) {
+    sources.push({
+      title: "valleyofthecommons.com",
+      url: "https://valleyofthecommons.com/",
+      kind: "website",
+    });
+  }
+
+  return { answer, grounded: true, sources };
+}
+
+/* --------------------------------------------------------------------------
+   Honest keyword fallback (used when GEMINI_API_KEY is missing/unavailable)
+   -------------------------------------------------------------------------- */
+
+const MATCH_STOP_WORDS = new Set([
+  "a", "about", "all", "also", "an", "and", "answer", "any", "are", "as", "at",
+  "be", "been", "before", "after", "but", "by", "can", "could", "did", "do", "does",
+  "each", "every", "explain", "for", "from", "get", "got", "had", "has", "have",
+  "here", "how", "i", "if", "in", "info", "information", "into", "is", "it", "its",
+  "just", "know", "many", "may", "me", "might", "more", "most", "must", "my", "need", "no",
+  "not", "of", "on", "only", "or", "other", "our", "over", "please", "question",
+  "questions", "shall", "should", "so", "some", "such", "tell", "than", "that",
+  "the", "their", "them", "then", "there", "these", "they", "this", "those", "to",
+  "us", "use", "used", "using", "want", "was", "we", "were", "what", "when",
+  "where", "which", "who", "why", "will", "win", "with", "won", "world", "would",
+  "you", "your",
+]);
+
+function normalizeToken(token: string): string {
+  if (token.length > 3 && token.endsWith("s") && !token.endsWith("ss")) {
+    return token.slice(0, -1);
+  }
+  return token;
+}
+
+function tokenize(text: string): string[] {
+  const rawTokens = text.toLowerCase().replace(/[^a-z0-9]+/g, " ").split(/\s+/);
+  const tokens: string[] = [];
+  for (const raw of rawTokens) {
+    if (raw.length < 2 || MATCH_STOP_WORDS.has(raw)) continue;
+    const normalized = normalizeToken(raw);
+    if (normalized.length < 2 || MATCH_STOP_WORDS.has(normalized)) continue;
+    tokens.push(normalized);
+  }
+  return tokens;
+}
+
+function pageSearchText(page: WikiPage): string {
+  return [
+    page.markdownBody,
+    page.category,
+    page.stewardContact,
+    page.rules.join(" "),
+    page.highlights.map((highlight) => `${highlight.label} ${highlight.note ?? ""}`).join(" "),
+  ].join(" ");
+}
+
+interface WikiKeywordScore {
+  page: WikiPage;
+  score: number;
+}
+
+function scoreWikiPages(questionTokens: string[], pages: WikiPage[]): WikiKeywordScore[] {
+  if (questionTokens.length === 0) return [];
+  const queryTokens = Array.from(new Set(questionTokens));
+  const scored: WikiKeywordScore[] = [];
+  for (const page of pages) {
+    const titleTokens = new Set(tokenize(page.title));
+    const summaryTokens = new Set(tokenize(page.summary));
+    const bodyTokens = new Set(tokenize(pageSearchText(page)));
+    let score = 0;
+    for (const token of queryTokens) {
+      if (titleTokens.has(token)) score += 3;
+      else if (summaryTokens.has(token)) score += 2;
+      else if (bodyTokens.has(token)) score += 1;
+    }
+    if (score > 0) scored.push({ page, score });
+  }
+  return scored.sort(
+    (a, b) => b.score - a.score || a.page.title.localeCompare(b.page.title),
+  );
+}
+
+/** Accessible wiki pages ranked by direct keyword overlap with the question. */
+export function findKeywordMatchedPages(question: string, pages: WikiPage[]): WikiPage[] {
+  return scoreWikiPages(tokenize(question), pages).map((match) => match.page);
+}
+
+const DISTINCTIVE_WEBSITE_TOKENS = new Set([
+  "valley", "common", "commons", "austria", "2027", "july", "september", "edition",
+  "graeber", "david", "quote", "alpine", "commoning", "protopia", "protopian",
+  "convivial", "distributed", "computing", "promise", "peril", "happening",
+  "intersect", "privacy", "autonomy", "human", "mutualism", "solidarity",
+  "solarpunk", "hyperstition", "hub", "week", "nine",
+]);
+
+function matchedWebsiteWeeks(questionTokens: string[]) {
+  const queryTokens = new Set(questionTokens);
+  if (queryTokens.size === 0) return [];
+  return WEBSITE_SOURCE.weeks.filter((week) => {
+    const titleTokens = new Set(tokenize(week.title));
+    for (const token of queryTokens) {
+      if (titleTokens.has(token)) return true;
+    }
+    const descriptionTokens = tokenize(week.description);
+    let shared = 0;
+    for (const token of new Set(descriptionTokens)) {
+      if (queryTokens.has(token)) shared += 1;
+    }
+    return shared >= 2;
+  });
+}
+
+function wikiExcerpt(page: WikiPage): string {
+  const summary = page.summary.trim();
+  if (summary) return summary;
+  const body = page.markdownBody.trim().replace(/\s+/g, " ");
+  return body.length > 220 ? `${body.slice(0, 217)}...` : body;
+}
+
+/**
+ * Honest keyword-overlap fallback used when GEMINI_API_KEY is missing or the
+ * Gemini request fails. Returns a short grounded summary when there is clear
+ * overlap with the accessible wiki pages or website facts, and refuses otherwise.
+ */
+export function buildFallbackChatResponse(
+  question: string,
+  websiteText: string,
+  accessiblePages: WikiPage[],
+): GroundedChatResult {
+  const questionTokens = tokenize(question);
+
+  const wikiMatches = scoreWikiPages(questionTokens, accessiblePages)
+    .filter((match) => match.score >= 2)
+    .slice(0, 2);
+
+  const websiteTokens = new Set(tokenize(websiteText));
+  const matchedWebsiteTokens = Array.from(new Set(questionTokens)).filter((token) =>
+    websiteTokens.has(token),
+  );
+  const websiteMatched =
+    matchedWebsiteTokens.length >= 2 ||
+    matchedWebsiteTokens.some((token) => DISTINCTIVE_WEBSITE_TOKENS.has(token));
+
+  if (wikiMatches.length === 0 && !websiteMatched) {
+    return { answer: REFUSAL_MESSAGE, grounded: false, sources: [] };
+  }
+
+  const parts: string[] = [];
+  if (websiteMatched) {
+    parts.push(
+      `Valley of the Commons (${WEBSITE_SOURCE.edition}) runs ${WEBSITE_SOURCE.dates} at ${WEBSITE_SOURCE.location}.`,
+    );
+
+    const quoteMatched = matchedWebsiteTokens.some(
+      (token) => token === "graeber" || token === "david" || token === "quote",
+    );
+    if (quoteMatched) {
+      parts.push(
+        `The official website quotes ${WEBSITE_SOURCE.quote.author}: "${WEBSITE_SOURCE.quote.text}"`,
+      );
+    }
+
+    const weeks = matchedWebsiteWeeks(questionTokens);
+    if (weeks.length > 0) {
+      for (const week of weeks.slice(0, 2)) {
+        parts.push(`Week ${week.number} — ${week.title}: ${week.description}`);
+      }
+    } else if (!quoteMatched) {
+      parts.push(
+        `${WEBSITE_SOURCE.overview.tagline} ${WEBSITE_SOURCE.overview.statements[0]}`,
+      );
+    }
+  }
+
+  if (wikiMatches.length > 0) {
+    const snippets = wikiMatches.map(
+      (match) => `${match.page.title} — ${wikiExcerpt(match.page)}`,
+    );
+    parts.push(`From the wiki: ${snippets.join(" ")}`);
+  }
+
+  const sources: ChatSource[] = [];
+  const seenSlugs = new Set<string>();
+  for (const match of wikiMatches) {
+    if (seenSlugs.has(match.page.slug)) continue;
+    seenSlugs.add(match.page.slug);
+    sources.push({
+      title: match.page.title,
+      url: `/wiki/${match.page.slug}`,
+      slug: match.page.slug,
+      kind: "wiki",
+    });
+  }
+  if (websiteMatched) {
+    sources.push({
+      title: "valleyofthecommons.com",
+      url: "https://valleyofthecommons.com/",
+      kind: "website",
+    });
+  }
+
+  return { answer: parts.join(" "), grounded: true, sources };
+}

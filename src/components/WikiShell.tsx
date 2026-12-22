@@ -5,6 +5,7 @@ import type { Room, WikiPage } from "@/lib/db";
 import { PageTransition } from "./PageTransition";
 import { SidebarNav } from "./SidebarNav";
 import { TopBar } from "./TopBar";
+import { WikiChatWidget } from "./WikiChatWidget";
 
 interface WikiShellProps {
   rooms: Room[];
@@ -32,6 +33,7 @@ export function WikiShell({ rooms, pages, children }: WikiShellProps) {
           </footer>
         </div>
       </div>
+      <WikiChatWidget />
     </div>
   );
 }

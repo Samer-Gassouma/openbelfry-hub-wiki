@@ -547,6 +547,317 @@
   }
 }
 
+/* --------------------------------------------------------------------------
+   Guide Avatar (animated editorial portrait)
+   -------------------------------------------------------------------------- */
+
+.guide-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  line-height: 0;
+}
+
+.guide-avatar svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.guide-avatar .guide-head,
+.guide-avatar .guide-body,
+.guide-avatar .guide-figure,
+.guide-avatar .guide-pupils,
+.guide-avatar .guide-mouth,
+.guide-avatar .guide-eyelid,
+.guide-avatar .guide-brows,
+.guide-avatar .guide-listen-ring,
+.guide-avatar .guide-thinking-halo,
+.guide-avatar .guide-speaking-glow,
+.guide-avatar .guide-wave-bar {
+  transform-box: fill-box;
+}
+
+.guide-avatar .guide-head {
+  transform-origin: 50% 85%;
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.guide-avatar .guide-body {
+  transform-origin: 50% 100%;
+}
+
+.guide-avatar .guide-figure {
+  transform-origin: 50% 100%;
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.guide-avatar .guide-pupils {
+  transform-origin: 50% 50%;
+  transition: transform 300ms ease;
+}
+
+.guide-avatar .guide-brows {
+  transform-origin: 50% 50%;
+  transition: transform 260ms ease;
+}
+
+.guide-avatar .guide-mouth {
+  transform-origin: 50% 60%;
+}
+
+.guide-avatar .guide-eyelid {
+  transform-origin: 50% 50%;
+  transform: scaleY(0);
+  animation: guide-blink 4.4s ease-in-out infinite;
+}
+
+.guide-avatar .guide-listen-ring,
+.guide-avatar .guide-thinking-halo,
+.guide-avatar .guide-speaking-glow {
+  opacity: 0;
+}
+
+@keyframes guide-blink {
+  0%,
+  90%,
+  100% {
+    transform: scaleY(0);
+  }
+  93%,
+  95% {
+    transform: scaleY(1);
+  }
+  97.5% {
+    transform: scaleY(0);
+  }
+}
+
+/* Idle: gentle breathing, head sway, periodic blinking */
+.guide-avatar--idle .guide-body {
+  animation: guide-breathe 4.2s ease-in-out infinite;
+}
+
+.guide-avatar--idle .guide-head {
+  animation: guide-sway 6.8s ease-in-out infinite;
+}
+
+@keyframes guide-breathe {
+  0%,
+  100% {
+    transform: scaleY(1) translateY(0);
+  }
+  50% {
+    transform: scaleY(1.018) translateY(-0.5px);
+  }
+}
+
+@keyframes guide-sway {
+  0%,
+  100% {
+    transform: rotate(-1.1deg) translateX(-0.3px);
+  }
+  50% {
+    transform: rotate(1.1deg) translateX(0.3px);
+  }
+}
+
+/* Listening: attentive lean-in, pulsing ring, sage waveform */
+.guide-avatar--listening .guide-figure {
+  transform: translateY(1.4px) scale(1.035);
+}
+
+.guide-avatar--listening .guide-head {
+  transform: translateY(1px) rotate(-1.6deg);
+}
+
+.guide-avatar--listening .guide-brows {
+  transform: translateY(-0.7px);
+}
+
+.guide-avatar--listening .guide-listen-ring {
+  opacity: 1;
+  transform-origin: center;
+  animation: guide-listen-pulse 1.9s ease-out infinite;
+}
+
+.guide-avatar--listening .guide-listen-ring--delay {
+  animation-delay: 0.95s;
+}
+
+.guide-avatar--listening .guide-wave-bar {
+  transform-origin: center;
+  animation: guide-wave 0.9s ease-in-out infinite;
+}
+
+.guide-avatar--listening .guide-wave-bar:nth-child(2) {
+  animation-delay: -0.1s;
+}
+.guide-avatar--listening .guide-wave-bar:nth-child(3) {
+  animation-delay: -0.26s;
+}
+.guide-avatar--listening .guide-wave-bar:nth-child(4) {
+  animation-delay: -0.42s;
+}
+.guide-avatar--listening .guide-wave-bar:nth-child(5) {
+  animation-delay: -0.18s;
+}
+.guide-avatar--listening .guide-wave-bar:nth-child(6) {
+  animation-delay: -0.34s;
+}
+
+@keyframes guide-listen-pulse {
+  0% {
+    transform: scale(0.94);
+    opacity: 0.75;
+  }
+  70% {
+    opacity: 0.28;
+  }
+  100% {
+    transform: scale(1.045);
+    opacity: 0;
+  }
+}
+
+@keyframes guide-wave {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+/* Thinking: gentle head tilt, glancing eyes, pulsing golden halo */
+.guide-avatar--thinking .guide-head {
+  animation: guide-think-tilt 2.8s ease-in-out infinite;
+}
+
+.guide-avatar--thinking .guide-pupils {
+  animation: guide-think-glance 3.1s ease-in-out infinite;
+}
+
+.guide-avatar--thinking .guide-brows {
+  transform: translateY(-0.4px);
+}
+
+.guide-avatar--thinking .guide-thinking-halo {
+  opacity: 1;
+  transform-origin: center;
+  animation: guide-think-halo 1.9s ease-in-out infinite;
+}
+
+@keyframes guide-think-tilt {
+  0%,
+  100% {
+    transform: rotate(-2.4deg) translateY(-0.4px);
+  }
+  50% {
+    transform: rotate(2.4deg) translateY(0.2px);
+  }
+}
+
+@keyframes guide-think-glance {
+  0%,
+  100% {
+    transform: translate(-1.3px, -0.4px);
+  }
+  35% {
+    transform: translate(1.1px, -0.6px);
+  }
+  70% {
+    transform: translate(0.4px, 0.3px);
+  }
+}
+
+@keyframes guide-think-halo {
+  0%,
+  100% {
+    transform: scale(0.965);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.035);
+    opacity: 0.9;
+  }
+}
+
+/* Speaking: glow ring, subtle nod, synchronized jaw/mouth motion */
+.guide-avatar--speaking .guide-figure {
+  transform: translateY(-0.4px) scale(1.015);
+}
+
+.guide-avatar--speaking .guide-head {
+  animation: guide-speak-bob 1.5s ease-in-out infinite;
+}
+
+.guide-avatar--speaking .guide-brows {
+  transform: translateY(-0.5px);
+}
+
+.guide-avatar--speaking .guide-speaking-glow {
+  opacity: 1;
+  transform-origin: center;
+  animation: guide-speak-glow 1.15s ease-in-out infinite;
+}
+
+.guide-avatar--speaking .guide-mouth--open,
+.guide-avatar--speaking .guide-mouth--wide,
+.guide-avatar--speaking .guide-mouth--round {
+  animation: guide-jaw 280ms ease-in-out infinite alternate;
+}
+
+.guide-avatar--speaking .guide-mouth--slight {
+  animation: guide-jaw-soft 360ms ease-in-out infinite alternate;
+}
+
+@keyframes guide-speak-bob {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-0.8deg);
+  }
+  50% {
+    transform: translateY(-0.6px) rotate(0.8deg);
+  }
+}
+
+@keyframes guide-speak-glow {
+  0%,
+  100% {
+    transform: scale(0.97);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.035);
+    opacity: 0.95;
+  }
+}
+
+@keyframes guide-jaw {
+  from {
+    transform: translateY(0) scaleY(0.98);
+  }
+  to {
+    transform: translateY(0.5px) scaleY(1.04);
+  }
+}
+
+@keyframes guide-jaw-soft {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(0.3px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

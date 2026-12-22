@@ -45,3 +45,15 @@ export function canEditWiki(role: HubRole): boolean {
 export function canManageRooms(role: HubRole): boolean {
   return role === "host" || role === "admin";
 }
+
+const ROLE_RANK: Record<HubRole, number> = {
+  viewer: 0,
+  member: 1,
+  host: 2,
+  admin: 3,
+};
+
+/** True when the given hub role meets or exceeds a page's required role. */
+export function canAccessRole(role: HubRole, requiredRole: HubRole): boolean {
+  return ROLE_RANK[role] >= ROLE_RANK[requiredRole];
+}
