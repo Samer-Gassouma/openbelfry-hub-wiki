@@ -334,3 +334,44 @@ Status: **complete** (`npm run typecheck`, `npm run lint`, `npm test` 113/113 ac
 
 - `tests/chat-grounding.test.ts`: 25 new tests covering `sanitizeHistory`, `buildGroundedSystemPrompt`, `parseAndValidateChatResponse` (valid wiki/website/both, fences + dedupe, hallucinated/inaccessible slug stripping + refusal, explicit `grounded: false`, empty answer, malformed JSON), `buildFallbackChatResponse` (in-scope wiki/website, out-of-scope refusal, inaccessible page refusal), and `POST /api/chat` (empty message 400, missing message 400, malformed JSON 400, audio without key 503, fallback integration in-scope + out-of-scope).
 - `npm run typecheck` → exits 0; `npm run lint` → exits 0; `npm test` → 6 test files, 113 tests passing; `npm run build` → exits 0 (includes `/api/chat`).
+
+## Pass 7 — Local Voice Engine, Realistic 3D Guide Avatar & Full-Screen Call Mode
+
+Status: **complete** (`npm run typecheck`, `npm run lint`, `npm test` 129/129 across 7 files, and `npm run build` all exit 0). Docker image build, live verification, and git commit left to the orchestrator.
+
+### Local voice engine (Docker service)
+
+- `voice-engine/requirements.txt`: `fastapi`, `uvicorn[standard]`, `python-multipart`, `faster-whisper`, `piper-tts`.
+- `voice-engine/Dockerfile`: `python:3.11-slim` with `ffmpeg`, `curl`, `ca-certificates`; pre-downloads the Piper `en_US-amy-medium` voice (`.onnx` + `.onnx.json`) and the Faster-Whisper `tiny.en` int8 model at build time into `/models/` for instant offline startup; exposes port 8001 via Uvicorn.
+- `voice-engine/app.py`: loads `WhisperModel('tiny.en', device='cpu', compute_type='int8', download_root='/models/whisper')` once at startup; `GET /health` returns `{ ok, stt: 'faster-whisper', stt_model: 'tiny.en', tts: 'piper', voice: 'en_US-amy-medium' }`; `POST /stt` accepts multipart `audio` (≤15 MB), transcodes with ffmpeg to 16 kHz mono PCM WAV, transcribes with `language='en'`, `beam_size=1`, `vad_filter=False`, and cleans temp files; `POST /tts` validates non-empty text (capped at 2000 chars), synthesizes WAV with Piper CLI (`piper --model ... --output_file ...`, falling back to `python -m piper`), verifies non-empty output, and returns `audio/wav`.
+- `docker-compose.yml`: added `voice-engine` service (`image: openbelfry-hub-wiki-voice-engine`, `build: ./voice-engine`, `container_name: openbelfry-hub-wiki-voice-engine`, `restart: unless-stopped`, python3 urllib healthcheck on `http://127.0.0.1:8001/health`); `hub-wiki` now receives `VOICE_ENGINE_URL: http://voice-engine:8001`.
+- `.env.example`: documented `VOICE_ENGINE_URL`.
+
+### Next.js voice proxy routes & health
+
+- `src/lib/voice-utils.ts`: `MAX_TTS_CHARS = 2000`, `getVoiceEngineUrl()` (defaults to `http://127.0.0.1:8001`, strips trailing slashes), and `stripMarkdownForSpeech()` (removes fenced code blocks, inline code backticks, markdown links/images → labels, headings, bold/italic markers, blockquotes, list bullets, collapses whitespace, trims, caps at 2000 chars).
+- `src/app/api/voice/stt/route.ts`: `POST /api/voice/stt` (`force-dynamic`, `nodejs`) validates multipart `audio` (≤15 MB, non-empty), forwards to `${VOICE_ENGINE_URL}/stt` (25s timeout) returning `{ text, provider: 'whisper' }`, and falls back to Gemini inline audio transcription (`GEMINI_MODEL` or `gemini-3.5-flash-lite`) returning `{ text, provider: 'gemini' }`; 503 JSON if neither works.
+- `src/app/api/voice/tts/route.ts`: `POST /api/voice/tts` validates JSON `{ text }`, cleans markdown via `stripMarkdownForSpeech`, forwards `{ text: cleaned }` to `${VOICE_ENGINE_URL}/tts` (25s timeout), and returns raw `audio/wav` with `Cache-Control: no-store`; 400 on invalid/empty input, 503 when the engine is unavailable.
+- `src/app/api/health/route.ts`: probes `${VOICE_ENGINE_URL}/health` (2500ms timeout, in parallel with Qdrant) and includes `voiceEngine: { ok, url, stt, tts, voice, error? }`.
+
+### Realistic 3D Guide Avatar
+
+- `src/components/GuideAvatar.tsx` + `src/app/globals.css`: replaced the flat SVG portrait with a layered 3D portrait using the four pixel-aligned frames in `public/avatar/` (`guide-idle.jpg`, `guide-blink.jpg`, `guide-talk-mid.jpg`, `guide-talk-open.jpg`), preloaded on mount to avoid flicker. Props: `state`, optional `audioLevel` (real-time RMS 0..1), sizes `xs` (28px floating pill), `sm`, `md` (56px chat header), `lg`, `call` (236px), plus backward-compatible optional `viseme`. Mouth frames are driven by `audioLevel` (`talk-mid` 0.06–0.22, `talk-open` ≥0.22) with a gentle rhythmic fallback cadence when the analyser is silent; blink fades in ~140ms every 3.5–5.5s while not speaking; breathing/sway state animations and concentric reactive sound-wave halos scale dynamically with `audioLevel` while listening/speaking.
+
+### Backend audio playback, mic capture & Full-Screen Call Mode
+
+- `src/components/WikiChatWidget.tsx`: removed `window.speechSynthesis` and `SpeechRecognition`; TTS now fetches `POST /api/voice/tts` → Blob → object URL → `HTMLAudioElement` routed through Web Audio (`AudioContext` + `createMediaElementSource` + `AnalyserNode`) with a `requestAnimationFrame` RMS loop feeding `audioLevel` (throttled) for exact audio-synced lip-sync, autoplay-block notice banner, and object URL revocation on end/unmount. STT records via `MediaRecorder` (`audio/webm;codecs=opus` → `audio/webm` → `audio/mp4`) while a live `MediaStream` `AnalyserNode` drives `audioLevel`; on stop it posts multipart `audio` to `/api/voice/stt`, then submits `{ text }` to `/api/chat`. Added floating "Call" phone button beside "Ask the Wiki" (with `xs` avatar) and a Phone button in the chat header.
+- `src/components/CallModeOverlay.tsx` + `.call-mode-backdrop` CSS: full-screen `z-50` call overlay with warm parchment radial glow (light) and deep forest pine radial glow (dark); centered `size='call'` avatar with reactive radial waves and equalizer bars driven by `audioLevel`; top bar with "Valley of the Commons Guide" title, live status pill (`Listening...`, `Thinking...`, `Speaking...`, `Ready — Tap mic to talk`), and `MM:SS` call timer; live caption card with latest user transcript, grounded answer (or welcoming prompt), Grounded / Not in wiki badge, and clickable wiki/website source chips without underlines; bottom controls for Mute/Unmute, large pulsing coral/terracotta Mic start/stop, Switch to Text Chat (closes call, opens chat panel with shared conversation history), and red End Call. In Call Mode replies auto-synthesize through `/api/voice/tts` and speak immediately unless muted. Body scroll lock and Escape-to-end included.
+
+### Tests & verification
+
+- `tests/voice-api.test.ts`: 16 new tests covering `stripMarkdownForSpeech` (links, images, code blocks/backticks, headings, bold/italic, blockquotes/lists, whitespace, truncation), `getVoiceEngineUrl` trailing-slash normalization, and `/api/voice/tts` + `/api/voice/stt` validation (empty/missing text 400, malformed JSON 400, markdown-only 400, cleaned-text forwarding + `audio/wav` response, missing/empty/non-multipart audio 400).
+- `npm run typecheck` → exits 0; `npm run lint` → exits 0; `npm test` → 7 test files, 129 tests passing; `npm run build` → exits 0 (includes `/api/voice/stt` and `/api/voice/tts`).
+
+## Pass 8 — Groq Whisper Primary STT with Local Faster-Whisper Fallback
+
+- `docker-compose.yml` + `.env.example`: added `GROQ_API_KEY` (optional) to `hub-wiki`; `VOICE_ENGINE_URL: http://voice-engine:8001` retained.
+- `src/app/api/voice/stt/route.ts`: when `GROQ_API_KEY` is set, POSTs multipart audio to Groq `whisper-large-v3-turbo` (15s timeout, `language=en`, `response_format=json`) and returns `{ text, provider: 'groq' }`; on missing key, empty text, 429, timeout, or error it automatically falls back to `${VOICE_ENGINE_URL}/stt` returning `{ text, provider: 'whisper-local' }`; Gemini inline audio remains the last-resort fallback. Key is never logged or echoed.
+- `src/app/api/health/route.ts`: added `sttPrimary: 'groq' | 'whisper-local'` based on `GROQ_API_KEY`.
+- `tests/voice-api.test.ts`: added tests for the Groq primary path and automatic local-whisper fallback on 429/500.
+- `npm run typecheck` → exits 0; `npm run lint` → exits 0; `npm test` → exits 0; `npm run build` → exits 0.

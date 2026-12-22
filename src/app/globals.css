@@ -548,7 +548,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   Guide Avatar (animated editorial portrait)
+   Guide Avatar (layered realistic 3D portrait)
    -------------------------------------------------------------------------- */
 
 .guide-avatar {
@@ -558,304 +558,194 @@
   justify-content: center;
   border-radius: 9999px;
   line-height: 0;
+  isolation: isolate;
 }
 
-.guide-avatar svg {
+.guide-portrait {
+  position: relative;
   display: block;
   width: 100%;
   height: 100%;
-  overflow: visible;
-}
-
-.guide-avatar .guide-head,
-.guide-avatar .guide-body,
-.guide-avatar .guide-figure,
-.guide-avatar .guide-pupils,
-.guide-avatar .guide-mouth,
-.guide-avatar .guide-eyelid,
-.guide-avatar .guide-brows,
-.guide-avatar .guide-listen-ring,
-.guide-avatar .guide-thinking-halo,
-.guide-avatar .guide-speaking-glow,
-.guide-avatar .guide-wave-bar {
-  transform-box: fill-box;
-}
-
-.guide-avatar .guide-head {
+  overflow: hidden;
+  border-radius: 9999px;
+  border: 2px solid color-mix(in srgb, var(--primary) 55%, transparent);
+  background: var(--secondary);
+  box-shadow:
+    0 10px 22px -12px rgb(22 46 38 / 0.65),
+    inset 0 0 0 1px rgb(255 248 223 / 0.25);
   transform-origin: 50% 85%;
-  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: guide-breathe 4.8s ease-in-out infinite;
+  will-change: transform;
 }
 
-.guide-avatar .guide-body {
-  transform-origin: 50% 100%;
+.dark .guide-portrait {
+  box-shadow:
+    0 12px 26px -12px rgb(0 0 0 / 0.8),
+    inset 0 0 0 1px rgb(255 248 223 / 0.12);
 }
 
-.guide-avatar .guide-figure {
-  transform-origin: 50% 100%;
-  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+.guide-avatar .guide-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+  pointer-events: none;
 }
 
-.guide-avatar .guide-pupils {
+.guide-avatar .guide-frame--base {
+  z-index: 1;
+}
+
+.guide-avatar .guide-frame--blink,
+.guide-avatar .guide-frame--talk-mid,
+.guide-avatar .guide-frame--talk-open {
+  z-index: 2;
+  transition: opacity 110ms ease;
+  will-change: opacity;
+}
+
+/* Concentric reactive sound-wave halos */
+.guide-halos {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  pointer-events: none;
+  border-radius: 9999px;
+  animation: guide-halo-drift 2.8s ease-in-out infinite;
+}
+
+.guide-halo {
+  position: absolute;
+  inset: -8%;
+  display: block;
+  border-radius: 9999px;
+  border: 1.5px solid color-mix(in srgb, var(--sage) 70%, transparent);
   transform-origin: 50% 50%;
-  transition: transform 300ms ease;
+  transition:
+    transform 90ms linear,
+    opacity 120ms linear;
+  will-change: transform, opacity;
 }
 
-.guide-avatar .guide-brows {
-  transform-origin: 50% 50%;
-  transition: transform 260ms ease;
+.guide-avatar--listening .guide-halo {
+  border-color: color-mix(in srgb, var(--sage) 82%, transparent);
 }
 
-.guide-avatar .guide-mouth {
-  transform-origin: 50% 60%;
+.guide-avatar--speaking .guide-halo {
+  border-color: color-mix(in srgb, var(--coral) 88%, transparent);
 }
 
-.guide-avatar .guide-eyelid {
-  transform-origin: 50% 50%;
-  transform: scaleY(0);
-  animation: guide-blink 4.4s ease-in-out infinite;
-}
-
-.guide-avatar .guide-listen-ring,
-.guide-avatar .guide-thinking-halo,
-.guide-avatar .guide-speaking-glow {
-  opacity: 0;
-}
-
-@keyframes guide-blink {
+@keyframes guide-halo-drift {
   0%,
-  90%,
   100% {
-    transform: scaleY(0);
+    transform: scale(1);
   }
-  93%,
-  95% {
-    transform: scaleY(1);
-  }
-  97.5% {
-    transform: scaleY(0);
+  50% {
+    transform: scale(1.035);
   }
 }
 
-/* Idle: gentle breathing, head sway, periodic blinking */
-.guide-avatar--idle .guide-body {
-  animation: guide-breathe 4.2s ease-in-out infinite;
-}
-
-.guide-avatar--idle .guide-head {
-  animation: guide-sway 6.8s ease-in-out infinite;
-}
-
+/* Idle: gentle breathing and subtle editorial sway */
 @keyframes guide-breathe {
   0%,
   100% {
-    transform: scaleY(1) translateY(0);
+    transform: translateY(0) scale(1);
   }
   50% {
-    transform: scaleY(1.018) translateY(-0.5px);
+    transform: translateY(-1px) scale(1.012);
   }
 }
 
-@keyframes guide-sway {
+.guide-avatar--idle .guide-portrait {
+  animation: guide-idle-sway 6.8s ease-in-out infinite;
+}
+
+@keyframes guide-idle-sway {
   0%,
   100% {
-    transform: rotate(-1.1deg) translateX(-0.3px);
+    transform: rotate(-0.8deg) translateY(0) scale(1);
   }
   50% {
-    transform: rotate(1.1deg) translateX(0.3px);
+    transform: rotate(0.8deg) translateY(-1px) scale(1.012);
   }
 }
 
-/* Listening: attentive lean-in, pulsing ring, sage waveform */
-.guide-avatar--listening .guide-figure {
-  transform: translateY(1.4px) scale(1.035);
+/* Listening: attentive lean-in with sage rings */
+.guide-avatar--listening .guide-portrait {
+  animation: guide-listen-bob 2.2s ease-in-out infinite;
+  border-color: color-mix(in srgb, var(--sage) 75%, transparent);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--sage) 24%, transparent),
+    0 12px 26px -12px rgb(22 46 38 / 0.55);
 }
 
-.guide-avatar--listening .guide-head {
-  transform: translateY(1px) rotate(-1.6deg);
-}
-
-.guide-avatar--listening .guide-brows {
-  transform: translateY(-0.7px);
-}
-
-.guide-avatar--listening .guide-listen-ring {
-  opacity: 1;
-  transform-origin: center;
-  animation: guide-listen-pulse 1.9s ease-out infinite;
-}
-
-.guide-avatar--listening .guide-listen-ring--delay {
-  animation-delay: 0.95s;
-}
-
-.guide-avatar--listening .guide-wave-bar {
-  transform-origin: center;
-  animation: guide-wave 0.9s ease-in-out infinite;
-}
-
-.guide-avatar--listening .guide-wave-bar:nth-child(2) {
-  animation-delay: -0.1s;
-}
-.guide-avatar--listening .guide-wave-bar:nth-child(3) {
-  animation-delay: -0.26s;
-}
-.guide-avatar--listening .guide-wave-bar:nth-child(4) {
-  animation-delay: -0.42s;
-}
-.guide-avatar--listening .guide-wave-bar:nth-child(5) {
-  animation-delay: -0.18s;
-}
-.guide-avatar--listening .guide-wave-bar:nth-child(6) {
-  animation-delay: -0.34s;
-}
-
-@keyframes guide-listen-pulse {
-  0% {
-    transform: scale(0.94);
-    opacity: 0.75;
-  }
-  70% {
-    opacity: 0.28;
-  }
-  100% {
-    transform: scale(1.045);
-    opacity: 0;
-  }
-}
-
-@keyframes guide-wave {
+@keyframes guide-listen-bob {
   0%,
   100% {
-    transform: scaleY(0.35);
-    opacity: 0.6;
+    transform: translateY(0) scale(1.015);
   }
   50% {
-    transform: scaleY(1);
-    opacity: 1;
+    transform: translateY(-1.5px) scale(1.028);
   }
 }
 
-/* Thinking: gentle head tilt, glancing eyes, pulsing golden halo */
-.guide-avatar--thinking .guide-head {
+/* Thinking: gentle head tilt / sway with a golden rim */
+.guide-avatar--thinking .guide-portrait {
   animation: guide-think-tilt 2.8s ease-in-out infinite;
-}
-
-.guide-avatar--thinking .guide-pupils {
-  animation: guide-think-glance 3.1s ease-in-out infinite;
-}
-
-.guide-avatar--thinking .guide-brows {
-  transform: translateY(-0.4px);
-}
-
-.guide-avatar--thinking .guide-thinking-halo {
-  opacity: 1;
-  transform-origin: center;
-  animation: guide-think-halo 1.9s ease-in-out infinite;
+  border-color: color-mix(in srgb, var(--glow) 80%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--glow) 26%, transparent),
+    0 12px 26px -12px rgb(22 46 38 / 0.5);
 }
 
 @keyframes guide-think-tilt {
   0%,
   100% {
-    transform: rotate(-2.4deg) translateY(-0.4px);
+    transform: rotate(-1.6deg) translateY(-0.5px) scale(1);
   }
   50% {
-    transform: rotate(2.4deg) translateY(0.2px);
+    transform: rotate(1.6deg) translateY(0.5px) scale(1.018);
   }
 }
 
-@keyframes guide-think-glance {
-  0%,
-  100% {
-    transform: translate(-1.3px, -0.4px);
-  }
-  35% {
-    transform: translate(1.1px, -0.6px);
-  }
-  70% {
-    transform: translate(0.4px, 0.3px);
-  }
-}
-
-@keyframes guide-think-halo {
-  0%,
-  100% {
-    transform: scale(0.965);
-    opacity: 0.35;
-  }
-  50% {
-    transform: scale(1.035);
-    opacity: 0.9;
-  }
-}
-
-/* Speaking: glow ring, subtle nod, synchronized jaw/mouth motion */
-.guide-avatar--speaking .guide-figure {
-  transform: translateY(-0.4px) scale(1.015);
-}
-
-.guide-avatar--speaking .guide-head {
-  animation: guide-speak-bob 1.5s ease-in-out infinite;
-}
-
-.guide-avatar--speaking .guide-brows {
-  transform: translateY(-0.5px);
-}
-
-.guide-avatar--speaking .guide-speaking-glow {
-  opacity: 1;
-  transform-origin: center;
-  animation: guide-speak-glow 1.15s ease-in-out infinite;
-}
-
-.guide-avatar--speaking .guide-mouth--open,
-.guide-avatar--speaking .guide-mouth--wide,
-.guide-avatar--speaking .guide-mouth--round {
-  animation: guide-jaw 280ms ease-in-out infinite alternate;
-}
-
-.guide-avatar--speaking .guide-mouth--slight {
-  animation: guide-jaw-soft 360ms ease-in-out infinite alternate;
+/* Speaking: warm coral glow, subtle nod and reactive mouth layers */
+.guide-avatar--speaking .guide-portrait {
+  animation: guide-speak-bob 1.6s ease-in-out infinite;
+  border-color: color-mix(in srgb, var(--coral) 85%, transparent);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--coral) 30%, transparent),
+    0 14px 30px -12px rgb(22 46 38 / 0.6);
 }
 
 @keyframes guide-speak-bob {
   0%,
   100% {
-    transform: translateY(0) rotate(-0.8deg);
+    transform: translateY(0) rotate(-0.6deg) scale(1.01);
   }
   50% {
-    transform: translateY(-0.6px) rotate(0.8deg);
+    transform: translateY(-1.5px) rotate(0.6deg) scale(1.022);
   }
 }
 
-@keyframes guide-speak-glow {
-  0%,
-  100% {
-    transform: scale(0.97);
-    opacity: 0.45;
-  }
-  50% {
-    transform: scale(1.035);
-    opacity: 0.95;
-  }
+/* --------------------------------------------------------------------------
+   Full-screen Call Mode backdrop (Valley of the Commons light & dark)
+   -------------------------------------------------------------------------- */
+
+.call-mode-backdrop {
+  background:
+    radial-gradient(1100px 720px at 50% 16%, rgb(246 190 87 / 0.24), transparent 62%),
+    radial-gradient(900px 700px at 50% 88%, rgb(96 152 126 / 0.18), transparent 66%),
+    radial-gradient(1400px 1000px at 50% 45%, #fffaf0 0%, #fff8df 48%, #f3e4c3 100%);
 }
 
-@keyframes guide-jaw {
-  from {
-    transform: translateY(0) scaleY(0.98);
-  }
-  to {
-    transform: translateY(0.5px) scaleY(1.04);
-  }
-}
-
-@keyframes guide-jaw-soft {
-  from {
-    transform: translateY(0);
-  }
-  to {
-    transform: translateY(0.3px);
-  }
+.dark .call-mode-backdrop {
+  background:
+    radial-gradient(1100px 720px at 50% 16%, rgb(96 152 126 / 0.22), transparent 62%),
+    radial-gradient(900px 700px at 50% 88%, rgb(246 190 87 / 0.1), transparent 66%),
+    radial-gradient(1400px 1000px at 50% 45%, #13231d 0%, #0d1915 55%, #07100d 100%);
 }
 
 @media (prefers-reduced-motion: reduce) {

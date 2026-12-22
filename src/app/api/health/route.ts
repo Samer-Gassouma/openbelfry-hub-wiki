@@ -10,10 +10,64 @@ import {
   reindexAllPagesInQdrant,
   syncAllPagesToQdrant,
 } from "@/lib/qdrant";
+import { getVoiceEngineUrl } from "@/lib/voice-utils";
 
 export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "no-store" };
+const VOICE_ENGINE_HEALTH_TIMEOUT_MS = 2_500;
+
+interface VoiceEngineHealth {
+  ok: boolean;
+  url: string;
+  stt: string | null;
+  tts: string | null;
+  voice: string | null;
+  error?: string;
+}
+
+async function checkVoiceEngineHealth(): Promise<VoiceEngineHealth> {
+  const url = getVoiceEngineUrl();
+  try {
+    const response = await fetch(`${url}/health`, {
+      method: "GET",
+      cache: "no-store",
+      signal: AbortSignal.timeout(VOICE_ENGINE_HEALTH_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      return {
+        ok: false,
+        url,
+        stt: null,
+        tts: null,
+        voice: null,
+        error: `HTTP ${response.status}`,
+      };
+    }
+    const payload = (await response.json()) as {
+      ok?: unknown;
+      stt?: unknown;
+      tts?: unknown;
+      voice?: unknown;
+    };
+    return {
+      ok: payload.ok !== false,
+      url,
+      stt: typeof payload.stt === "string" ? payload.stt : null,
+      tts: typeof payload.tts === "string" ? payload.tts : null,
+      voice: typeof payload.voice === "string" ? payload.voice : null,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      url,
+      stt: null,
+      tts: null,
+      voice: null,
+      error: error instanceof Error ? error.message : "unreachable",
+    };
+  }
+}
 
 interface HealthGlobals {
   __openbelfryEmbeddingModelChecked?: boolean;
@@ -49,7 +103,10 @@ export async function GET() {
     };
   }
 
-  const qdrantHealth = await checkQdrantHealth();
+  const [qdrantHealth, voiceEngineHealth] = await Promise.all([
+    checkQdrantHealth(),
+    checkVoiceEngineHealth(),
+  ]);
   let synced: number | null = null;
   let qdrantError: string | undefined = qdrantHealth.error;
   let points: number | null = null;
@@ -92,6 +149,8 @@ export async function GET() {
         synced,
         ...(qdrantError ? { error: qdrantError } : {}),
       },
+      voiceEngine: voiceEngineHealth,
+      sttPrimary: process.env.GROQ_API_KEY?.trim() ? "groq" : "whisper-local",
       embeddingModel: qdrantHealth.embeddingModel,
       timestamp: new Date().toISOString(),
     },

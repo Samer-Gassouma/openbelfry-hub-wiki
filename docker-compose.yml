@@ -18,6 +18,24 @@ services:
       retries: 10
       start_period: 10s
 
+  voice-engine:
+    image: openbelfry-hub-wiki-voice-engine
+    build: ./voice-engine
+    container_name: openbelfry-hub-wiki-voice-engine
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
   hub-wiki:
     build:
       context: .
@@ -33,6 +51,7 @@ services:
     environment:
       DATA_DIR: /data
       QDRANT_URL: http://qdrant:6333
+      VOICE_ENGINE_URL: http://voice-engine:8001
       BELFRY_ORIGIN: https://belfry.valleyofthecommons.com
       NEXT_PUBLIC_BELFRY_DOMAIN: valleyofthecommons.com
       NEXT_PUBLIC_APP_URL: http://127.0.0.1:8182
@@ -40,6 +59,7 @@ services:
       SESSION_SECRET: openbelfry-hub-wiki-local-dev-secret-change-in-prod-32bytes
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/api/health || exit 1"]
       interval: 15s

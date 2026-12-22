@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import {
   ExternalLink,
   FileText,
   Mic,
+  Phone,
   RotateCcw,
   SendHorizontal,
   Square,
@@ -18,11 +19,8 @@ import {
 import type { ChatHistoryItem, ChatResponseBody, ChatSource } from "@/lib/chat-grounding";
 import { cn } from "@/lib/utils";
 
-import {
-  GuideAvatar,
-  type GuideAvatarState,
-  type GuideAvatarViseme,
-} from "./GuideAvatar";
+import { CallModeOverlay } from "./CallModeOverlay";
+import { GuideAvatar, type GuideAvatarState } from "./GuideAvatar";
 
 const STARTER_QUESTIONS = [
   "When is Valley of the Commons 2027?",
@@ -30,16 +28,7 @@ const STARTER_QUESTIONS = [
   "What are the quiet coworking rules?",
 ];
 
-const FALLBACK_VISEMES: GuideAvatarViseme[] = [
-  "slight",
-  "open",
-  "wide",
-  "slight",
-  "round",
-  "open",
-  "slight",
-  "wide",
-];
+const RECORDER_MIME_CANDIDATES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
 
 interface ChatMessage {
   id: string;
@@ -48,93 +37,6 @@ interface ChatMessage {
   grounded?: boolean;
   sources?: ChatSource[];
   transcript?: string;
-}
-
-interface SpeechRecognitionAlternativeLike {
-  transcript: string;
-}
-
-interface SpeechRecognitionResultLike {
-  isFinal: boolean;
-  length: number;
-  [index: number]: SpeechRecognitionAlternativeLike;
-}
-
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: ArrayLike<SpeechRecognitionResultLike>;
-}
-
-interface SpeechRecognitionErrorEventLike {
-  error?: string;
-}
-
-interface SpeechRecognitionLike {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  maxAlternatives: number;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
-  onend: (() => void) | null;
-  start(): void;
-  stop(): void;
-  abort(): void;
-}
-
-type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
-
-function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
-  if (typeof window === "undefined") return null;
-  const win = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionConstructor;
-    webkitSpeechRecognition?: SpeechRecognitionConstructor;
-  };
-  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
-}
-
-function pickEnglishVoice(): SpeechSynthesisVoice | null {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
-  const voices = window.speechSynthesis.getVoices();
-  if (voices.length === 0) return null;
-  const english = voices.filter((voice) => voice.lang.toLowerCase().startsWith("en"));
-  const candidates = english.length > 0 ? english : voices;
-
-  const score = (voice: SpeechSynthesisVoice): number => {
-    let value = 0;
-    const lang = voice.lang.toLowerCase();
-    if (lang.startsWith("en-us")) value += 6;
-    else if (lang.startsWith("en-gb")) value += 5;
-    else if (lang.startsWith("en")) value += 3;
-    const name = voice.name.toLowerCase();
-    if (name.includes("natural") || name.includes("neural") || name.includes("premium")) {
-      value += 4;
-    }
-    if (
-      name.includes("google") ||
-      name.includes("samantha") ||
-      name.includes("serena") ||
-      name.includes("daniel") ||
-      name.includes("alex")
-    ) {
-      value += 2;
-    }
-    return value;
-  };
-
-  return [...candidates].sort((a, b) => score(b) - score(a))[0] ?? null;
-}
-
-/** Maps a spoken word or character to a mouth viseme. */
-function visemeForWord(input: string): GuideAvatarViseme {
-  const cleaned = input.toLowerCase().replace(/[^a-z]/g, "");
-  if (!cleaned) return "closed";
-  const firstVowel = cleaned.match(/[aeiou]/)?.[0];
-  if (firstVowel === "a") return "open";
-  if (firstVowel === "e" || firstVowel === "i") return "wide";
-  if (firstVowel === "o" || firstVowel === "u") return "round";
-  if (cleaned.includes("w")) return "round";
-  return "slight";
 }
 
 function newId(): string {
@@ -157,34 +59,90 @@ function historyFromMessages(messages: ChatMessage[]): ChatHistoryItem[] {
     .map((message) => ({ role: message.role, content: message.content }));
 }
 
-/** Floating grounded English text + voice chat widget with animated Guide Avatar. */
+function extensionForMime(mimeType: string): string {
+  const mime = mimeType.toLowerCase();
+  if (mime.includes("mp4")) return "m4a";
+  if (mime.includes("ogg")) return "ogg";
+  if (mime.includes("wav")) return "wav";
+  if (mime.includes("mpeg") || mime.includes("mp3")) return "mp3";
+  return "webm";
+}
+
+function getAudioContextCtor(): typeof AudioContext | null {
+  if (typeof window === "undefined") return null;
+  const win = window as unknown as {
+    AudioContext?: typeof AudioContext;
+    webkitAudioContext?: typeof AudioContext;
+  };
+  return win.AudioContext ?? win.webkitAudioContext ?? null;
+}
+
+/** Computes normalized RMS amplitude (0..1) from an AnalyserNode's time-domain data. */
+function readRmsLevel(analyser: AnalyserNode): number {
+  const data = new Uint8Array(analyser.fftSize);
+  analyser.getByteTimeDomainData(data);
+  let sum = 0;
+  for (let index = 0; index < data.length; index += 1) {
+    const sample = ((data[index] ?? 128) - 128) / 128;
+    sum += sample * sample;
+  }
+  const rms = Math.sqrt(sum / data.length);
+  const boosted = rms * 4;
+  if (boosted < 0.02) return 0;
+  return Math.min(1, boosted);
+}
+
+function pickRecorderMimeType(): string | undefined {
+  if (typeof MediaRecorder === "undefined") return undefined;
+  if (typeof MediaRecorder.isTypeSupported !== "function") return undefined;
+  return RECORDER_MIME_CANDIDATES.find((mime) => MediaRecorder.isTypeSupported(mime));
+}
+
+/**
+ * Floating grounded English text + voice chat widget with realistic 3D Guide
+ * Avatar, backend Faster-Whisper STT / Piper TTS, Web Audio lip-sync, and a
+ * full-screen Call Mode.
+ */
 export function WikiChatWidget() {
   const [open, setOpen] = useState(false);
+  const [callMode, setCallMode] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [ttsEnabled, setTtsEnabled] = useState(false);
+  const [muted, setMuted] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
-  const [viseme, setViseme] = useState<GuideAvatarViseme>("closed");
-  const [listeningMode, setListeningMode] = useState<"idle" | "recognition" | "recording">(
-    "idle",
-  );
-  const [interimText, setInterimText] = useState("");
+  const [listeningMode, setListeningMode] = useState<"idle" | "recording">("idle");
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [audioLevel, setAudioLevel] = useState(0);
 
   const messagesRef = useRef<ChatMessage[]>([]);
   const ttsEnabledRef = useRef(false);
+  const mutedRef = useRef(false);
+  const callModeRef = useRef(false);
   const loadingRef = useRef(false);
+  const speakingIdRef = useRef<string | null>(null);
+  const listeningModeRef = useRef<"idle" | "recording">("idle");
   const abortControllerRef = useRef<AbortController | null>(null);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const sttAbortRef = useRef<AbortController | null>(null);
+
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const playbackAnalyserRef = useRef<AnalyserNode | null>(null);
+  const playbackSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const ttsUrlRef = useRef<string | null>(null);
+  const playbackRafRef = useRef<number | null>(null);
+  const speechGenerationRef = useRef(0);
+
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const micAnalyserRef = useRef<AnalyserNode | null>(null);
+  const micRafRef = useRef<number | null>(null);
   const discardRecordingRef = useRef(false);
-  const speechGenerationRef = useRef(0);
-  const fallbackTimerRef = useRef<number | null>(null);
-  const lastBoundaryAtRef = useRef(0);
-  const fallbackIndexRef = useRef(0);
+
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -196,29 +154,25 @@ export function WikiChatWidget() {
   }, [ttsEnabled]);
 
   useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+
+  useEffect(() => {
+    callModeRef.current = callMode;
+  }, [callMode]);
+
+  useEffect(() => {
     loadingRef.current = loading;
   }, [loading]);
-
-  // Warm up the browser voice list (some browsers load it asynchronously).
-  useEffect(() => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    const synth = window.speechSynthesis;
-    const loadVoices = () => {
-      synth.getVoices();
-    };
-    loadVoices();
-    synth.addEventListener("voiceschanged", loadVoices);
-    return () => synth.removeEventListener("voiceschanged", loadVoices);
-  }, []);
 
   // Auto-scroll to the newest message.
   useEffect(() => {
     const node = scrollRef.current;
     if (!node) return;
     node.scrollTop = node.scrollHeight;
-  }, [messages, loading, error, open]);
+  }, [messages, loading, error, voiceNotice, open]);
 
-  // Live recording timer for the MediaRecorder fallback.
+  // Live recording timer.
   useEffect(() => {
     if (listeningMode !== "recording") {
       setRecordingSeconds(0);
@@ -230,108 +184,26 @@ export function WikiChatWidget() {
     return () => window.clearInterval(timer);
   }, [listeningMode]);
 
-  const clearFallbackTimer = useCallback(() => {
-    if (fallbackTimerRef.current !== null) {
-      window.clearInterval(fallbackTimerRef.current);
-      fallbackTimerRef.current = null;
-    }
-  }, []);
-
-  const stopSpeaking = useCallback(() => {
-    speechGenerationRef.current += 1;
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    clearFallbackTimer();
-    setSpeakingId(null);
-    setViseme("closed");
-  }, [clearFallbackTimer]);
-
-  const speak = useCallback(
-    (rawText: string, messageId: string) => {
-      if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-      const text = rawText.trim();
-      if (!text) return;
-      if (speakingId === messageId) {
-        stopSpeaking();
-        return;
-      }
-
-      speechGenerationRef.current += 1;
-      const generation = speechGenerationRef.current;
-      window.speechSynthesis.cancel();
-      clearFallbackTimer();
-
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = "en-US";
-      const voice = pickEnglishVoice();
-      if (voice) utterance.voice = voice;
-      utterance.rate = 1;
-      utterance.pitch = 1;
-
-      lastBoundaryAtRef.current = 0;
-      fallbackIndexRef.current = 0;
-      setSpeakingId(messageId);
-      setViseme("slight");
-
-      const finish = () => {
-        if (speechGenerationRef.current !== generation) return;
-        clearFallbackTimer();
-        setSpeakingId(null);
-        setViseme("closed");
-      };
-
-      utterance.onboundary = (event: SpeechSynthesisEvent) => {
-        if (speechGenerationRef.current !== generation) return;
-        lastBoundaryAtRef.current = Date.now();
-        const charIndex = typeof event.charIndex === "number" ? event.charIndex : 0;
-        const remaining = text.slice(charIndex);
-        const wordMatch = /^[A-Za-z']+/.exec(remaining);
-        const snippet = wordMatch ? wordMatch[0] : remaining.slice(0, 1);
-        if (!snippet.trim()) {
-          setViseme("closed");
-          return;
-        }
-        setViseme(visemeForWord(snippet));
-      };
-      utterance.onend = finish;
-      utterance.onerror = finish;
-
-      fallbackTimerRef.current = window.setInterval(() => {
-        if (speechGenerationRef.current !== generation) return;
-        if (Date.now() - lastBoundaryAtRef.current < 280) return;
-        fallbackIndexRef.current = (fallbackIndexRef.current + 1) % FALLBACK_VISEMES.length;
-        setViseme(FALLBACK_VISEMES[fallbackIndexRef.current] ?? "slight");
-      }, 150);
-
-      try {
-        window.speechSynthesis.speak(utterance);
-      } catch {
-        finish();
-      }
-    },
-    [clearFallbackTimer, speakingId, stopSpeaking],
-  );
-
+  // Clean up all audio, mic, and object URLs on unmount.
   useEffect(() => {
     return () => {
       speechGenerationRef.current += 1;
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
+      abortControllerRef.current?.abort();
+      sttAbortRef.current?.abort();
+      springPlaybackCleanup();
+      if (micRafRef.current !== null) {
+        cancelAnimationFrame(micRafRef.current);
+        micRafRef.current = null;
       }
-      if (fallbackTimerRef.current !== null) {
-        window.clearInterval(fallbackTimerRef.current);
-        fallbackTimerRef.current = null;
-      }
-      const recognition = recognitionRef.current;
-      if (recognition) {
-        recognitionRef.current = null;
+      if (micSourceRef.current) {
         try {
-          recognition.abort();
+          micSourceRef.current.disconnect();
         } catch {
-          // Ignore shutdown errors.
+          // Ignore disconnect errors during shutdown.
         }
+        micSourceRef.current = null;
       }
+      micAnalyserRef.current = null;
       const recorder = mediaRecorderRef.current;
       if (recorder && recorder.state !== "inactive") {
         discardRecordingRef.current = true;
@@ -341,21 +213,434 @@ export function WikiChatWidget() {
           // Ignore shutdown errors.
         }
       }
+      mediaRecorderRef.current = null;
       mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
       mediaStreamRef.current = null;
+      const ctx = audioCtxRef.current;
+      audioCtxRef.current = null;
+      if (ctx) {
+        void ctx.close().catch(() => {});
+      }
     };
   }, []);
+
+  function springPlaybackCleanup() {
+    if (playbackRafRef.current !== null) {
+      cancelAnimationFrame(playbackRafRef.current);
+      playbackRafRef.current = null;
+    }
+    const audio = audioElRef.current;
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      try {
+        audio.pause();
+      } catch {
+        // Ignore pause errors.
+      }
+      audioElRef.current = null;
+    }
+    if (playbackSourceRef.current) {
+      try {
+        playbackSourceRef.current.disconnect();
+      } catch {
+        // Ignore disconnect errors.
+      }
+      playbackSourceRef.current = null;
+    }
+    if (ttsUrlRef.current) {
+      URL.revokeObjectURL(ttsUrlRef.current);
+      ttsUrlRef.current = null;
+    }
+  }
+
+  function updateSpeakingId(value: string | null) {
+    speakingIdRef.current = value;
+    setSpeakingId(value);
+  }
+
+  function updateListeningMode(mode: "idle" | "recording") {
+    listeningModeRef.current = mode;
+    setListeningMode(mode);
+  }
+
+  function ensureAudioContext(): AudioContext | null {
+    if (audioCtxRef.current) return audioCtxRef.current;
+    const Ctor = getAudioContextCtor();
+    if (!Ctor) return null;
+    try {
+      const ctx = new Ctor();
+      audioCtxRef.current = ctx;
+      return ctx;
+    } catch {
+      return null;
+    }
+  }
+
+  function ensurePlaybackAnalyser(ctx: AudioContext): AnalyserNode {
+    if (!playbackAnalyserRef.current) {
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.45;
+      analyser.connect(ctx.destination);
+      playbackAnalyserRef.current = analyser;
+    }
+    return playbackAnalyserRef.current;
+  }
+
+  function stopSpeaking() {
+    speechGenerationRef.current += 1;
+    springPlaybackCleanup();
+    updateSpeakingId(null);
+    if (listeningModeRef.current !== "recording") {
+      setAudioLevel(0);
+    }
+  }
+
+  async function speak(rawText: string, messageId: string) {
+    const text = rawText.trim();
+    if (!text) return;
+    if (speakingIdRef.current === messageId) {
+      stopSpeaking();
+      return;
+    }
+    stopSpeaking();
+    speechGenerationRef.current += 1;
+    const generation = speechGenerationRef.current;
+    updateSpeakingId(messageId);
+    setVoiceNotice(null);
+
+    try {
+      const response = await fetch("/api/voice/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+        cache: "no-store",
+      });
+      if (speechGenerationRef.current !== generation) return;
+      if (!response.ok) throw new Error(`tts_http_${response.status}`);
+      const blob = await response.blob();
+      if (speechGenerationRef.current !== generation) return;
+      if (blob.size === 0) throw new Error("tts_empty_audio");
+
+      const ctx = ensureAudioContext();
+      if (!ctx) throw new Error("audio_context_unavailable");
+      try {
+        if (ctx.state === "suspended") await ctx.resume();
+      } catch {
+        // Playback below will surface an autoplay error if still suspended.
+      }
+      if (speechGenerationRef.current !== generation) return;
+
+      const url = URL.createObjectURL(blob);
+      ttsUrlRef.current = url;
+      const element = new Audio(url);
+      element.preload = "auto";
+      audioElRef.current = element;
+
+      const analyser = ensurePlaybackAnalyser(ctx);
+      try {
+        playbackSourceRef.current?.disconnect();
+      } catch {
+        // Ignore stale source disconnect errors.
+      }
+      const source = ctx.createMediaElementSource(element);
+      playbackSourceRef.current = source;
+      source.connect(analyser);
+
+      const cleanupElement = () => {
+        if (playbackRafRef.current !== null) {
+          cancelAnimationFrame(playbackRafRef.current);
+          playbackRafRef.current = null;
+        }
+        if (ttsUrlRef.current === url) {
+          URL.revokeObjectURL(url);
+          ttsUrlRef.current = null;
+        }
+        if (audioElRef.current === element) {
+          audioElRef.current = null;
+        }
+        if (playbackSourceRef.current === source) {
+          try {
+            source.disconnect();
+          } catch {
+            // Ignore disconnect errors.
+          }
+          playbackSourceRef.current = null;
+        }
+      };
+
+      element.onended = () => {
+        cleanupElement();
+        if (speechGenerationRef.current === generation) {
+          updateSpeakingId(null);
+          if (listeningModeRef.current !== "recording") setAudioLevel(0);
+        }
+      };
+      element.onerror = () => {
+        cleanupElement();
+        if (speechGenerationRef.current === generation) {
+          setVoiceNotice("Spoken audio could not be played.");
+          updateSpeakingId(null);
+          if (listeningModeRef.current !== "recording") setAudioLevel(0);
+        }
+      };
+
+      let lastUpdate = 0;
+      const loop = (now: number) => {
+        if (speechGenerationRef.current !== generation) return;
+        if (now - lastUpdate >= 50) {
+          lastUpdate = now;
+          setAudioLevel(readRmsLevel(analyser));
+        }
+        playbackRafRef.current = requestAnimationFrame(loop);
+      };
+      playbackRafRef.current = requestAnimationFrame(loop);
+
+      try {
+        await element.play();
+      } catch (caught) {
+        if (speechGenerationRef.current !== generation) return;
+        cleanupElement();
+        const name = caught instanceof Error ? caught.name : "";
+        setVoiceNotice(
+          name === "NotAllowedError"
+            ? "Sound was blocked by your browser. Tap once on the page, then try again."
+            : "Spoken audio is unavailable right now. Please try again.",
+        );
+        updateSpeakingId(null);
+        if (listeningModeRef.current !== "recording") setAudioLevel(0);
+      }
+    } catch {
+      if (speechGenerationRef.current !== generation) return;
+      springPlaybackCleanup();
+      setVoiceNotice("Spoken audio is unavailable right now. Please try again.");
+      updateSpeakingId(null);
+      if (listeningModeRef.current !== "recording") setAudioLevel(0);
+    }
+  }
+
+  function cleanupMic() {
+    if (micRafRef.current !== null) {
+      cancelAnimationFrame(micRafRef.current);
+      micRafRef.current = null;
+    }
+    if (micSourceRef.current) {
+      try {
+        micSourceRef.current.disconnect();
+      } catch {
+        // Ignore disconnect errors.
+      }
+      micSourceRef.current = null;
+    }
+    micAnalyserRef.current = null;
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    mediaStreamRef.current = null;
+    mediaRecorderRef.current = null;
+    updateListeningMode("idle");
+    setAudioLevel(0);
+  }
+
+  async function startRecording() {
+    if (loadingRef.current) return;
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setError("Voice input is not supported in this browser. You can type your question instead.");
+      return;
+    }
+    stopSpeaking();
+    setError(null);
+    setVoiceNotice(null);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (mediaRecorderRef.current !== null || loadingRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      mediaStreamRef.current = stream;
+
+      // Connect the live mic stream to an AnalyserNode so waves/mouth react live.
+      const ctx = ensureAudioContext();
+      if (ctx) {
+        try {
+          if (ctx.state === "suspended") await ctx.resume();
+        } catch {
+          // Ignore resume errors; recording still proceeds.
+        }
+        try {
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 512;
+          analyser.smoothingTimeConstant = 0.4;
+          const source = ctx.createMediaStreamSource(stream);
+          source.connect(analyser);
+          micAnalyserRef.current = analyser;
+          micSourceRef.current = source;
+          let lastUpdate = 0;
+          const loop = (now: number) => {
+            const activeAnalyser = micAnalyserRef.current;
+            if (!activeAnalyser) return;
+            if (now - lastUpdate >= 50) {
+              lastUpdate = now;
+              setAudioLevel(readRmsLevel(activeAnalyser));
+            }
+            micRafRef.current = requestAnimationFrame(loop);
+          };
+          micRafRef.current = requestAnimationFrame(loop);
+        } catch {
+          // Live mic level is optional; MediaRecorder still captures audio.
+        }
+      }
+
+      const mimeType = pickRecorderMimeType();
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      const chunks: BlobPart[] = [];
+      discardRecordingRef.current = false;
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunks.push(event.data);
+      };
+      recorder.onstop = () => {
+        const resolvedMime = recorder.mimeType || mimeType || "audio/webm";
+        const blob = new Blob(chunks, { type: resolvedMime });
+        const shouldDiscard = discardRecordingRef.current;
+        discardRecordingRef.current = false;
+        cleanupMic();
+        if (shouldDiscard) return;
+        if (blob.size === 0) {
+          setError("No audio was recorded. Please try again.");
+          return;
+        }
+        void transcribeAndAsk(blob);
+      };
+      recorder.onerror = () => {
+        cleanupMic();
+        setError("Recording failed. Please try again or type your question.");
+      };
+
+      recorder.start();
+      updateListeningMode("recording");
+    } catch {
+      cleanupMic();
+      setError(
+        "Microphone access was denied. Allow microphone access or type your question instead.",
+      );
+    }
+  }
+
+  function stopRecording() {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      try {
+        recorder.stop();
+      } catch {
+        cleanupMic();
+      }
+    } else {
+      cleanupMic();
+    }
+  }
+
+  function cancelRecording() {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      discardRecordingRef.current = true;
+      try {
+        recorder.stop();
+      } catch {
+        discardRecordingRef.current = false;
+        cleanupMic();
+        return;
+      }
+      updateListeningMode("idle");
+      if (micRafRef.current !== null) {
+        cancelAnimationFrame(micRafRef.current);
+        micRafRef.current = null;
+      }
+      setAudioLevel(0);
+    } else {
+      discardRecordingRef.current = false;
+      cleanupMic();
+    }
+  }
+
+  function toggleListening() {
+    if (listeningModeRef.current !== "idle") {
+      stopRecording();
+      return;
+    }
+    void startRecording();
+  }
+
+  async function transcribeAndAsk(blob: Blob) {
+    if (loadingRef.current) return;
+    stopSpeaking();
+    setError(null);
+    setVoiceNotice(null);
+    loadingRef.current = true;
+    setLoading(true);
+    const controller = new AbortController();
+    sttAbortRef.current = controller;
+    let transcript = "";
+
+    try {
+      const form = new FormData();
+      const mimeType = blob.type || "audio/webm";
+      form.append(
+        "audio",
+        new File([blob], `question.${extensionForMime(mimeType)}`, { type: mimeType }),
+      );
+      const response = await fetch("/api/voice/stt", {
+        method: "POST",
+        body: form,
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      const data = (await response.json()) as { text?: unknown; message?: unknown };
+      if (!response.ok || typeof data.text !== "string") {
+        throw new Error(
+          typeof data.message === "string" && data.message.trim()
+            ? data.message.trim()
+            : "Could not process your voice question. Please try again.",
+        );
+      }
+      transcript = data.text.trim();
+      if (!transcript) {
+        throw new Error("I couldn't hear a question. Please tap the mic and try again.");
+      }
+    } catch (caught) {
+      if (!controller.signal.aborted) {
+        setError(
+          caught instanceof Error && caught.message
+            ? caught.message
+            : "Voice input is unavailable right now. Please try again.",
+        );
+      }
+      return;
+    } finally {
+      if (sttAbortRef.current === controller) {
+        sttAbortRef.current = null;
+        loadingRef.current = false;
+        setLoading(false);
+      }
+    }
+
+    if (controller.signal.aborted) return;
+    await submitQuestion(transcript);
+  }
 
   async function submitQuestion(rawQuestion: string) {
     const question = rawQuestion.trim();
     if (!question || loadingRef.current) return;
     stopSpeaking();
     setError(null);
+    setVoiceNotice(null);
     const history = historyFromMessages(messagesRef.current);
     const userMessage: ChatMessage = { id: newId(), role: "user", content: question };
     setMessages((previous) => [...previous, userMessage]);
     setInput("");
-    setInterimText("");
     loadingRef.current = true;
     setLoading(true);
 
@@ -387,8 +672,9 @@ export function WikiChatWidget() {
         sources: Array.isArray(data.sources) ? data.sources : [],
       };
       setMessages((previous) => [...previous, assistantMessage]);
-      if (ttsEnabledRef.current) {
-        speak(data.answer, assistantId);
+      const shouldSpeak = callModeRef.current ? !mutedRef.current : ttsEnabledRef.current;
+      if (shouldSpeak) {
+        void speak(data.answer, assistantId);
       }
     } catch (caught) {
       if (controller.signal.aborted) return;
@@ -406,266 +692,6 @@ export function WikiChatWidget() {
     }
   }
 
-  async function submitAudio(blob: Blob) {
-    if (loadingRef.current) return;
-    stopSpeaking();
-    setError(null);
-    const history = historyFromMessages(messagesRef.current);
-    const placeholderId = newId();
-    setMessages((previous) => [
-      ...previous,
-      { id: placeholderId, role: "user", content: "Voice question" },
-    ]);
-    loadingRef.current = true;
-    setLoading(true);
-
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-    try {
-      const form = new FormData();
-      const mimeType = blob.type || "audio/webm";
-      const extension = mimeType.includes("mp4")
-        ? "m4a"
-        : mimeType.includes("ogg")
-          ? "ogg"
-          : mimeType.includes("wav")
-            ? "wav"
-            : mimeType.includes("mpeg")
-              ? "mp3"
-              : "webm";
-      form.append("audio", new File([blob], `question.${extension}`, { type: mimeType }));
-      form.append("history", JSON.stringify(history));
-
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        body: form,
-        signal: controller.signal,
-      });
-      const data = (await response.json()) as Partial<ChatResponseBody> & {
-        message?: string;
-      };
-      if (!response.ok || typeof data.answer !== "string") {
-        throw new Error(
-          typeof data.message === "string" && data.message.trim()
-            ? data.message.trim()
-            : "Could not process your voice question. Please try again.",
-        );
-      }
-      const transcript = typeof data.transcript === "string" ? data.transcript.trim() : "";
-      setMessages((previous) =>
-        previous.map((message) =>
-          message.id === placeholderId
-            ? {
-                ...message,
-                content: transcript || "Voice question",
-                transcript: transcript || undefined,
-              }
-            : message,
-        ),
-      );
-      const assistantId = newId();
-      const assistantMessage: ChatMessage = {
-        id: assistantId,
-        role: "assistant",
-        content: data.answer,
-        grounded: data.grounded === true,
-        sources: Array.isArray(data.sources) ? data.sources : [],
-      };
-      setMessages((previous) => [...previous, assistantMessage]);
-      if (ttsEnabledRef.current) {
-        speak(data.answer, assistantId);
-      }
-    } catch (caught) {
-      if (controller.signal.aborted) return;
-      setError(
-        caught instanceof Error && caught.message
-          ? caught.message
-          : "Voice chat is unavailable right now. Please try again.",
-      );
-    } finally {
-      if (abortControllerRef.current === controller) {
-        abortControllerRef.current = null;
-        loadingRef.current = false;
-        setLoading(false);
-      }
-    }
-  }
-
-  async function startRecording() {
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      setError("Voice input is not supported in this browser. You can type your question instead.");
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (recognitionRef.current !== null) {
-        stream.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      const recorder = new MediaRecorder(stream);
-      const chunks: BlobPart[] = [];
-      discardRecordingRef.current = false;
-      mediaStreamRef.current = stream;
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunks.push(event.data);
-      };
-      recorder.onstop = () => {
-        const mimeType = recorder.mimeType || "audio/webm";
-        const blob = new Blob(chunks, { type: mimeType });
-        mediaRecorderRef.current = null;
-        const activeStream = mediaStreamRef.current ?? stream;
-        activeStream.getTracks().forEach((track) => track.stop());
-        mediaStreamRef.current = null;
-        setListeningMode("idle");
-        const shouldDiscard = discardRecordingRef.current;
-        discardRecordingRef.current = false;
-        if (!shouldDiscard && blob.size > 0) {
-          void submitAudio(blob);
-        }
-      };
-      recorder.onerror = () => {
-        mediaRecorderRef.current = null;
-        (mediaStreamRef.current ?? stream).getTracks().forEach((track) => track.stop());
-        mediaStreamRef.current = null;
-        setListeningMode("idle");
-        setError("Recording failed. Please try again or type your question.");
-      };
-
-      recorder.start();
-      setListeningMode("recording");
-    } catch {
-      setError(
-        "Microphone access was denied. Allow microphone access or type your question instead.",
-      );
-    }
-  }
-
-  function startListening() {
-    if (loadingRef.current) return;
-    stopSpeaking();
-    setError(null);
-    const RecognitionCtor = getSpeechRecognitionCtor();
-    if (RecognitionCtor) {
-      const recognition = new RecognitionCtor();
-      recognition.lang = "en-US";
-      recognition.interimResults = true;
-      recognition.continuous = false;
-      recognition.maxAlternatives = 1;
-
-      recognition.onresult = (event) => {
-        let interim = "";
-        let finalText = "";
-        for (let i = event.resultIndex; i < event.results.length; i += 1) {
-          const result = event.results[i];
-          if (!result) continue;
-          const transcript = result[0]?.transcript ?? "";
-          if (result.isFinal) finalText += transcript;
-          else interim += transcript;
-        }
-        if (interim.trim()) setInterimText(interim.trim());
-        if (finalText.trim()) {
-          const question = finalText.trim();
-          recognitionRef.current = null;
-          setListeningMode("idle");
-          setInterimText("");
-          try {
-            recognition.stop();
-          } catch {
-            // Ignore stop errors.
-          }
-          void submitQuestion(question);
-        }
-      };
-      recognition.onerror = (event) => {
-        if (recognitionRef.current !== recognition) return;
-        recognitionRef.current = null;
-        setListeningMode("idle");
-        setInterimText("");
-        const code = event.error ?? "";
-        if (code && code !== "aborted" && code !== "no-speech") {
-          setError("Voice input is unavailable right now. You can type your question instead.");
-        }
-      };
-      recognition.onend = () => {
-        if (recognitionRef.current !== recognition) return;
-        recognitionRef.current = null;
-        setListeningMode("idle");
-        setInterimText("");
-      };
-
-      recognitionRef.current = recognition;
-      setListeningMode("recognition");
-      setInterimText("");
-      try {
-        recognition.start();
-      } catch {
-        recognitionRef.current = null;
-        setListeningMode("idle");
-        setError("Voice input could not start. Please try again or type your question.");
-      }
-      return;
-    }
-    void startRecording();
-  }
-
-  function stopListening() {
-    const recognition = recognitionRef.current;
-    if (recognition) {
-      recognitionRef.current = null;
-      try {
-        recognition.abort();
-      } catch {
-        // Ignore abort errors.
-      }
-      setListeningMode("idle");
-      setInterimText("");
-    }
-    const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== "inactive") {
-      try {
-        recorder.stop();
-      } catch {
-        setListeningMode("idle");
-      }
-    }
-  }
-
-  function cancelListening() {
-    const recognition = recognitionRef.current;
-    if (recognition) {
-      recognitionRef.current = null;
-      try {
-        recognition.abort();
-      } catch {
-        // Ignore abort errors.
-      }
-    }
-    const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== "inactive") {
-      discardRecordingRef.current = true;
-      try {
-        recorder.stop();
-      } catch {
-        discardRecordingRef.current = false;
-        mediaRecorderRef.current = null;
-        mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
-        mediaStreamRef.current = null;
-      }
-    }
-    setListeningMode("idle");
-    setInterimText("");
-  }
-
-  function toggleListening() {
-    if (listeningMode !== "idle") {
-      stopListening();
-      return;
-    }
-    startListening();
-  }
-
   function toggleTts() {
     const next = !ttsEnabled;
     ttsEnabledRef.current = next;
@@ -673,23 +699,63 @@ export function WikiChatWidget() {
     if (!next) stopSpeaking();
   }
 
+  function toggleMute() {
+    const next = !muted;
+    mutedRef.current = next;
+    setMuted(next);
+    if (next) stopSpeaking();
+  }
+
+  function startCall() {
+    setError(null);
+    setVoiceNotice(null);
+    stopSpeaking();
+    if (listeningModeRef.current !== "idle") cancelRecording();
+    callModeRef.current = true;
+    setCallMode(true);
+    // Prime the AudioContext on this user gesture so later TTS can play.
+    const ctx = ensureAudioContext();
+    if (ctx && ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+  }
+
+  function endCall() {
+    stopSpeaking();
+    if (listeningModeRef.current !== "idle") cancelRecording();
+    callModeRef.current = false;
+    setCallMode(false);
+    setVoiceNotice(null);
+  }
+
+  function switchToText() {
+    stopSpeaking();
+    if (listeningModeRef.current !== "idle") cancelRecording();
+    callModeRef.current = false;
+    setCallMode(false);
+    setVoiceNotice(null);
+    setOpen(true);
+  }
+
   function resetConversation() {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
+    sttAbortRef.current?.abort();
+    sttAbortRef.current = null;
     stopSpeaking();
-    cancelListening();
+    if (listeningModeRef.current !== "idle") cancelRecording();
     setMessages([]);
     messagesRef.current = [];
     setInput("");
-    setInterimText("");
     setError(null);
+    setVoiceNotice(null);
     loadingRef.current = false;
     setLoading(false);
   }
 
   function handleClose() {
     stopSpeaking();
-    cancelListening();
+    if (listeningModeRef.current !== "idle") cancelRecording();
     setOpen(false);
   }
 
@@ -701,7 +767,6 @@ export function WikiChatWidget() {
         : loading
           ? "thinking"
           : "idle";
-  const avatarViseme: GuideAvatarViseme = avatarState === "speaking" ? viseme : "closed";
   const statusLabel =
     avatarState === "speaking"
       ? "Speaking..."
@@ -710,26 +775,51 @@ export function WikiChatWidget() {
         : avatarState === "thinking"
           ? "Thinking..."
           : "Ready";
-  const displayedInput =
-    listeningMode === "recognition" && interimText ? interimText : input;
   const micLabel =
-    listeningMode === "idle"
-      ? "Start voice input"
-      : listeningMode === "recording"
-        ? "Stop recording and send"
-        : "Stop listening";
+    listeningMode === "idle" ? "Start voice input" : "Stop recording and send";
+
+  if (callMode) {
+    return (
+      <CallModeOverlay
+        avatarState={avatarState}
+        audioLevel={audioLevel}
+        messages={messages}
+        loading={loading}
+        listening={listeningMode !== "idle"}
+        muted={muted}
+        notice={voiceNotice}
+        error={error}
+        onToggleMic={toggleListening}
+        onToggleMute={toggleMute}
+        onSwitchToText={switchToText}
+        onEndCall={endCall}
+      />
+    );
+  }
 
   if (!open) {
     return (
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-label="Open Ask the Wiki chat"
-        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2.5 rounded-full border border-primary/30 bg-primary py-1.5 pl-1.5 pr-4 text-sm font-semibold text-primary-foreground no-underline shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:bg-brand-hover hover:shadow-xl focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 dark:border-sage/40"
-      >
-        <GuideAvatar state={avatarState} viseme={avatarViseme} size="sm" />
-        <span>Ask the Wiki</span>
-      </button>
+      <div className="fixed bottom-5 right-5 z-40 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Open Ask the Wiki chat"
+          className="inline-flex h-10 items-center gap-2 rounded-full border border-primary/30 bg-primary pl-1.5 pr-4 text-sm font-semibold text-primary-foreground no-underline shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:bg-brand-hover hover:shadow-xl focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 dark:border-sage/40"
+        >
+          <GuideAvatar state={avatarState} audioLevel={audioLevel} size="xs" />
+          <span>Ask the Wiki</span>
+        </button>
+        <button
+          type="button"
+          onClick={startCall}
+          aria-label="Start voice call with the Guide"
+          title="Call the Guide"
+          className="inline-flex h-10 items-center gap-1.5 rounded-full border border-primary/30 bg-card px-4 text-sm font-semibold text-primary no-underline shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:bg-secondary hover:shadow-xl focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 dark:border-sage/40"
+        >
+          <Phone className="size-4" />
+          <span>Call</span>
+        </button>
+      </div>
     );
   }
 
@@ -741,7 +831,7 @@ export function WikiChatWidget() {
     >
       {/* Compact avatar portrait header */}
       <div className="flex items-center gap-3 border-b border-border bg-sidebar/70 px-3.5 py-3">
-        <GuideAvatar state={avatarState} viseme={avatarViseme} size="md" />
+        <GuideAvatar state={avatarState} audioLevel={audioLevel} size="md" />
         <div className="min-w-0 flex-1">
           <h2 className="truncate font-serif text-[15px] font-semibold leading-tight text-heading">
             Ask Valley of the Commons
@@ -763,6 +853,15 @@ export function WikiChatWidget() {
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={startCall}
+            aria-label="Start voice call"
+            title="Voice call"
+            className="inline-flex size-8 items-center justify-center rounded-full border border-primary/40 bg-primary/10 text-primary transition-colors hover:bg-primary/20"
+          >
+            <Phone className="size-4" />
+          </button>
           <button
             type="button"
             onClick={toggleTts}
@@ -858,7 +957,7 @@ export function WikiChatWidget() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => speak(message.content, message.id)}
+                    onClick={() => void speak(message.content, message.id)}
                     aria-label={
                       speakingId === message.id
                         ? "Stop reading answer aloud"
@@ -927,6 +1026,15 @@ export function WikiChatWidget() {
           </div>
         ) : null}
 
+        {voiceNotice ? (
+          <div
+            role="status"
+            className="rounded-xl border border-glow/40 bg-glow/10 px-3 py-2 text-xs text-foreground"
+          >
+            {voiceNotice}
+          </div>
+        ) : null}
+
         {error ? (
           <div
             role="alert"
@@ -950,14 +1058,6 @@ export function WikiChatWidget() {
             </span>
             Recording {formatDuration(recordingSeconds)} — tap stop to send
           </div>
-        ) : listeningMode === "recognition" ? (
-          <div
-            role="status"
-            className="mb-2 flex items-center justify-center gap-2 text-[11px] font-medium text-primary"
-          >
-            <span className="size-2 animate-pulse rounded-full bg-primary" />
-            Listening… speak your question
-          </div>
         ) : null}
         <form
           onSubmit={(event) => {
@@ -967,7 +1067,7 @@ export function WikiChatWidget() {
           className="flex items-center gap-1.5"
         >
           <input
-            value={displayedInput}
+            value={input}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
               if (event.key === "Enter" && !event.shiftKey) {
@@ -976,7 +1076,7 @@ export function WikiChatWidget() {
               }
             }}
             placeholder={
-              listeningMode === "recognition" ? "Listening…" : "Ask in English..."
+              listeningMode === "recording" ? "Listening… tap stop to send" : "Ask in English..."
             }
             aria-label="Ask a question in English"
             disabled={listeningMode !== "idle"}
