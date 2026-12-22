@@ -225,10 +225,40 @@ interface SeedCategory {
   items: SeedItem[];
 }
 
+/** Seeded item name -> illustrated PNG path in public/images/inventory/. */
+export const INVENTORY_ITEM_IMAGE_URLS: Record<string, string> = {
+  "Hakko Soldering Station": "/images/inventory/soldering-station.png",
+  "Prusa MK4 3D Printer": "/images/inventory/3d-printer.png",
+  "Digital Oscilloscope": "/images/inventory/oscilloscope.png",
+  "Cordless Drill Kit": "/images/inventory/cordless-drill.png",
+  "Precision Screwdriver Set": "/images/inventory/screwdriver-set.png",
+  "Bench Power Supply": "/images/inventory/bench-power-supply.png",
+  "Acoustic Guitar": "/images/inventory/acoustic-guitar.png",
+  "61-Key MIDI Keyboard": "/images/inventory/midi-keyboard.png",
+  "Cajón Drum": "/images/inventory/cajon-drum.png",
+  "Studio Condenser Mic": "/images/inventory/studio-condenser-mic.png",
+  "Audio Interface 2i2": "/images/inventory/audio-interface.png",
+  "Dual-Boiler Espresso Machine": "/images/inventory/espresso-machine.png",
+  "Burr Coffee Grinder": "/images/inventory/coffee-grinder.png",
+  "Milk Frothing Pitchers": "/images/inventory/milk-pitchers.png",
+  "Induction Cooktop": "/images/inventory/induction-cooktop.png",
+  "Chef Knife Roll": "/images/inventory/chef-knife-roll.png",
+  "4K Projector": "/images/inventory/4k-projector.png",
+  "Wireless Lapel Mic Kit": "/images/inventory/wireless-lapel-mic.png",
+  "Tripod & Ring Light": "/images/inventory/tripod-ring-light.png",
+  "Bluetooth PA Speaker": "/images/inventory/pa-speaker.png",
+  "HDMI Capture Card": "/images/inventory/hdmi-capture-card.png",
+  "Trekking Poles Pair": "/images/inventory/trekking-poles.png",
+  "Headlamps Pack": "/images/inventory/headlamps.png",
+  "First-Aid Trail Kit": "/images/inventory/first-aid-kit.png",
+  "Portable Hammocks": "/images/inventory/hammock.png",
+  "Bike Repair Stand": "/images/inventory/bike-repair-stand.png",
+};
+
 function buildSeedCategories(): SeedCategory[] {
   const item = (seed: Omit<SeedItem, "imageUrl" | "icon" | "accessRole" | "prerequisites" | "setupNotes" | "linkedPostSlug" | "description"> & Partial<SeedItem>): SeedItem => ({
     icon: "package",
-    imageUrl: null,
+    imageUrl: INVENTORY_ITEM_IMAGE_URLS[seed.name] ?? null,
     accessRole: "Open to all",
     prerequisites: "",
     setupNotes: "",
@@ -816,6 +846,32 @@ function seedInventory(db: Db): void {
   seed();
 }
 
+/**
+ * Ensures inventory_items.image_url exists and backfills seeded item artwork for
+ * rows that don't have an image yet. Custom image URLs are never overwritten.
+ */
+export function migrateInventoryImages(db: Db): void {
+  const columns = db.prepare("PRAGMA table_info(inventory_items)").all() as {
+    name: string;
+  }[];
+  if (!columns.some((column) => column.name === "image_url")) {
+    db.exec("ALTER TABLE inventory_items ADD COLUMN image_url TEXT");
+  }
+
+  const update = db.prepare(
+    `UPDATE inventory_items
+        SET image_url = ?
+      WHERE name = ?
+        AND (image_url IS NULL OR trim(image_url) = '')`,
+  );
+  const migrate = db.transaction(() => {
+    for (const [name, imageUrl] of Object.entries(INVENTORY_ITEM_IMAGE_URLS)) {
+      update.run(imageUrl, name);
+    }
+  });
+  migrate();
+}
+
 /** Lazily and idempotently creates the inventory tables and seeds starter data. */
 export function ensureInventoryTables(db: Db): Db {
   if (ensuredDatabases.has(db)) return db;
@@ -858,6 +914,8 @@ export function ensureInventoryTables(db: Db): Db {
     CREATE INDEX IF NOT EXISTS idx_inventory_items_shelf ON inventory_items(shelf_label);
     CREATE INDEX IF NOT EXISTS idx_inventory_items_status ON inventory_items(status);
   `);
+
+  migrateInventoryImages(db);
 
   const existingCount = (
     db.prepare("SELECT COUNT(*) AS count FROM inventory_categories").get() as { count: number }

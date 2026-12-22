@@ -1,3 +1,4 @@
+import Database from "better-sqlite3";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -40,6 +41,8 @@ import {
   listInventory,
   listInventoryCategories,
   listInventoryItems,
+  migrateInventoryImages,
+  INVENTORY_ITEM_IMAGE_URLS,
   updateInventoryCategory,
   updateInventoryItem,
 } from "@/lib/inventory";
@@ -170,6 +173,62 @@ describe("inventory seeding", () => {
     closeDb();
     expect(listInventoryCategories()).toHaveLength(5);
     expect(listInventoryItems()).toHaveLength(20);
+  });
+
+  it("seeds each item with its illustrated image URL", () => {
+    const { items } = listInventory();
+    for (const item of items) {
+      expect(item.imageUrl).toBe(INVENTORY_ITEM_IMAGE_URLS[item.name]);
+      expect(item.imageUrl).toMatch(/^\/images\/inventory\/[a-z0-9-]+\.png$/);
+    }
+    expect(getInventoryItemById("inv-item-hakko-soldering-station")?.imageUrl).toBe(
+      "/images/inventory/soldering-station.png",
+    );
+  });
+
+  it("backfills missing image URLs idempotently and preserves custom ones", () => {
+    listInventory();
+    const db = getDb();
+    db.prepare(
+      "UPDATE inventory_items SET image_url = NULL WHERE id = ?",
+    ).run("inv-item-hakko-soldering-station");
+    db.prepare(
+      "UPDATE inventory_items SET image_url = '' WHERE id = ?",
+    ).run("inv-item-prusa-mk4-3d-printer");
+    db.prepare(
+      "UPDATE inventory_items SET image_url = ? WHERE id = ?",
+    ).run("/uploads/custom.png", "inv-item-digital-oscilloscope");
+
+    migrateInventoryImages(db);
+    migrateInventoryImages(db);
+
+    expect(getInventoryItemById("inv-item-hakko-soldering-station")?.imageUrl).toBe(
+      "/images/inventory/soldering-station.png",
+    );
+    expect(getInventoryItemById("inv-item-prusa-mk4-3d-printer")?.imageUrl).toBe(
+      "/images/inventory/3d-printer.png",
+    );
+    expect(getInventoryItemById("inv-item-digital-oscilloscope")?.imageUrl).toBe(
+      "/uploads/custom.png",
+    );
+  });
+
+  it("adds the image_url column to legacy inventory tables before backfilling", () => {
+    const legacy = new Database(":memory:");
+    legacy.exec(`
+      CREATE TABLE inventory_items (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL
+      );
+      INSERT INTO inventory_items (id, name)
+      VALUES ('legacy-1', 'Acoustic Guitar');
+    `);
+    migrateInventoryImages(legacy);
+    const row = legacy
+      .prepare("SELECT image_url FROM inventory_items WHERE id = 'legacy-1'")
+      .get() as { image_url: string | null };
+    expect(row.image_url).toBe("/images/inventory/acoustic-guitar.png");
+    legacy.close();
   });
 });
 

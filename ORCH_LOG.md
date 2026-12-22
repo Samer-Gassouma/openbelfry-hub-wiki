@@ -629,3 +629,34 @@ Status: **complete** (`npx tsc --noEmit` exits 0; `npm test` → 262/262 tests p
 
 - `SidebarNav.tsx` updated with Inventory and Timeline links.
 - `npx tsc --noEmit` → 0 errors; `npm test` → 262/262 Vitest tests passing.
+
+## 2026-12-22 — Inventory Shelf v2 Redesign
+
+Status: **complete** (`npx tsc --noEmit` exits 0; `npm test` → 16 test files, 262/262 tests passing). Not committed.
+
+### Workshop cabinet shelves (`InventoryShelfClient.tsx`)
+
+- Compact single-bar header (title, subtitle, pill search, status legend, owner controls) with the category pill rail and `<` `>` arrows directly beneath; cabinet sits above the fold.
+- Category view renders a framed oak workshop cabinet (`src/app/globals.css`: `.inv-cabinet`, `.inv-cabinet-back` with pegboard dot grid, `.inv-plank` 3D beveled oak / dark-mode smoked walnut, side brackets, brass/forest `.inv-nameplate` shelf tags).
+- Slot grid `grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5`; remaining row columns filled with recessed `.inv-empty-slot` silhouettes based on measured column count.
+- Item cards: 68–74px color artwork, elliptical contact shadow, quantity badge, glowing status dot (emerald/amber/coral), compact nameplate, hover `-translate-y-1.5 scale-[1.03]` with role/location micro-hint.
+- Preserved Framer Motion spring slide, drag/swipe, arrows, pills, Left/Right keys, search, category/item CRUD dialogs, and APIs.
+
+### Item artwork (`src/components/InventoryItemArtwork.tsx`)
+
+- New multi-color inline SVG illustrations (terracotta, brass, forest green, slate, wood, cream) for all 26 seeded items plus category and default fallbacks, matched by item name/id/icon keywords.
+
+### Detail drawer
+
+- Large hero artwork on a mini recessed shelf plinth, then location/space/quantity/status tiles, access/role badge, description, prerequisites, setup notes, linked wiki CTA, status controls for signed-in members, and read-only notice for logged-out visitors; owner edit/delete preserved.
+
+### Verification
+
+- `npx tsc --noEmit` clean; `npm run lint` clean; `npm test` → 262/262 passing; `/inventory` SSR smoke-tested with HTTP 200 and workshop markup.
+
+## 2026-12-22 — Inventory Illustrated PNG Artwork
+
+- `src/lib/inventory.ts`: exported `INVENTORY_ITEM_IMAGE_URLS` (all 26 seeded item names → `/images/inventory/<file>.png`), seeded each item's `imageUrl` from it, and added idempotent `migrateInventoryImages(db)` run from `ensureInventoryTables` — ensures `inventory_items.image_url` exists (`ALTER TABLE` for legacy DBs) and backfills NULL/empty values for seeded names without touching custom URLs.
+- `src/components/InventoryShelfClient.tsx`: `ItemVisual` renders transparent PNGs with `object-contain object-bottom`, drop-shadow, and `onError` fallback to `InventoryItemArtwork`; shelf slots sized 88–100px and drawer hero plinth 208–220px, bottom-aligned above the existing elliptical contact shadow.
+- `Dockerfile` already copies `public/` into the runtime runner image (verified, no change needed).
+- Added migration/seeding tests in `tests/inventory.test.ts`. `npx tsc --noEmit` clean; `npm test` → 16 files, 265/265 passing. Not committed.

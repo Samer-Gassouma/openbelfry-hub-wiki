@@ -55,6 +55,7 @@ import type {
 } from "@/lib/inventory";
 import { cn } from "@/lib/utils";
 
+import { InventoryItemArtwork } from "./InventoryItemArtwork";
 import { useToast } from "./Toast";
 import { Button } from "./ui/button";
 import {
@@ -118,17 +119,10 @@ const STATUS_META: Record<
 const DEFAULT_CATEGORY_COLOR = "#60987e";
 const NO_ROOM_VALUE = "__none__";
 
-const shelfRecessStyle: CSSProperties = {
-  background: "color-mix(in srgb, var(--muted) 44%, var(--card) 56%)",
-  boxShadow:
-    "inset 0 3px 10px color-mix(in srgb, var(--heading) 10%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--card) 60%, transparent)",
-};
-
-const shelfPlankStyle: CSSProperties = {
-  background:
-    "linear-gradient(180deg, color-mix(in srgb, var(--secondary) 88%, white 12%) 0%, color-mix(in srgb, var(--secondary) 80%, var(--primary) 20%) 58%, color-mix(in srgb, var(--primary) 30%, var(--secondary) 70%) 100%)",
-  boxShadow:
-    "0 12px 20px -14px color-mix(in srgb, var(--heading) 55%, transparent), inset 0 1px 0 color-mix(in srgb, var(--card) 65%, transparent)",
+const STATUS_GLOW: Record<InventoryStatus, string> = {
+  available: "inv-status-glow-emerald text-emerald-500",
+  in_use: "inv-status-glow-amber text-amber-500",
+  maintenance: "inv-status-glow-coral text-[#f7a297]",
 };
 
 const slideVariants = {
@@ -288,81 +282,164 @@ function InventoryIcon({
 
 function ItemVisual({
   item,
+  categorySlug,
+  categoryIcon,
   className,
-  iconClassName = "size-10 text-primary",
-  emojiClassName = "text-3xl",
+  artworkClassName,
+  imageClassName,
+  emojiClassName,
 }: {
   item: InventoryItem;
+  categorySlug?: string | null;
+  categoryIcon?: string | null;
   className?: string;
-  iconClassName?: string;
+  artworkClassName?: string;
+  imageClassName?: string;
   emojiClassName?: string;
 }) {
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
+  const imageUrl =
+    item.imageUrl && item.imageUrl !== failedImageUrl ? item.imageUrl : null;
+
+  if (imageUrl) {
+    return (
+      <span
+        className={cn(
+          "relative flex shrink-0 items-end justify-center",
+          className,
+        )}
+        aria-hidden="true"
+      >
+        <span className="inv-item-light" aria-hidden="true" />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={imageUrl}
+          alt=""
+          loading="lazy"
+          onError={() => setFailedImageUrl(imageUrl)}
+          className={cn(
+            "relative z-[1] h-full w-full object-contain object-bottom drop-shadow-[0_6px_5px_rgba(22,46,38,0.28)]",
+            imageClassName,
+          )}
+        />
+      </span>
+    );
+  }
+
+  const raw = (item.icon ?? "").trim();
+  if (raw && EMOJI_PATTERN.test(raw)) {
+    return (
+      <span
+        className={cn(
+          "flex shrink-0 items-center justify-center leading-none select-none",
+          className,
+        )}
+        aria-hidden="true"
+      >
+        <span className={emojiClassName}>{raw}</span>
+      </span>
+    );
+  }
+
   return (
     <span
       className={cn(
-        "relative flex shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-background/70 shadow-[inset_0_2px_6px_rgba(22,46,38,0.10)]",
+        "relative flex shrink-0 items-center justify-center",
         className,
       )}
       aria-hidden="true"
     >
-      {item.imageUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={item.imageUrl}
-          alt=""
-          loading="lazy"
-          className="h-full w-full object-cover"
-        />
-      ) : (
-        <InventoryIcon
-          icon={item.icon || "package"}
-          className={iconClassName}
-          emojiClassName={emojiClassName}
-        />
-      )}
+      <InventoryItemArtwork
+        item={item}
+        categorySlug={categorySlug}
+        categoryIcon={categoryIcon}
+        className={cn(
+          "h-full w-full drop-shadow-[0_6px_4px_rgba(22,46,38,0.24)]",
+          artworkClassName,
+        )}
+      />
     </span>
   );
 }
 
 function InventorySlot({
   item,
+  category,
+  spaceName,
   onOpen,
 }: {
   item: InventoryItem;
+  category?: InventoryCategory | null;
+  spaceName?: string | null;
   onOpen: (item: InventoryItem) => void;
 }) {
   const meta = STATUS_META[item.status] ?? STATUS_META.available;
+  const glow = STATUS_GLOW[item.status] ?? STATUS_GLOW.available;
+  const roleHint =
+    item.accessRole && item.accessRole.toLowerCase() !== "open to all"
+      ? item.accessRole
+      : null;
+  const microHint = [roleHint, spaceName ?? null].filter(Boolean).join(" · ") ||
+    item.accessRole ||
+    "Open to all";
+
   return (
     <button
       type="button"
       onClick={() => onOpen(item)}
       aria-label={`${item.name}, ${meta.label}, quantity ${item.quantity}`}
-      className="group relative flex w-full flex-col gap-2 rounded-xl border border-border bg-card p-2 text-left outline-none transition-all duration-150 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md focus-visible:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background active:translate-y-0"
+      className="group relative flex w-full flex-col items-center rounded-xl px-1 pt-1.5 pb-1 text-center outline-none transition-transform duration-200 ease-out will-change-transform hover:z-20 hover:-translate-y-1.5 hover:scale-[1.03] focus-visible:z-20 focus-visible:-translate-y-1.5 focus-visible:scale-[1.03] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background active:translate-y-0 active:scale-100"
     >
-      <span className="relative block">
-        <ItemVisual
-          item={item}
-          className="aspect-square w-full"
-          iconClassName="size-10 text-primary"
-          emojiClassName="text-3xl sm:text-4xl"
-        />
+      <span className="relative flex w-full flex-col items-center">
         <span
           className={cn(
-            "absolute top-1.5 left-1.5 size-2.5 rounded-full ring-2 ring-card",
+            "absolute top-0.5 left-0.5 z-10 size-2.5 rounded-full",
             meta.dot,
+            glow,
           )}
           title={meta.label}
           aria-label={`Status: ${meta.label}`}
           role="img"
         />
-        <span className="absolute top-1 right-1 rounded-full border border-border bg-card/95 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-foreground tabular-nums shadow-sm">
+        <span className="absolute top-0 right-0 z-10 inline-flex items-center rounded-full border border-border bg-card/95 px-1.5 py-0.5 text-[10px] leading-none font-bold text-foreground tabular-nums shadow-sm">
           ×{item.quantity}
         </span>
-      </span>
-      <span className="line-clamp-2 min-h-[2.5em] px-0.5 text-xs leading-snug font-medium text-foreground">
-        {item.name}
+
+        <ItemVisual
+          item={item}
+          categorySlug={category?.slug}
+          categoryIcon={category?.icon}
+          className="mt-1 h-[132px] w-[132px] items-end justify-center transition-[filter] duration-200 group-hover:brightness-[1.04] sm:h-[140px] sm:w-[140px]"
+          emojiClassName="text-5xl sm:text-[3.2rem]"
+        />
+
+        <span className="pointer-events-none absolute top-[58%] left-1/2 z-20 w-max max-w-[10rem] -translate-x-1/2 translate-y-1 truncate rounded-full border border-border bg-card/95 px-2 py-0.5 text-[9px] font-medium text-muted-foreground opacity-0 shadow-md transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100 group-focus-visible:translate-y-0 group-focus-visible:opacity-100">
+          {microHint}
+        </span>
+
+        <span
+          className="inv-contact-shadow mt-0.5 block h-2.5 shrink-0"
+          aria-hidden="true"
+        />
+
+        <span className="mt-0.5 line-clamp-2 max-w-full rounded-md border border-border bg-card/95 px-1.5 py-0.5 text-[10.5px] leading-tight font-semibold text-heading shadow-[0_2px_3px_rgba(22,46,38,0.16)] dark:shadow-[0_2px_4px_rgba(0,0,0,0.45)]">
+          {item.name}
+        </span>
       </span>
     </button>
+  );
+}
+
+function EmptySlot() {
+  return (
+    <div
+      aria-hidden="true"
+      className="flex h-full min-h-[150px] items-stretch justify-center px-1 pt-1.5 pb-1"
+    >
+      <div className="inv-empty-slot flex h-full min-h-[150px] w-full items-end justify-center pb-2">
+        <span className="inv-empty-silhouette" />
+      </div>
+    </div>
   );
 }
 
@@ -473,6 +550,12 @@ export function InventoryShelfClient({
       setActiveId(sortedCategories[0].id);
     }
   }, [sortedCategories, activeId]);
+
+  const roomById = useMemo(() => {
+    const map = new Map<string, Room>();
+    for (const room of rooms) map.set(room.id, room);
+    return map;
+  }, [rooms]);
 
   const categoryById = useMemo(() => {
     const map = new Map<string, InventoryCategory>();
@@ -1005,17 +1088,66 @@ export function InventoryShelfClient({
   }
 
   return (
-    <div className="mx-auto max-w-5xl">
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
-        <div>
-          <h1 className="font-serif-display text-3xl">Shelf Inventory</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+    <div className="mx-auto max-w-[1280px]">
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border pb-2.5">
+        <div className="min-w-0 flex-1 basis-52">
+          <h1 className="font-serif-display text-2xl leading-tight sm:text-[1.65rem]">
+            Shelf Inventory
+          </h1>
+          <p className="truncate text-xs text-muted-foreground">
             Tools, supplies, and shared gear across the Commons — grouped by
             shelf, ready to borrow.
           </p>
         </div>
+
+        <div className="relative w-full sm:w-60 lg:w-64">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search items, shelves, categories…"
+            aria-label="Search inventory"
+            className="h-9 rounded-full bg-card pr-9 pl-9 text-sm shadow-sm"
+          />
+          {search ? (
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              aria-label="Clear search"
+              title="Clear search"
+              className="absolute top-1/2 right-2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+          {STATUS_ORDER.map((status) => (
+            <span key={status} className="inline-flex items-center gap-1.5">
+              <span
+                className={cn("size-2 rounded-full", STATUS_META[status].dot)}
+                aria-hidden="true"
+              />
+              {STATUS_META[status].label}
+            </span>
+          ))}
+          <span className="hidden items-center gap-1 xl:inline-flex">
+            <kbd className="rounded border border-border bg-card px-1.5 py-0.5 text-[10px] leading-none">
+              ←
+            </kbd>
+            <kbd className="rounded border border-border bg-card px-1.5 py-0.5 text-[10px] leading-none">
+              →
+            </kbd>
+          </span>
+        </div>
+
         {canManage ? (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button
               type="button"
               size="sm"
@@ -1038,64 +1170,14 @@ export function InventoryShelfClient({
         ) : null}
       </header>
 
-      {/* Top bar: live search + status legend */}
-      <div className="mt-5 space-y-3">
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <Input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search items, shelves, and categories…"
-            aria-label="Search inventory"
-            className="h-10 rounded-xl bg-card pr-10 pl-10 text-sm shadow-sm"
-          />
-          {search ? (
-            <button
-              type="button"
-              onClick={() => setSearch("")}
-              aria-label="Clear search"
-              title="Clear search"
-              className="absolute top-1/2 right-2.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              <X className="size-3.5" aria-hidden="true" />
-            </button>
-          ) : null}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          {STATUS_ORDER.map((status) => (
-            <span key={status} className="inline-flex items-center gap-1.5">
-              <span
-                className={cn("size-2 rounded-full", STATUS_META[status].dot)}
-                aria-hidden="true"
-              />
-              {STATUS_META[status].label}
-            </span>
-          ))}
-          <span className="ml-auto hidden items-center gap-1 sm:inline-flex">
-            <kbd className="rounded border border-border bg-card px-1.5 py-0.5 text-[10px] leading-none">
-              ←
-            </kbd>
-            <kbd className="rounded border border-border bg-card px-1.5 py-0.5 text-[10px] leading-none">
-              →
-            </kbd>
-            <span className="ml-1">browse categories</span>
-          </span>
-        </div>
-      </div>
-
       {/* Horizontal category navigation */}
       {categories.length > 0 ? (
-        <div className="mt-4 flex items-center gap-1.5">
+        <div className="mt-2.5 mb-3 flex items-center gap-1.5">
           <Button
             type="button"
             variant="outline"
             size="icon"
-            className="size-8 shrink-0 rounded-full"
+            className="size-7 shrink-0 rounded-full"
             onClick={goPrev}
             disabled={safeIndex <= 0 || categories.length < 2}
             aria-label="Previous category"
@@ -1122,15 +1204,15 @@ export function InventoryShelfClient({
                   aria-selected={active}
                   onClick={() => goToIndex(index)}
                   className={cn(
-                    "flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                    "flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-[13px] transition-all duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                     active
-                      ? "border-primary/40 bg-primary font-medium text-primary-foreground shadow-sm"
-                      : "border-border bg-card text-foreground hover:border-primary/30 hover:bg-secondary",
+                      ? "scale-[1.04] border-primary/50 bg-primary font-semibold text-primary-foreground shadow-md ring-2 ring-primary/20"
+                      : "border-border bg-card text-foreground hover:-translate-y-px hover:border-primary/30 hover:bg-secondary",
                   )}
                 >
                   <InventoryIcon
                     icon={category.icon || "box"}
-                    className="size-4"
+                    className="size-3.5"
                     strokeWidth={1.8}
                   />
                   <span className="max-w-[10rem] truncate">{category.name}</span>
@@ -1153,7 +1235,7 @@ export function InventoryShelfClient({
             type="button"
             variant="outline"
             size="icon"
-            className="size-8 shrink-0 rounded-full"
+            className="size-7 shrink-0 rounded-full"
             onClick={goNext}
             disabled={safeIndex >= categories.length - 1 || categories.length < 2}
             aria-label="Next category"
@@ -1165,7 +1247,7 @@ export function InventoryShelfClient({
       ) : null}
 
       {/* Main content */}
-      <div className="mt-5">
+      <div>
         <AnimatePresence mode="wait" custom={direction} initial={false}>
           {isSearching ? (
             <motion.div
@@ -1176,7 +1258,7 @@ export function InventoryShelfClient({
               animate="center"
               exit="exit"
               transition={slideTransition}
-              className="space-y-6"
+              className="space-y-5"
             >
               {matchingCategories.length > 0 ? (
                 <section>
@@ -1230,18 +1312,19 @@ export function InventoryShelfClient({
                           key={item.id}
                           type="button"
                           onClick={() => setSelectedId(item.id)}
-                          className="group flex items-center gap-3 rounded-xl border border-border bg-card p-3 text-left transition-all duration-150 outline-none hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md focus-visible:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                          className="group flex items-center gap-3 rounded-xl border border-border bg-card p-2.5 text-left transition-all duration-150 outline-none hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md focus-visible:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                         >
-                          <span className="relative block">
+                          <span className="relative block shrink-0">
                             <ItemVisual
                               item={item}
+                              categorySlug={category?.slug}
+                              categoryIcon={category?.icon}
                               className="size-12"
-                              iconClassName="size-6 text-primary"
                               emojiClassName="text-2xl"
                             />
                             <span
                               className={cn(
-                                "absolute top-1 left-1 size-2 rounded-full ring-1 ring-card",
+                                "absolute top-1 left-1 size-2 rounded-full ring-2 ring-card",
                                 meta.dot,
                               )}
                               title={meta.label}
@@ -1327,35 +1410,29 @@ export function InventoryShelfClient({
                 if (swipe < -80) goNext();
                 else if (swipe > 80) goPrev();
               }}
-              className="space-y-6"
+              className="space-y-2.5"
             >
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
-                <div className="flex min-w-0 items-start gap-3">
-                  <span
-                    className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-card text-primary shadow-sm"
-                    aria-hidden="true"
-                  >
+              <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="inv-category-plaque shrink-0">
                     <InventoryIcon
                       icon={activeCategory.icon || "box"}
-                      className="size-6"
+                      className="size-4"
+                      strokeWidth={1.9}
                     />
+                    <span className="font-serif-display text-base leading-none font-semibold sm:text-[1.05rem]">
+                      {activeCategory.name}
+                    </span>
                   </span>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-serif-display text-2xl leading-tight">
-                        {activeCategory.name}
-                      </h2>
-                      <span className="rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
-                        {activeCategoryItems.length}{" "}
-                        {activeCategoryItems.length === 1 ? "item" : "items"}
-                      </span>
-                    </div>
-                    {activeCategory.description ? (
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {activeCategory.description}
-                      </p>
-                    ) : null}
-                  </div>
+                  <span className="shrink-0 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+                    {activeCategoryItems.length}{" "}
+                    {activeCategoryItems.length === 1 ? "item" : "items"}
+                  </span>
+                  {activeCategory.description ? (
+                    <p className="hidden min-w-0 flex-1 truncate text-xs text-muted-foreground lg:block">
+                      {activeCategory.description}
+                    </p>
+                  ) : null}
                 </div>
                 {canManage ? (
                   <div className="flex items-center gap-1">
@@ -1372,7 +1449,7 @@ export function InventoryShelfClient({
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="size-8"
+                      className="size-7"
                       onClick={() => openEditCategory(activeCategory)}
                       aria-label={`Edit ${activeCategory.name}`}
                       title="Edit category"
@@ -1383,7 +1460,7 @@ export function InventoryShelfClient({
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="size-8 hover:bg-destructive/10 hover:text-destructive"
+                      className="size-7 hover:bg-destructive/10 hover:text-destructive"
                       onClick={() => setDeletingCategory(activeCategory)}
                       aria-label={`Delete ${activeCategory.name}`}
                       title="Delete category"
@@ -1416,50 +1493,66 @@ export function InventoryShelfClient({
                   ) : null}
                 </div>
               ) : (
-                <div className="space-y-7">
-                  {shelves.map((shelf) => (
-                    <section key={shelf.label} aria-label={shelf.label}>
-                      <div className="mb-2 flex items-center justify-between gap-2 px-1">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span
-                            className="inline-block h-4 w-1 shrink-0 rounded-full"
-                            style={{
-                              backgroundColor:
-                                activeCategory.color || "var(--sage)",
-                            }}
-                            aria-hidden="true"
-                          />
-                          <h3 className="truncate font-serif-display text-base sm:text-lg">
-                            {shelf.label}
-                          </h3>
-                        </div>
-                        <span className="shrink-0 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
-                          {shelf.items.length}{" "}
-                          {shelf.items.length === 1 ? "item" : "items"}
-                        </span>
-                      </div>
+                <div className="inv-cabinet">
+                  <div className="inv-cabinet-back">
+                    <div className="space-y-3 pb-1.5">
+                      {shelves.map((shelf) => {
+                        const showEmptySlot = shelf.items.length < 5;
+                        const cellCount =
+                          shelf.items.length + (showEmptySlot ? 1 : 0);
+                        const gridStyle = {
+                          "--inv-cols-base": String(Math.min(cellCount, 2)),
+                          "--inv-cols-sm": String(Math.min(cellCount, 3)),
+                          "--inv-cols-lg": String(Math.min(cellCount, 5)),
+                        } as CSSProperties;
+                        return (
+                          <section key={shelf.label} aria-label={shelf.label}>
+                            <div className="mb-1.5 flex items-center justify-between gap-2">
+                              <h3 className="inv-nameplate max-w-[72%]">
+                                <span className="truncate">{shelf.label}</span>
+                              </h3>
+                              <span className="shrink-0 rounded-full border border-[#7a4d28]/25 bg-[#fffaf0]/75 px-2 py-0.5 text-[10px] font-semibold text-[#5d4a35] tabular-nums dark:border-[#fff8df]/10 dark:bg-[#0f1f19]/60 dark:text-[#c8bea4]">
+                                {shelf.items.length}{" "}
+                                {shelf.items.length === 1 ? "item" : "items"}
+                              </span>
+                            </div>
 
-                      <div
-                        className="rounded-t-2xl border border-b-0 border-border p-3 sm:p-4"
-                        style={shelfRecessStyle}
-                      >
-                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-                          {shelf.items.map((item) => (
-                            <InventorySlot
-                              key={item.id}
-                              item={item}
-                              onOpen={(target) => setSelectedId(target.id)}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                      <div
-                        className="-mx-1 h-3.5 rounded-b-xl border border-border sm:-mx-2"
-                        style={shelfPlankStyle}
-                        aria-hidden="true"
-                      />
-                    </section>
-                  ))}
+                            <div
+                              className="inv-shelf-grid grid gap-x-1.5 gap-y-1 pb-1"
+                              style={gridStyle}
+                            >
+                              {shelf.items.map((item) => (
+                                <InventorySlot
+                                  key={item.id}
+                                  item={item}
+                                  category={activeCategory}
+                                  spaceName={
+                                    item.roomId
+                                      ? roomById.get(item.roomId)?.name ?? null
+                                      : null
+                                  }
+                                  onOpen={(target) => setSelectedId(target.id)}
+                                />
+                              ))}
+                              {showEmptySlot ? <EmptySlot /> : null}
+                            </div>
+
+                            <div className="inv-plank-wrap">
+                              <span
+                                className="inv-bracket inv-bracket-left"
+                                aria-hidden="true"
+                              />
+                              <span
+                                className="inv-bracket inv-bracket-right"
+                                aria-hidden="true"
+                              />
+                              <div className="inv-plank" aria-hidden="true" />
+                            </div>
+                          </section>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               )}
             </motion.div>
@@ -1476,95 +1569,130 @@ export function InventoryShelfClient({
       >
         <SheetContent
           side="right"
-          className="w-full gap-0 overflow-hidden bg-background p-0 sm:max-w-md"
+          className="w-full gap-0 overflow-hidden bg-background p-0 sm:max-w-lg"
         >
           {selectedItem ? (
             <>
-              <SheetHeader className="border-b border-border p-4 pr-12">
-                <div className="flex items-start gap-3">
-                  <ItemVisual
-                    item={selectedItem}
-                    className="size-20 rounded-xl"
-                    iconClassName="size-10 text-primary"
-                    emojiClassName="text-4xl"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <SheetTitle className="font-serif-display text-2xl leading-tight text-heading">
-                      {selectedItem.name}
-                    </SheetTitle>
-                    <SheetDescription asChild>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                        <span className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5">
-                          <InventoryIcon
-                            icon={selectedCategory?.icon || "box"}
-                            className="size-3.5 text-primary"
-                            strokeWidth={1.8}
-                          />
-                          {selectedCategory?.name ?? "Uncategorized"}
-                        </span>
-                        <span
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium",
-                            (
-                              STATUS_META[selectedItem.status] ??
-                              STATUS_META.available
-                            ).badge,
-                          )}
-                        >
-                          <span
-                            className={cn(
-                              "size-1.5 rounded-full",
-                              (
-                                STATUS_META[selectedItem.status] ??
-                                STATUS_META.available
-                              ).dot,
-                            )}
-                            aria-hidden="true"
-                          />
-                          {
-                            (
-                              STATUS_META[selectedItem.status] ??
-                              STATUS_META.available
-                            ).label
-                          }
-                        </span>
-                      </div>
-                    </SheetDescription>
+              <div className="relative border-b border-border">
+                <div className="inv-plinth inv-cabinet-back">
+                  <div className="flex flex-col items-center pb-2">
+                    <div className="relative">
+                      <ItemVisual
+                        item={selectedItem}
+                        categorySlug={selectedCategory?.slug}
+                        categoryIcon={selectedCategory?.icon}
+                        className="h-52 w-52 items-end justify-center sm:h-[220px] sm:w-[220px]"
+                        artworkClassName="drop-shadow-[0_10px_8px_rgba(22,46,38,0.28)]"
+                        emojiClassName="text-6xl"
+                      />
+                      <span
+                        className={cn(
+                          "absolute top-1 left-1 size-3 rounded-full",
+                          (STATUS_META[selectedItem.status] ??
+                            STATUS_META.available).dot,
+                          STATUS_GLOW[selectedItem.status] ??
+                            STATUS_GLOW.available,
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span className="absolute top-0 right-0 rounded-full border border-border bg-card/95 px-2 py-0.5 text-xs font-bold text-foreground tabular-nums shadow-sm">
+                        ×{selectedItem.quantity}
+                      </span>
+                    </div>
+                    <span
+                      className="inv-contact-shadow mt-1 block h-3 w-40"
+                      aria-hidden="true"
+                    />
                   </div>
                 </div>
+                <div className="inv-plank" aria-hidden="true" />
+              </div>
+
+              <SheetHeader className="border-b border-border px-4 py-3 pr-12">
+                <SheetTitle className="font-serif-display text-2xl leading-tight text-heading">
+                  {selectedItem.name}
+                </SheetTitle>
+                <SheetDescription asChild>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5">
+                      <InventoryIcon
+                        icon={selectedCategory?.icon || "box"}
+                        className="size-3.5 text-primary"
+                        strokeWidth={1.8}
+                      />
+                      {selectedCategory?.name ?? "Uncategorized"}
+                    </span>
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium",
+                        (
+                          STATUS_META[selectedItem.status] ??
+                          STATUS_META.available
+                        ).badge,
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "size-1.5 rounded-full",
+                          (
+                            STATUS_META[selectedItem.status] ??
+                            STATUS_META.available
+                          ).dot,
+                        )}
+                        aria-hidden="true"
+                      />
+                      {
+                        (
+                          STATUS_META[selectedItem.status] ??
+                          STATUS_META.available
+                        ).label
+                      }
+                    </span>
+                  </div>
+                </SheetDescription>
               </SheetHeader>
 
-              <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
-                <dl className="grid grid-cols-2 gap-2.5">
-                  <div className="rounded-lg border border-border bg-card p-2.5">
+              <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+                <dl className="grid grid-cols-2 gap-2">
+                  <div className="rounded-xl border border-border bg-card p-2.5 shadow-sm">
                     <dt className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
                       Shelf location
                     </dt>
-                    <dd className="mt-0.5 text-sm text-foreground">
+                    <dd className="mt-0.5 text-sm font-medium text-foreground">
                       {selectedItem.shelfLabel || "Unsorted Shelf"}
                     </dd>
                   </div>
-                  <div className="rounded-lg border border-border bg-card p-2.5">
+                  <div className="rounded-xl border border-border bg-card p-2.5 shadow-sm">
                     <dt className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
                       Space
                     </dt>
-                    <dd className="mt-0.5 text-sm text-foreground">
+                    <dd className="mt-0.5 text-sm font-medium text-foreground">
                       {selectedSpace?.name ?? "Shared / unassigned"}
                     </dd>
                   </div>
-                  <div className="rounded-lg border border-border bg-card p-2.5">
+                  <div className="rounded-xl border border-border bg-card p-2.5 shadow-sm">
                     <dt className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
                       Quantity
                     </dt>
-                    <dd className="mt-0.5 text-sm text-foreground tabular-nums">
+                    <dd className="mt-0.5 text-sm font-medium text-foreground tabular-nums">
                       ×{selectedItem.quantity}
                     </dd>
                   </div>
-                  <div className="rounded-lg border border-border bg-card p-2.5">
+                  <div className="rounded-xl border border-border bg-card p-2.5 shadow-sm">
                     <dt className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
                       Status
                     </dt>
-                    <dd className="mt-0.5 text-sm text-foreground">
+                    <dd className="mt-0.5 flex items-center gap-1.5 text-sm font-medium text-foreground">
+                      <span
+                        className={cn(
+                          "size-2 rounded-full",
+                          (
+                            STATUS_META[selectedItem.status] ??
+                            STATUS_META.available
+                          ).dot,
+                        )}
+                        aria-hidden="true"
+                      />
                       {
                         (
                           STATUS_META[selectedItem.status] ??
@@ -1575,30 +1703,30 @@ export function InventoryShelfClient({
                   </div>
                 </dl>
 
-                <DetailSection title="Description">
-                  {selectedItem.description ? (
+                <div className="flex items-start gap-2.5 rounded-xl border border-primary/20 bg-primary/5 p-3">
+                  <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border border-primary/25 bg-card text-primary">
+                    <InventoryIcon icon="package" className="size-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+                      Who can use it / Role required
+                    </p>
+                    <p className="mt-0.5 inline-flex rounded-full border border-border bg-card px-2 py-0.5 text-xs font-semibold text-foreground">
+                      {selectedItem.accessRole || "Not specified yet."}
+                    </p>
+                  </div>
+                </div>
+
+                {selectedItem.description ? (
+                  <DetailSection title="Description">
                     <p className="text-sm leading-relaxed whitespace-pre-line text-foreground">
                       {selectedItem.description}
                     </p>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">
-                      No description yet.
-                    </p>
-                  )}
-                </DetailSection>
-
-                <DetailSection title="Who can use it / Role required">
-                  <p className="text-sm leading-relaxed whitespace-pre-line text-foreground">
-                    {selectedItem.accessRole || (
-                      <span className="text-muted-foreground">
-                        Not specified yet.
-                      </span>
-                    )}
-                  </p>
-                </DetailSection>
+                  </DetailSection>
+                ) : null}
 
                 <DetailSection title="What you need / Prerequisites">
-                  <p className="text-sm leading-relaxed whitespace-pre-line text-foreground">
+                  <p className="rounded-xl border border-border bg-card p-3 text-sm leading-relaxed whitespace-pre-line text-foreground">
                     {selectedItem.prerequisites || (
                       <span className="text-muted-foreground">
                         No prerequisites listed.
@@ -1608,7 +1736,7 @@ export function InventoryShelfClient({
                 </DetailSection>
 
                 <DetailSection title="How to set up & use">
-                  <p className="text-sm leading-relaxed whitespace-pre-line text-foreground">
+                  <p className="rounded-xl border border-border bg-card p-3 text-sm leading-relaxed whitespace-pre-line text-foreground">
                     {selectedItem.setupNotes || (
                       <span className="text-muted-foreground">
                         No setup notes yet.
@@ -1674,10 +1802,14 @@ export function InventoryShelfClient({
                       })}
                     </div>
                   </div>
-                ) : null}
+                ) : (
+                  <p className="rounded-xl border border-dashed border-border bg-card/60 px-3 py-2.5 text-xs text-muted-foreground">
+                    Read-only view — sign in with Belfry to update item status.
+                  </p>
+                )}
 
                 {canManage ? (
-                  <div className="flex items-center gap-2 border-t border-border pt-4">
+                  <div className="flex items-center gap-2 border-t border-border pt-3">
                     <Button
                       type="button"
                       variant="outline"
