@@ -603,3 +603,29 @@ Status: **complete** (`npm run typecheck` exits 0; `npm test` → 12 test files,
 - API upsert check: `POST /api/wiki` and the update route (`PATCH /api/wiki/[slug]`, no `PUT` handler exists) already call `upsertWikiPageInQdrant` inside try/catch — left untouched.
 - Added `tests/related-pages.test.ts` (5 tests: ordering/dedupe/filtering, semantic top-up + query payload, timeout, rejection, skip lookup when full).
 - `npx tsc --noEmit` clean; `npm test` → 230/230 tests across 13 files. Not committed.
+
+## 2026-12-22 — Inventory Shelf, Read-Aloud TTS, Events Timeline
+
+Status: **complete** (`npx tsc --noEmit` exits 0; `npm test` → 262/262 tests passing). Not committed.
+
+### 1. 2D Visual Shelf Inventory (`/inventory`)
+
+- `src/lib/inventory.ts` + `src/lib/db.ts`: SQLite `inventory_categories` and `inventory_items` tables, seeded with 5 Valley of the Commons categories.
+- RBAC REST APIs under `src/app/api/inventory/`; `/inventory` page (`InventoryShelfClient.tsx`) renders framer-motion swipeable shelves and an item detail drawer.
+- AI chat grounded with inventory context (`src/lib/chat-grounding.ts`); `tests/inventory.test.ts` added.
+
+### 2. Article Read-Aloud TTS Player
+
+- New `src/components/ArticleReadAloud.tsx` wired into `WikiArticleClient.tsx`: chunked playback with prefetch, client-side speed control 0.75x–2.0x.
+- Server-side ffmpeg semitone pitch shift -4..+4 in `voice-engine/app.py` and `/api/voice/tts`.
+- `tests/read-aloud.test.ts` added.
+
+### 3. Events Timeline (`/timeline`)
+
+- `src/lib/timeline.ts` combines live Belfry events, wiki event posts, and Valley of the Commons milestones; `GET /api/timeline`; `/timeline` page (`EventsTimelineClient.tsx`).
+- `tests/timeline.test.ts` added.
+
+### Navigation & Verification
+
+- `SidebarNav.tsx` updated with Inventory and Timeline links.
+- `npx tsc --noEmit` → 0 errors; `npm test` → 262/262 Vitest tests passing.

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import io
+import math
 import os
 import shutil
 import subprocess
@@ -50,6 +51,8 @@ FASTEMBED_CACHE_PATH = os.environ.get("FASTEMBED_CACHE_PATH", "/models/fastembed
 
 MAX_STT_BYTES = 15 * 1024 * 1024
 MAX_TTS_CHARS = 2000
+MAX_PITCH_SEMITONES = 6.0
+PITCH_SHIFT_THRESHOLD = 0.05
 DEFAULT_TTS_ENGINE = "piper"
 EDGE_TTS_TIMEOUT_SECONDS = 2.2
 DEFAULT_EDGE_TTS_VOICE = "en-US-AvaMultilingualNeural"
@@ -110,6 +113,7 @@ _candidate_cache_lock = threading.Lock()
 
 class TtsRequest(BaseModel):
     text: str
+    pitch: float = 0.0
 
 
 class EmbedRequest(BaseModel):
@@ -520,6 +524,59 @@ async def _synthesize_edge_tts(text: str, voice: str, rate: str) -> bytes:
     return bytes(buf)
 
 
+def _shift_pitch_wav(wav_bytes: bytes, pitch: float) -> bytes:
+    """Shifts WAV pitch by ``pitch`` semitones while preserving playback tempo.
+
+    Uses ffmpeg's asetrate/aresample/atempo chain. For the supported -6..6
+    semitone range the rate factor stays within ~0.707..1.414, so a single
+    atempo filter (valid 0.5..2.0) exactly compensates the speed change. Falls
+    back to the original audio if anything fails.
+    """
+    if not wav_bytes:
+        return wav_bytes
+    try:
+        with wave.open(io.BytesIO(wav_bytes), "rb") as wav_file:
+            sample_rate = int(wav_file.getframerate())
+    except Exception:
+        return wav_bytes
+    if sample_rate <= 0:
+        return wav_bytes
+
+    clamped = max(-MAX_PITCH_SEMITONES, min(MAX_PITCH_SEMITONES, float(pitch)))
+    factor = 2.0 ** (clamped / 12.0)
+    tempo = 1.0 / factor
+    audio_filter = (
+        f"asetrate={sample_rate * factor:.2f},"
+        f"aresample={sample_rate},atempo={tempo:.6f}"
+    )
+    try:
+        shifted = subprocess.run(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "wav",
+                "-i",
+                "pipe:0",
+                "-af",
+                audio_filter,
+                "-f",
+                "wav",
+                "pipe:1",
+            ],
+            input=wav_bytes,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except Exception:
+        return wav_bytes
+    if shifted.returncode != 0 or not shifted.stdout:
+        return wav_bytes
+    return shifted.stdout
+
+
 async def _synthesize_piper(text: str) -> bytes:
     """Synthesizes with preloaded in-memory Piper, then subprocess last resort."""
     wav_bytes = await asyncio.to_thread(_synthesize_piper_in_memory, text)
@@ -552,6 +609,14 @@ async def tts(payload: TtsRequest) -> Response:
         raise HTTPException(status_code=400, detail="empty_text")
     text = text[:MAX_TTS_CHARS]
 
+    raw_pitch = payload.pitch if isinstance(payload.pitch, (int, float)) else 0.0
+    pitch = (
+        max(-MAX_PITCH_SEMITONES, min(MAX_PITCH_SEMITONES, float(raw_pitch)))
+        if math.isfinite(raw_pitch)
+        else 0.0
+    )
+    has_pitch_shift = abs(pitch) >= PITCH_SHIFT_THRESHOLD
+
     voice = os.getenv("EDGE_TTS_VOICE", DEFAULT_EDGE_TTS_VOICE)
     rate = os.getenv("EDGE_TTS_RATE", DEFAULT_EDGE_TTS_RATE)
     errors: list[str] = []
@@ -564,6 +629,10 @@ async def tts(payload: TtsRequest) -> Response:
                 errors.append(str(exc))
                 continue
             if wav_bytes:
+                if has_pitch_shift:
+                    wav_bytes = await asyncio.to_thread(
+                        _shift_pitch_wav, wav_bytes, pitch
+                    )
                 return Response(
                     content=wav_bytes,
                     media_type="audio/wav",

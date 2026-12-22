@@ -27,6 +27,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import { extractHeadings, Markdown } from "./Markdown";
+import { ArticleReadAloud } from "./ArticleReadAloud";
 import { Badge } from "./ui/badge";
 import { VideoHighlightPlayer, VoiceNotePlayer } from "./VideoHighlightPlayer";
 import { Button } from "./ui/button";
@@ -289,6 +290,10 @@ export function WikiArticleClient({
                 {page.summary}
               </p>
             ) : null}
+            <ArticleReadAloud
+              title={page.title}
+              markdownBody={page.markdownBody}
+            />
           </header>
 
           <div className="mt-6 space-y-6">

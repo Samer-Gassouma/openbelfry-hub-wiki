@@ -12,6 +12,7 @@ import {
   buildEventTimeframeAnswer,
   buildFallbackChatResponse,
   buildGroundedSystemPrompt,
+  buildInventoryChatResult,
   buildRetrievalQuery,
   findKeywordMatchedPages,
   parseAndValidateChatResponse,
@@ -24,6 +25,7 @@ import {
   type GroundedChatResult,
 } from "@/lib/chat-grounding";
 import { listWikiPages, type WikiPage } from "@/lib/db";
+import { formatInventoryForChat } from "@/lib/inventory";
 import { findRelatedPages } from "@/lib/related";
 import { canAccessRole } from "@/lib/rbac";
 import { getWebsiteKnowledgeText } from "@/lib/website-knowledge";
@@ -253,12 +255,14 @@ async function answerWithGemini(
   mode: ChatMode,
   liveEventsText: string,
   liveEventSources: LiveEventSource[],
+  inventoryText = "",
 ): Promise<GroundedChatResult> {
   const systemPrompt = buildGroundedSystemPrompt(
     getWebsiteKnowledgeText(),
     retrievedPages,
     mode,
     liveEventsText,
+    inventoryText,
   );
   const historyContents = history.map((item) => ({
     role: item.role === "assistant" ? "model" : "user",
@@ -322,12 +326,14 @@ function fallbackBody(
   accessiblePages: WikiPage[],
   liveEvents: LiveBelfryEvent[],
   transcript: string | undefined,
+  inventoryText = "",
 ): ChatResponseBody {
   const fallback = buildFallbackChatResponse(
     question,
     websiteText,
     accessiblePages,
     liveEvents,
+    inventoryText,
   );
   const sources: ChatSource[] = fallback.sources;
   return {
@@ -401,27 +407,49 @@ export async function POST(request: NextRequest) {
   const websiteText = getWebsiteKnowledgeText();
   const liveEventsText = formatLiveEventsKnowledgeText(liveEvents);
   const liveEventSources = getLiveEventSources(liveEvents);
+  const inventoryText = formatInventoryForChat();
+  const inventoryResult = buildInventoryChatResult(retrievalQuery, accessiblePages);
+
+  // Make sure the wiki post linked to a matched inventory item/category is
+  // available to cite in the LLM prompt even if semantic/keyword retrieval missed it.
+  const citablePages = [...retrievedPages];
+  if (inventoryResult) {
+    for (const source of inventoryResult.sources) {
+      if (source.kind !== "wiki" || !source.slug) continue;
+      if (citablePages.some((page) => page.slug === source.slug)) continue;
+      const page = accessiblePages.find((candidate) => candidate.slug === source.slug);
+      if (page) citablePages.push(page);
+    }
+  }
+  const resolveResult = (result: GroundedChatResult): GroundedChatResult => {
+    if (result.grounded) return result;
+    if (inventoryResult && result.answer === REFUSAL_MESSAGE) return inventoryResult;
+    return result;
+  };
 
   const groqKey = process.env.GROQ_API_KEY?.trim();
   if (groqKey) {
     try {
       const systemPrompt = buildGroundedSystemPrompt(
         websiteText,
-        retrievedPages,
+        citablePages,
         mode,
         liveEventsText,
+        inventoryText,
       );
-      const result = overrideEventTimeframeRefusal(
-        await answerWithGroq(
-          groqKey,
-          systemPrompt,
+      const result = resolveResult(
+        overrideEventTimeframeRefusal(
+          await answerWithGroq(
+            groqKey,
+            systemPrompt,
+            question,
+            history,
+            citablePages,
+            liveEventSources,
+          ),
           question,
-          history,
-          retrievedPages,
-          liveEventSources,
+          liveEvents,
         ),
-        question,
-        liveEvents,
       );
       const body: ChatResponseBody = {
         ...result,
@@ -437,24 +465,34 @@ export async function POST(request: NextRequest) {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   if (!geminiKey) {
     return NextResponse.json(
-      fallbackBody(retrievalQuery, websiteText, accessiblePages, liveEvents, transcript),
+      fallbackBody(
+        retrievalQuery,
+        websiteText,
+        accessiblePages,
+        liveEvents,
+        transcript,
+        inventoryText,
+      ),
       { status: 200, headers: NO_STORE },
     );
   }
 
   try {
-    const result = overrideEventTimeframeRefusal(
-      await answerWithGemini(
-        geminiKey,
+    const result = resolveResult(
+      overrideEventTimeframeRefusal(
+        await answerWithGemini(
+          geminiKey,
+          question,
+          history,
+          citablePages,
+          mode,
+          liveEventsText,
+          liveEventSources,
+          inventoryText,
+        ),
         question,
-        history,
-        retrievedPages,
-        mode,
-        liveEventsText,
-        liveEventSources,
+        liveEvents,
       ),
-      question,
-      liveEvents,
     );
     const body: ChatResponseBody = {
       ...result,
@@ -464,7 +502,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(body, { status: 200, headers: NO_STORE });
   } catch {
     return NextResponse.json(
-      fallbackBody(retrievalQuery, websiteText, accessiblePages, liveEvents, transcript),
+      fallbackBody(
+        retrievalQuery,
+        websiteText,
+        accessiblePages,
+        liveEvents,
+        transcript,
+        inventoryText,
+      ),
       { status: 200, headers: NO_STORE },
     );
   }

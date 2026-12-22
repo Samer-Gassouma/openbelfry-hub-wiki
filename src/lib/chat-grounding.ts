@@ -3,6 +3,7 @@ import {
   type LiveBelfryEvent,
 } from "./belfry-events";
 import type { WikiPage } from "./db";
+import { findInventoryAnswer } from "./inventory";
 import { WEBSITE_SOURCE } from "./website-knowledge";
 
 export const REFUSAL_MESSAGE =
@@ -141,9 +142,23 @@ export function buildGroundedSystemPrompt(
   wikiPages: WikiPage[],
   mode: ChatMode = "text",
   liveEventsText = "",
+  inventoryText = "",
 ): string {
   const liveEventsContext = liveEventsText.trim();
   const hasLiveEvents = liveEventsContext.length > 0;
+  const inventoryContext = inventoryText.trim();
+  const hasInventory = inventoryContext.length > 0;
+  const inventoryRules = hasInventory
+    ? `- You may answer questions about shared hub inventory (items, categories, shelf locations, quantities, statuses, and access rules) strictly from the INVENTORY CATALOG section below. Always quote the exact shelf labels and access rules shown there.
+- When you use inventory details, cite the linked wiki post slug listed for that item or category in citedSlugs if it is in the available wiki post slugs list. Never invent or guess a slug.
+`
+    : "";
+  const inventorySection = hasInventory
+    ? `
+
+=== INVENTORY CATALOG (shared hub gear, shelves, and access rules) ===
+${inventoryContext}`
+    : "";
   const liveEventRules = hasLiveEvents
     ? `- You may answer questions about upcoming or live events strictly from the LIVE EVENTS FROM BELFRY feed below. Never use outside knowledge for events.
 - Cite each live event you use by its exact event URL from the LIVE EVENTS FROM BELFRY feed in citedUrls. Never invent or guess an event URL, and only cite URLs listed in that feed.
@@ -180,15 +195,20 @@ VOICE MODE INSTRUCTIONS:
 `
       : "";
 
+  const groundedSources = hasLiveEvents || hasInventory
+    ? `the OFFICIAL WEBSITE FACTS${hasLiveEvents ? ", the LIVE EVENTS FROM BELFRY feed" : ""}${hasInventory ? ", the INVENTORY CATALOG" : ""}, and the WIKI POSTS`
+    : "the OFFICIAL WEBSITE FACTS and the WIKI POSTS";
+  const coveredSources = `the provided website facts${hasLiveEvents ? ", live events feed," : ""}${hasInventory ? " inventory catalog," : ""} or wiki posts`;
+
   return `You are the grounded guide for the Valley of the Commons Wiki. You answer questions in clear, natural English.
 
 STRICT GROUNDING RULES:
-- Answer strictly and exclusively from the OFFICIAL WEBSITE FACTS${hasLiveEvents ? ", the LIVE EVENTS FROM BELFRY feed," : ""} and the WIKI POSTS provided below.
+- Answer strictly and exclusively from ${groundedSources} provided below.
 - Never use outside knowledge. Never invent addresses, prices, schedules, names, rules, links, or facts.
-- If ANY part of the user's question is not covered by the provided website facts${hasLiveEvents ? ", live events feed," : ""} or wiki posts — including general trivia, external news, sports, prices/addresses/schedules not stated in the sources, or unrelated coding/advice — you MUST refuse.
+- If ANY part of the user's question is not covered by ${coveredSources} — including general trivia, external news, sports, prices/addresses/schedules not stated in the sources, or unrelated coding/advice — you MUST refuse.
 - You may cite a wiki post only by its exact slug from the list of available wiki post slugs below. Never invent or guess a slug, and never cite a wiki post that was not provided.
 - Set citedWebsite to true only when the answer draws on the OFFICIAL WEBSITE FACTS. Set citedSlugs to the exact slugs of the wiki posts the answer draws on.
-${liveEventRules}- When you refuse, respond with grounded: false, citedSlugs: [], citedWebsite: false, citedUrls: [], and answer exactly equal to:
+${liveEventRules}${inventoryRules}- When you refuse, respond with grounded: false, citedSlugs: [], citedWebsite: false, citedUrls: [], and answer exactly equal to:
 "${REFUSAL_MESSAGE}"
 ${answerGuidance}
 ${voiceInstructions}
@@ -202,7 +222,7 @@ Respond with ONLY a strict JSON object (no markdown code fences, no commentary) 
 }
 
 === OFFICIAL WEBSITE FACTS (${WEBSITE_SOURCE.url}) ===
-${websiteText.trim() || "(No website facts are available.)"}${liveEventsSection}
+${websiteText.trim() || "(No website facts are available.)"}${liveEventsSection}${inventorySection}
 
 === WIKI POSTS (${wikiPages.length} provided) ===
 ${wikiContext}
@@ -706,19 +726,54 @@ export function buildEventTimeframeAnswer(
 }
 
 /**
+ * Deterministic grounded answer for inventory questions (shelf locations,
+ * quantities, statuses, access rules). Returns null when the question does not
+ * match any inventory item, category, or the catalog overview.
+ */
+export function buildInventoryChatResult(
+  question: string,
+  accessiblePages: WikiPage[],
+): GroundedChatResult | null {
+  const match = findInventoryAnswer(question);
+  if (!match) return null;
+  const pageBySlug = new Map(accessiblePages.map((page) => [page.slug, page]));
+  const sources: ChatSource[] = [];
+  const seen = new Set<string>();
+  for (const slug of match.linkedPostSlugs) {
+    if (seen.has(slug)) continue;
+    const page = pageBySlug.get(slug);
+    if (!page) continue;
+    seen.add(slug);
+    sources.push({
+      title: page.title,
+      url: `/wiki/${page.slug}`,
+      slug: page.slug,
+      kind: "wiki",
+    });
+  }
+  return { answer: match.answer, grounded: true, sources };
+}
+
+/**
  * Honest keyword-overlap fallback used when GEMINI_API_KEY is missing or the
  * Gemini request fails. Returns a short grounded summary when there is clear
- * overlap with the accessible wiki pages, website facts, or live events, and
- * refuses otherwise.
+ * overlap with the accessible wiki pages, website facts, live events, or the
+ * inventory catalog, and refuses otherwise.
  */
 export function buildFallbackChatResponse(
   question: string,
   websiteText: string,
   accessiblePages: WikiPage[],
   liveEvents: LiveBelfryEvent[] = [],
+  inventoryText = "",
 ): GroundedChatResult {
   const eventTimeframeAnswer = buildEventTimeframeAnswer(question, liveEvents);
   if (eventTimeframeAnswer) return eventTimeframeAnswer;
+
+  if (inventoryText.trim()) {
+    const inventoryResult = buildInventoryChatResult(question, accessiblePages);
+    if (inventoryResult) return inventoryResult;
+  }
 
   const questionTokens = tokenize(question);
 

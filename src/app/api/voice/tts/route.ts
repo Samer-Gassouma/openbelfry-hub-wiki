@@ -7,12 +7,25 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const VOICE_ENGINE_TIMEOUT_MS = 25_000;
+const MIN_PITCH_SEMITONES = -6;
+const MAX_PITCH_SEMITONES = 6;
+
+function normalizePitch(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  const clamped = Math.min(
+    MAX_PITCH_SEMITONES,
+    Math.max(MIN_PITCH_SEMITONES, value),
+  );
+  const rounded = Math.round(clamped * 10) / 10;
+  return rounded === 0 ? 0 : rounded;
+}
 
 /**
- * POST /api/voice/tts — accepts JSON `{ text }`, cleans markdown for speech,
- * and proxies synthesis to the voice engine (local preloaded Piper WAV primary;
- * Edge-TTS MP3 only as an env opt-in fallback), passing through Content-Type
- * and X-TTS-Provider. Clients split replies into short chunks for streaming.
+ * POST /api/voice/tts — accepts JSON `{ text, pitch? }`, cleans markdown for
+ * speech, and proxies synthesis to the voice engine (local preloaded Piper WAV
+ * primary; Edge-TTS MP3 only as an env opt-in fallback), passing through
+ * Content-Type and X-TTS-Provider. Optional `pitch` is in semitones (-6..6).
+ * Clients split replies into short chunks for streaming.
  */
 export async function POST(request: NextRequest) {
   const body = await readJsonObject(request);
@@ -28,6 +41,8 @@ export async function POST(request: NextRequest) {
     return errorJson(400, "empty_text", "Nothing speakable remains after cleaning the text.");
   }
 
+  const pitch = normalizePitch(body.pitch);
+
   try {
     // Abort upstream synthesis as soon as the client interrupts playback.
     const signal = AbortSignal.any([
@@ -37,7 +52,7 @@ export async function POST(request: NextRequest) {
     const response = await fetch(`${getVoiceEngineUrl()}/tts`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: cleaned }),
+      body: JSON.stringify(pitch !== 0 ? { text: cleaned, pitch } : { text: cleaned }),
       cache: "no-store",
       signal,
     });

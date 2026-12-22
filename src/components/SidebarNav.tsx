@@ -4,7 +4,15 @@ import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, DoorOpen, Home, MessagesSquare, Tags } from "lucide-react";
+import {
+  CalendarRange,
+  ChevronRight,
+  DoorOpen,
+  Home,
+  MessagesSquare,
+  Package,
+  Tags,
+} from "lucide-react";
 
 import type { Room, WikiPage } from "@/lib/db";
 import { groupPagesByCategory } from "@/lib/hub-constants";
@@ -137,6 +145,10 @@ export function SidebarNav({
   }
 
   const roomsActive = pathname === "/rooms" || pathname.startsWith("/rooms/");
+  const inventoryActive =
+    pathname === "/inventory" || pathname.startsWith("/inventory/");
+  const timelineActive =
+    pathname === "/timeline" || pathname.startsWith("/timeline/");
 
   return (
     <nav aria-label="Wiki navigation" className="flex h-full min-w-0 flex-col">
@@ -168,6 +180,30 @@ export function SidebarNav({
               </span>
               <span className={cn(countPill, "tabular-nums")}>
                 {rooms.length}
+              </span>
+            </Link>
+            <Link
+              href="/inventory"
+              onClick={onNavigate}
+              className={cn(linkBase, inventoryActive ? "font-medium text-primary" : linkIdle)}
+              aria-current={inventoryActive ? "page" : undefined}
+            >
+              {inventoryActive ? activePill() : null}
+              <span className="relative z-10 flex min-w-0 flex-1 items-center gap-2 truncate">
+                <Package className="size-4 shrink-0" />
+                <span className="truncate">Inventory</span>
+              </span>
+            </Link>
+            <Link
+              href="/timeline"
+              onClick={onNavigate}
+              className={cn(linkBase, timelineActive ? "font-medium text-primary" : linkIdle)}
+              aria-current={timelineActive ? "page" : undefined}
+            >
+              {timelineActive ? activePill() : null}
+              <span className="relative z-10 flex min-w-0 flex-1 items-center gap-2 truncate">
+                <CalendarRange className="size-4 shrink-0" />
+                <span className="truncate">Timeline</span>
               </span>
             </Link>
           </div>
