@@ -1,0 +1,339 @@
+import { createHash } from "node:crypto";
+
+import { listWikiPages, type WikiPage } from "./db";
+
+export const EMBEDDING_DIMENSION = 768;
+export const WIKI_COLLECTION = "wiki_entries";
+export const ANCHOR_COLLECTION = "hub_anchors";
+
+const DEFAULT_QDRANT_URL = "http://127.0.0.1:6333";
+const DEFAULT_TIMEOUT_MS = 4_000;
+
+export interface QdrantPointPayload {
+  page_id: string;
+  slug: string;
+  title: string;
+  summary: string;
+  category: string;
+  status: string;
+  room_id: string | null;
+  location_mode: string;
+  required_role: string;
+  updated_at: string;
+  [key: string]: unknown;
+}
+
+export interface SearchResult {
+  id: string;
+  score: number;
+  payload: QdrantPointPayload;
+}
+
+export interface QdrantHealth {
+  ok: boolean;
+  url: string;
+  collections: string[] | null;
+  error?: string;
+}
+
+export function getQdrantUrl(): string {
+  const configured = process.env.QDRANT_URL?.trim() || DEFAULT_QDRANT_URL;
+  return configured.replace(/\/+$/, "");
+}
+
+async function qdrantFetch(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<Response> {
+  const url = `${getQdrantUrl()}${path}`;
+  return fetch(url, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init.headers ?? {}),
+    },
+    cache: "no-store",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+}
+
+/** Deterministic UUID (SHA-256 formatted as a UUID v5-like string) from an arbitrary id. */
+export function deterministicUuid(value: string): string {
+  const hash = createHash("sha256").update(value).digest("hex");
+  const variant = ((parseInt(hash[16], 16) & 0x3) | 0x8).toString(16);
+  return [
+    hash.slice(0, 8),
+    hash.slice(8, 12),
+    `5${hash.slice(13, 16)}`,
+    `${variant}${hash.slice(17, 20)}`,
+    hash.slice(20, 32),
+  ].join("-");
+}
+
+/** Builds a deterministic 768-dim vector from word tokens and character 3-grams. */
+export function localEmbedding(text: string): number[] {
+  const vector = new Array<number>(EMBEDDING_DIMENSION).fill(0);
+  const normalized = text.toLowerCase();
+  const tokens = normalized.match(/[a-z0-9]+/g) ?? [];
+
+  const addFeature = (feature: string, weight: number): void => {
+    const digest = createHash("sha256").update(feature).digest();
+    const bucket = digest.readUInt32BE(0) % EMBEDDING_DIMENSION;
+    const sign = digest[4] % 2 === 0 ? 1 : -1;
+    vector[bucket] += sign * weight;
+  };
+
+  for (const token of tokens) {
+    addFeature(`w:${token}`, 1);
+    if (token.length >= 3) {
+      const padded = `^${token}$`;
+      for (let i = 0; i + 3 <= padded.length; i += 1) {
+        addFeature(`g:${padded.slice(i, i + 3)}`, 0.35);
+      }
+    }
+  }
+
+  if (tokens.length === 0) {
+    addFeature(`raw:${normalized.trim()}`, 1);
+  }
+
+  let normSq = 0;
+  for (const value of vector) normSq += value * value;
+  const norm = Math.sqrt(normSq);
+  if (norm === 0) return vector;
+  return vector.map((value) => value / norm);
+}
+
+async function geminiEmbedding(text: string, apiKey: string): Promise<number[] | null> {
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "models/text-embedding-004",
+          content: { parts: [{ text }] },
+        }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(12_000),
+      },
+    );
+    if (!response.ok) return null;
+    const payload = (await response.json()) as {
+      embedding?: { values?: unknown };
+    };
+    const values = payload.embedding?.values;
+    if (
+      !Array.isArray(values) ||
+      values.length !== EMBEDDING_DIMENSION ||
+      !values.every((value) => typeof value === "number" && Number.isFinite(value))
+    ) {
+      return null;
+    }
+    return values as number[];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Embeds text into a 768-dim vector. Uses Gemini text-embedding-004 when
+ * GEMINI_API_KEY is set, falling back to a deterministic local hash embedding.
+ */
+export async function embedText(text: string): Promise<number[]> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (apiKey) {
+    const remote = await geminiEmbedding(text, apiKey);
+    if (remote) return remote;
+  }
+  return localEmbedding(text);
+}
+
+function pageToEmbeddingText(page: WikiPage): string {
+  const rules = page.rules.length > 0 ? page.rules.join("\n") : "";
+  const highlights = page.highlights
+    .map((highlight) => `${highlight.label} ${highlight.note ?? ""}`.trim())
+    .join("\n");
+  return [
+    page.title,
+    page.summary,
+    page.category,
+    page.stewardContact,
+    page.markdownBody,
+    rules,
+    highlights,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function pageToPayload(page: WikiPage): QdrantPointPayload {
+  return {
+    page_id: page.id,
+    slug: page.slug,
+    title: page.title,
+    summary: page.summary,
+    category: page.category,
+    status: page.status,
+    room_id: page.roomId,
+    location_mode: page.locationMode,
+    required_role: page.requiredRole,
+    updated_at: page.updatedAt,
+  };
+}
+
+/** Ensures the wiki_entries and hub_anchors collections exist with cosine 768-dim vectors. */
+export async function ensureQdrantCollections(): Promise<void> {
+  for (const collection of [WIKI_COLLECTION, ANCHOR_COLLECTION]) {
+    const check = await qdrantFetch(`/collections/${collection}`, { method: "GET" });
+    if (check.ok) continue;
+    if (check.status !== 404) {
+      throw new Error(`Qdrant collection check failed for ${collection}: HTTP ${check.status}`);
+    }
+    const created = await qdrantFetch(`/collections/${collection}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        vectors: { size: EMBEDDING_DIMENSION, distance: "Cosine" },
+      }),
+    });
+    if (!created.ok) {
+      const body = await created.text().catch(() => "");
+      throw new Error(
+        `Failed to create Qdrant collection ${collection}: HTTP ${created.status} ${body}`,
+      );
+    }
+  }
+}
+
+/** Upserts a single wiki page into the wiki_entries collection. */
+export async function upsertWikiPageInQdrant(page: WikiPage): Promise<void> {
+  await ensureQdrantCollections();
+  const vector = await embedText(pageToEmbeddingText(page));
+  const response = await qdrantFetch(`/collections/${WIKI_COLLECTION}/points?wait=true`, {
+    method: "PUT",
+    body: JSON.stringify({
+      points: [
+        {
+          id: deterministicUuid(page.id),
+          vector,
+          payload: pageToPayload(page),
+        },
+      ],
+    }),
+  });
+  if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    throw new Error(`Qdrant upsert failed: HTTP ${response.status} ${body}`);
+  }
+}
+
+/** Syncs every wiki page from SQLite into Qdrant. Returns the number synced. */
+export async function syncAllPagesToQdrant(): Promise<number> {
+  await ensureQdrantCollections();
+  const pages = listWikiPages();
+  if (pages.length === 0) return 0;
+
+  const points = await Promise.all(
+    pages.map(async (page) => ({
+      id: deterministicUuid(page.id),
+      vector: await embedText(pageToEmbeddingText(page)),
+      payload: pageToPayload(page),
+    })),
+  );
+
+  const response = await qdrantFetch(`/collections/${WIKI_COLLECTION}/points?wait=true`, {
+    method: "PUT",
+    body: JSON.stringify({ points }),
+  });
+  if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    throw new Error(`Qdrant sync failed: HTTP ${response.status} ${body}`);
+  }
+  return points.length;
+}
+
+/** Returns the number of points currently stored in wiki_entries. */
+export async function countWikiEntries(): Promise<number> {
+  const response = await qdrantFetch(`/collections/${WIKI_COLLECTION}/points/count`, {
+    method: "POST",
+    body: JSON.stringify({ exact: false }),
+  });
+  if (!response.ok) {
+    throw new Error(`Qdrant count failed: HTTP ${response.status}`);
+  }
+  const payload = (await response.json()) as { result?: { count?: unknown } };
+  return typeof payload.result?.count === "number" ? payload.result.count : 0;
+}
+
+export interface SearchWikiEntriesOptions {
+  category?: string;
+  roomId?: string;
+  limit?: number;
+}
+
+/** Semantic search over wiki_entries. Throws when Qdrant is unreachable or errors. */
+export async function searchWikiEntries(
+  query: string,
+  options: SearchWikiEntriesOptions = {},
+): Promise<SearchResult[]> {
+  const vector = await embedText(query);
+  const must: Array<Record<string, unknown>> = [
+    { key: "status", match: { value: "published" } },
+  ];
+  if (options.category) {
+    must.push({ key: "category", match: { value: options.category } });
+  }
+  if (options.roomId) {
+    must.push({ key: "room_id", match: { value: options.roomId } });
+  }
+
+  const response = await qdrantFetch(`/collections/${WIKI_COLLECTION}/points/search`, {
+    method: "POST",
+    body: JSON.stringify({
+      vector,
+      limit: options.limit ?? 10,
+      with_payload: true,
+      filter: { must },
+    }),
+  });
+  if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    throw new Error(`Qdrant search failed: HTTP ${response.status} ${body}`);
+  }
+
+  const payload = (await response.json()) as {
+    result?: Array<{ id: string | number; score: number; payload?: unknown }>;
+  };
+  return (payload.result ?? []).map((item) => ({
+    id: String(item.id),
+    score: typeof item.score === "number" ? item.score : 0,
+    payload: (item.payload ?? {}) as QdrantPointPayload,
+  }));
+}
+
+/** Checks whether the Qdrant server is reachable and lists its collections. */
+export async function checkQdrantHealth(): Promise<QdrantHealth> {
+  const url = getQdrantUrl();
+  try {
+    const response = await qdrantFetch("/collections", { method: "GET" }, 2_500);
+    if (!response.ok) {
+      return { ok: false, url, collections: null, error: `HTTP ${response.status}` };
+    }
+    const payload = (await response.json()) as {
+      result?: { collections?: Array<{ name?: string }> };
+    };
+    const collections = (payload.result?.collections ?? [])
+      .map((collection) => collection.name)
+      .filter((name): name is string => typeof name === "string");
+    return { ok: true, url, collections };
+  } catch (error) {
+    return {
+      ok: false,
+      url,
+      collections: null,
+      error: error instanceof Error ? error.message : "unreachable",
+    };
+  }
+}

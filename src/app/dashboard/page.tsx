@@ -1,0 +1,26 @@
+import type { Metadata } from "next";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+
+import { DashboardClient } from "@/components/DashboardClient";
+import { getActiveSession } from "@/lib/active-session";
+import { SESSION_COOKIE_NAME } from "@/lib/session";
+
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Dashboard",
+  description: "Your Belfry identity, passes, signer status, and one-click data export.",
+};
+
+export default async function DashboardPage() {
+  const cookieStore = await cookies();
+  const hasSessionCookie = Boolean(cookieStore.get(SESSION_COOKIE_NAME)?.value);
+  const session = getActiveSession(cookieStore);
+
+  if (!session) {
+    redirect(hasSessionCookie ? "/?error=session_expired" : "/?error=login_required");
+  }
+
+  return <DashboardClient session={session} />;
+}

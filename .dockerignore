@@ -1,0 +1,11 @@
+node_modules
+.next
+coverage
+.git
+.gitignore
+.env
+.env.*
+*.log
+README.md
+VIDEO_WALKTHROUGH.md
+ORCH_LOG.md
