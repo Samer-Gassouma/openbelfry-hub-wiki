@@ -10,7 +10,8 @@ import {
   listThreadsByParentSlug,
   listWikiPages,
 } from "@/lib/db";
-import type { RelatedPageMeta } from "@/lib/hub-constants";
+import { findRelatedPages } from "@/lib/related";
+import { buildRelatedPages } from "@/lib/relatedPages";
 
 export const dynamic = "force-dynamic";
 
@@ -26,18 +27,6 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   };
 }
 
-function relatedMeta(
-  page: NonNullable<ReturnType<typeof getWikiPageBySlug>>,
-): RelatedPageMeta {
-  return {
-    slug: page.slug,
-    title: page.title,
-    category: page.category,
-    summary: page.summary,
-    entryType: page.entryType,
-  };
-}
-
 export default async function WikiDetailPage({ params }: { params: Params }) {
   const { slug } = await params;
   const page = getWikiPageBySlug(slug);
@@ -49,25 +38,11 @@ export default async function WikiDetailPage({ params }: { params: Params }) {
   const threads = listThreadsByParentSlug(page.slug);
   const parentPage = page.parentSlug ? getWikiPageBySlug(page.parentSlug) : null;
 
-  const relatedPages: RelatedPageMeta[] = [];
-  const seen = new Set<string>([page.slug]);
-
-  for (const relatedSlug of page.relatedSlugs) {
-    if (seen.has(relatedSlug)) continue;
-    const related = getWikiPageBySlug(relatedSlug);
-    if (!related) continue;
-    seen.add(related.slug);
-    relatedPages.push(relatedMeta(related));
-  }
-
-  // Backlinks: pages that explicitly list this page in their related_slugs.
-  const allPages = listWikiPages();
-  for (const candidate of allPages) {
-    if (seen.has(candidate.slug)) continue;
-    if (!candidate.relatedSlugs.includes(page.slug)) continue;
-    seen.add(candidate.slug);
-    relatedPages.push(relatedMeta(candidate));
-  }
+  const relatedPages = await buildRelatedPages(page, {
+    getPageBySlug: getWikiPageBySlug,
+    listPages: () => listWikiPages(),
+    findRelated: findRelatedPages,
+  });
 
   return (
     <WikiShell rooms={rooms} pages={pages}>

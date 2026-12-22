@@ -594,3 +594,12 @@ Status: **complete** (`npm run typecheck` exits 0; `npm test` → 12 test files,
 - `WikiArticleClient.tsx`: removed the "Read | Sub-posts (N) | Edit | History" pill tab bar and the header divider that separated it; article pages always render the read view (body + sub-posts list).
 - Removed unreachable sub-posts/history/edit tab views, revision-history fetching/state, and unused imports (`Tabs`, `Fragment`, `useRouter`, etc.). Kept a subtle "Edit" button in the article header for `canEdit` users linking to `/wiki/[slug]/edit`.
 - `npm run typecheck` and `npm test` pass (12 files, 225/225 tests). Not committed.
+
+### 2026-12-22 — Dynamic Qdrant-backed related posts
+
+- Extracted related-page assembly into `src/lib/relatedPages.ts` (`buildRelatedPages`, injectable `getPageBySlug` / `listPages` / `findRelated`, optional `timeoutMs` default 1500ms).
+- Order: explicit `page.relatedSlugs` → backlinks (deduped via `seen`, excludes self, published only) → if fewer than 4, `findRelatedPages` with `{ title, summary, content: markdownBody.slice(0, 4000), excludeSlug }` wrapped in `Promise.race` timeout + try/catch; fills up to 4 unique published matches resolved via `getWikiPageBySlug`. (Note: `WikiPage` exposes `markdownBody`, not `contentMarkdown`.)
+- `src/app/wiki/[slug]/page.tsx` now calls `buildRelatedPages(page, { getPageBySlug, listPages: () => listWikiPages(), findRelated: findRelatedPages })`.
+- API upsert check: `POST /api/wiki` and the update route (`PATCH /api/wiki/[slug]`, no `PUT` handler exists) already call `upsertWikiPageInQdrant` inside try/catch — left untouched.
+- Added `tests/related-pages.test.ts` (5 tests: ordering/dedupe/filtering, semantic top-up + query payload, timeout, rejection, skip lookup when full).
+- `npx tsc --noEmit` clean; `npm test` → 230/230 tests across 13 files. Not committed.
