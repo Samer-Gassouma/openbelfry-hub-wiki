@@ -58,7 +58,7 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
   const router = useRouter();
   const { session } = useHubSession();
   const { toast } = useToast();
-  const canManage = Boolean(session?.canManageRooms);
+  const canManage = Boolean(session?.authenticated && session?.canManageRooms);
 
   const [rooms, setRooms] = useState<Room[]>(() => sortRooms(initialRooms));
   const [dialogOpen, setDialogOpen] = useState(false);

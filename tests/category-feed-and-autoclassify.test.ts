@@ -15,8 +15,11 @@ const SECRET = "category-test-secret-0123456789abcdef0123456789abcdef";
 const EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5";
 const VOICE_ENGINE_URL = "http://127.0.0.1:8001";
 
-function memberCookie(): string {
-  const token = sealSession(createDemoSession("valleyofthecommons.com"));
+function editorCookie(): string {
+  const token = sealSession({
+    ...createDemoSession("valleyofthecommons.com"),
+    hubRole: "editor",
+  });
   return `${SESSION_COOKIE_NAME}=${token}`;
 }
 
@@ -136,7 +139,7 @@ describe("POST /api/wiki category & space selection", () => {
           markdownBody: "Backflush the group head and rinse the steam wand.",
           entryType: "post",
         },
-        memberCookie(),
+        editorCookie(),
       ),
     );
 
@@ -172,7 +175,7 @@ describe("POST /api/wiki category & space selection", () => {
           entryType: "post",
           autoClassify: true,
         },
-        memberCookie(),
+        editorCookie(),
       ),
     );
 
@@ -204,7 +207,7 @@ describe("POST /api/wiki category & space selection", () => {
           markdownBody: "Solar panel, pump, and drip irrigation.",
           entryType: "post",
         },
-        memberCookie(),
+        editorCookie(),
       ),
     );
 

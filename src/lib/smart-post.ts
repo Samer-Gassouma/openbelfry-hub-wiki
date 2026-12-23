@@ -3,9 +3,12 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 
 import { listWikiPages } from "./db";
+import {
+  fetchFallbackVoice,
+  isRateLimitOrQuotaError,
+} from "./fallback-fetch";
 import { getMediaRoot, getPostJob, updatePostJob, type PostJob } from "./post-jobs";
 import { findRelatedPages, significantTokens, type RelatedMatch } from "./related";
-import { getVoiceEngineUrl } from "./voice-utils";
 
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com";
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
@@ -357,6 +360,12 @@ async function callGroqJson(
     signal: AbortSignal.timeout(TEXT_LLM_TIMEOUT_MS),
   });
   if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    if (isRateLimitOrQuotaError(response.status, body)) {
+      console.warn(
+        `[smart-post] Groq completion rate-limited (HTTP ${response.status}); falling back.`,
+      );
+    }
     throw new Error(`Groq completion failed: HTTP ${response.status}`);
   }
   const payload = (await response.json()) as {
@@ -392,6 +401,12 @@ async function callGeminiTextJson(
     },
   );
   if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    if (isRateLimitOrQuotaError(response.status, body)) {
+      console.warn(
+        `[smart-post] Gemini completion rate-limited (HTTP ${response.status}); falling back to local draft.`,
+      );
+    }
     throw new Error(`Gemini completion failed: HTTP ${response.status}`);
   }
   const payload = (await response.json()) as unknown;
@@ -402,23 +417,23 @@ async function callGeminiTextJson(
   return parseJsonObject(rawText);
 }
 
-/** Calls Groq (when configured), then Gemini (when configured), else returns null. */
+/** Calls Gemini (primary), then Groq (secondary), else returns null. */
 async function askTextLlmJson(
   systemPrompt: string,
   userPrompt: string,
 ): Promise<Record<string, unknown> | null> {
-  const groqKey = process.env.GROQ_API_KEY?.trim();
-  if (groqKey) {
-    try {
-      return await callGroqJson(systemPrompt, userPrompt, groqKey);
-    } catch {
-      // Fall through to Gemini.
-    }
-  }
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   if (geminiKey) {
     try {
       return await callGeminiTextJson(systemPrompt, userPrompt, geminiKey);
+    } catch {
+      // Rate-limited or failed: fall through to Groq.
+    }
+  }
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (groqKey) {
+    try {
+      return await callGroqJson(systemPrompt, userPrompt, groqKey);
     } catch {
       // Fall through to deterministic fallback.
     }
@@ -622,10 +637,9 @@ async function transcribeWithVoiceEngine(
     new Blob([new Uint8Array(buffer)], { type: mimeType || "audio/webm" }),
     fileName,
   );
-  const response = await fetch(`${getVoiceEngineUrl()}/stt`, {
+  const response = await fetchFallbackVoice("/stt", {
     method: "POST",
     body: form,
-    cache: "no-store",
     signal: AbortSignal.timeout(STT_TIMEOUT_MS),
   });
   if (!response.ok) {
@@ -661,6 +675,12 @@ async function transcribeWithGroq(
     signal: AbortSignal.timeout(STT_TIMEOUT_MS),
   });
   if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    if (isRateLimitOrQuotaError(response.status, body)) {
+      console.warn(
+        `[smart-post] Groq transcription rate-limited (HTTP ${response.status}); falling back.`,
+      );
+    }
     throw new Error(`Groq transcription failed: HTTP ${response.status}`);
   }
   const payload = (await response.json()) as { text?: unknown };
@@ -1315,6 +1335,12 @@ async function analyzeFramesWithVision(
           },
         );
         if (!response.ok) {
+          const errBody = await response.text().catch(() => "");
+          if (isRateLimitOrQuotaError(response.status, errBody)) {
+            console.warn(
+              `[smart-post] Gemini vision rate-limited (HTTP ${response.status}); trying fallback.`,
+            );
+          }
           throw new Error(`Gemini vision failed: HTTP ${response.status}`);
         }
         const payload = (await response.json()) as unknown;

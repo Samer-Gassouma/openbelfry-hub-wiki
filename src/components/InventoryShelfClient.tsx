@@ -469,8 +469,8 @@ export function InventoryShelfClient({
   const { session } = useHubSession();
   const { toast } = useToast();
 
-  const isMember = Boolean(session?.authenticated);
-  const canManage = Boolean(session?.canManageRooms);
+  const isMember = Boolean(session?.authenticated && session?.canEdit);
+  const canManage = Boolean(session?.authenticated && session?.canManageRooms);
 
   const [categories, setCategories] = useState<InventoryCategory[]>(() =>
     sortCategories(initialCategories),
@@ -1804,7 +1804,7 @@ export function InventoryShelfClient({
                   </div>
                 ) : (
                   <p className="rounded-xl border border-dashed border-border bg-card/60 px-3 py-2.5 text-xs text-muted-foreground">
-                    Read-only view — sign in with Belfry to update item status.
+                    Read-only view — sign in with editor access to update item status.
                   </p>
                 )}
 

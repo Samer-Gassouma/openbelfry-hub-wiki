@@ -798,7 +798,8 @@ describe("RBAC for curator API routes", () => {
     const memberPreview = await classifyPost(
       makeJsonPost("/api/curator/classify", { ...body, apply: false }, cookieFor("member")),
     );
-    expect(memberPreview.status).toBe(200);
+    expect(memberPreview.status).toBe(403);
+    expect(((await memberPreview.json()) as { error: string }).error).toBe("forbidden");
 
     const memberApply = await classifyPost(
       makeJsonPost("/api/curator/classify", { ...body, apply: true }, cookieFor("member")),

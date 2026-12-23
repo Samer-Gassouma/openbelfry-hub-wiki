@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { errorJson, NO_STORE, readJsonObject } from "@/lib/api-helpers";
+import {
+  errorJson,
+  getUnifiedRequestAuth,
+  NO_STORE,
+  readJsonObject,
+  VIEW_ONLY_MESSAGE,
+} from "@/lib/api-helpers";
+import { ensurePgHydrated, flushPgWrites } from "@/lib/pg";
 import { assistTextPost } from "@/lib/smart-post";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +19,14 @@ function optionalString(value: unknown): string | undefined {
 
 /** POST /api/posts/assist — suggest a title, summary, and related posts for a text draft. */
 export async function POST(request: NextRequest) {
+  const auth = await getUnifiedRequestAuth(request);
+  if (!auth.session) {
+    return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
+  }
+  if (!auth.canEdit) {
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
+  }
+  await ensurePgHydrated();
   const body = await readJsonObject(request);
   if (!body) {
     return errorJson(400, "invalid_body", "Expected a JSON object.");
@@ -37,6 +52,7 @@ export async function POST(request: NextRequest) {
       mediaNames,
       roomId,
     });
+    await flushPgWrites();
     return NextResponse.json(
       {
         title: result.title,

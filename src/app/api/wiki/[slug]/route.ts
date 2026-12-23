@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 
 import {
   errorJson,
-  getRequestAuth,
+  getUnifiedRequestAuth,
   NO_STORE,
   readJsonObject,
   slugify,
+  VIEW_ONLY_MESSAGE,
 } from "@/lib/api-helpers";
 import {
   getWikiPageBySlug,
@@ -15,6 +16,7 @@ import {
   type WikiPage,
   type WikiPagePatch,
 } from "@/lib/db";
+import { ensurePgHydrated, flushPgWrites } from "@/lib/pg";
 import { upsertWikiPageInQdrant } from "@/lib/qdrant";
 import { parseWikiBody } from "@/lib/wiki-input";
 
@@ -44,6 +46,7 @@ function relatedMeta(page: WikiPage): RelatedPageMeta {
 
 /** GET /api/wiki/[slug] — fetch a page with its threads and related pages. */
 export async function GET(_request: NextRequest, context: RouteContext) {
+  await ensurePgHydrated();
   const { slug } = await context.params;
   const page = getWikiPageBySlug(slug);
   if (!page) {
@@ -81,13 +84,14 @@ export async function GET(_request: NextRequest, context: RouteContext) {
 
 /** PATCH /api/wiki/[slug] — update page + create a new revision + Qdrant upsert (member+). */
 export async function PATCH(request: NextRequest, context: RouteContext) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
   if (!auth.canEdit) {
-    return errorJson(403, "forbidden", "Only members, hosts, and admins can edit wiki pages.");
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
+  await ensurePgHydrated();
 
   const { slug } = await context.params;
   const existing = getWikiPageBySlug(slug);
@@ -134,6 +138,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     if (!page) {
       return errorJson(404, "not_found", `Wiki page "${slug}" was not found.`);
     }
+    await flushPgWrites();
     try {
       await upsertWikiPageInQdrant(page);
     } catch {

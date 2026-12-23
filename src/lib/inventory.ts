@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 
 import { getDb, getRoom } from "./db";
+import {
+  deleteTableRowFromPg,
+  isPostgresEnabled,
+  syncTableRowById,
+} from "./pg";
 
 export type InventoryStatus = "available" | "in_use" | "maintenance";
 
@@ -972,6 +977,7 @@ export function createInventoryCategory(
       (id, slug, name, description, icon, color, sort_order, created_at, updated_at)
      VALUES (@id, @slug, @name, @description, @icon, @color, @sortOrder, @createdAt, @updatedAt)`,
   ).run(category);
+  syncTableRowById(db, "inventory_categories", category.id);
 
   return category;
 }
@@ -1011,6 +1017,7 @@ export function updateInventoryCategory(
       color = @color, sort_order = @sortOrder, updated_at = @updatedAt
      WHERE id = @id`,
   ).run(next);
+  syncTableRowById(db, "inventory_categories", next.id);
 
   return next;
 }
@@ -1022,11 +1029,20 @@ export function deleteInventoryCategory(id: string): boolean {
     .get(id) as { id: string } | undefined;
   if (!existing) return false;
 
+  const itemRows = db
+    .prepare("SELECT id FROM inventory_items WHERE category_id = ?")
+    .all(id) as Array<{ id: string }>;
   const remove = db.transaction(() => {
     db.prepare("DELETE FROM inventory_items WHERE category_id = ?").run(id);
     db.prepare("DELETE FROM inventory_categories WHERE id = ?").run(id);
   });
   remove();
+  if (isPostgresEnabled()) {
+    for (const row of itemRows) {
+      deleteTableRowFromPg("inventory_items", row.id);
+    }
+    deleteTableRowFromPg("inventory_categories", id);
+  }
   return true;
 }
 
@@ -1134,6 +1150,7 @@ export function createInventoryItem(input: InventoryItemInput): InventoryItem {
       @description, @createdAt, @updatedAt
     )`,
   ).run(item);
+  syncTableRowById(db, "inventory_items", item.id);
 
   return item;
 }
@@ -1193,6 +1210,7 @@ export function updateInventoryItem(
       updated_at = @updatedAt
      WHERE id = @id`,
   ).run(next);
+  syncTableRowById(db, "inventory_items", next.id);
 
   return next;
 }
@@ -1200,6 +1218,9 @@ export function updateInventoryItem(
 export function deleteInventoryItem(id: string): boolean {
   const db = ensureInventoryTables(getDb());
   const result = db.prepare("DELETE FROM inventory_items WHERE id = ?").run(id);
+  if (result.changes > 0 && isPostgresEnabled()) {
+    deleteTableRowFromPg("inventory_items", id);
+  }
   return result.changes > 0;
 }
 

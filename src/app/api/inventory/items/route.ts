@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 
 import {
   errorJson,
-  getRequestAuth,
+  getUnifiedRequestAuth,
   NO_STORE,
   pickField,
   readJsonObject,
   toFiniteNumber,
   toTrimmedString,
+  VIEW_ONLY_MESSAGE,
 } from "@/lib/api-helpers";
 import {
   createInventoryItem,
@@ -17,6 +18,7 @@ import {
   type InventoryItemInput,
   type InventoryStatus,
 } from "@/lib/inventory";
+import { ensurePgHydrated, flushPgWrites } from "@/lib/pg";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -31,6 +33,7 @@ function nullableString(value: unknown): string | null | undefined {
 
 /** GET /api/inventory/items — list inventory items (public), with ?q= and ?categoryId=. */
 export async function GET(request: NextRequest) {
+  await ensurePgHydrated();
   const q = request.nextUrl.searchParams.get("q")?.trim() || undefined;
   const categoryId = request.nextUrl.searchParams.get("categoryId")?.trim() || undefined;
   return NextResponse.json(
@@ -39,15 +42,16 @@ export async function GET(request: NextRequest) {
   );
 }
 
-/** POST /api/inventory/items — create an inventory item (host/admin only). */
+/** POST /api/inventory/items — create an inventory item (editor/host/admin). */
 export async function POST(request: NextRequest) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
-  if (!auth.canManageRooms) {
-    return errorJson(403, "forbidden", "Only hosts and admins can manage inventory.");
+  if (!auth.canEdit) {
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
+  await ensurePgHydrated();
 
   const body = await readJsonObject(request);
   if (!body) {
@@ -121,5 +125,6 @@ export async function POST(request: NextRequest) {
   };
 
   const item = createInventoryItem(input);
+  await flushPgWrites();
   return NextResponse.json({ item }, { status: 201, headers: NO_STORE });
 }

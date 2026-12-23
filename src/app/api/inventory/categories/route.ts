@@ -2,35 +2,39 @@ import { NextRequest, NextResponse } from "next/server";
 
 import {
   errorJson,
-  getRequestAuth,
+  getUnifiedRequestAuth,
   NO_STORE,
   pickField,
   readJsonObject,
   toFiniteNumber,
   toTrimmedString,
+  VIEW_ONLY_MESSAGE,
 } from "@/lib/api-helpers";
 import { createInventoryCategory, listInventoryCategories } from "@/lib/inventory";
+import { ensurePgHydrated, flushPgWrites } from "@/lib/pg";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 /** GET /api/inventory/categories — list inventory categories (public). */
 export async function GET() {
+  await ensurePgHydrated();
   return NextResponse.json(
     { categories: listInventoryCategories() },
     { status: 200, headers: NO_STORE },
   );
 }
 
-/** POST /api/inventory/categories — create an inventory category (host/admin only). */
+/** POST /api/inventory/categories — create an inventory category (editor/host/admin). */
 export async function POST(request: NextRequest) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
-  if (!auth.canManageRooms) {
-    return errorJson(403, "forbidden", "Only hosts and admins can manage inventory.");
+  if (!auth.canEdit) {
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
+  await ensurePgHydrated();
 
   const body = await readJsonObject(request);
   if (!body) {
@@ -57,5 +61,6 @@ export async function POST(request: NextRequest) {
     sortOrder,
   });
 
+  await flushPgWrites();
   return NextResponse.json({ category }, { status: 201, headers: NO_STORE });
 }

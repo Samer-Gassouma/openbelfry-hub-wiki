@@ -2,11 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 
 import {
   errorJson,
-  getRequestAuth,
+  getUnifiedRequestAuth,
   NO_STORE,
   pickField,
   readJsonObject,
   slugify,
+  VIEW_ONLY_MESSAGE,
 } from "@/lib/api-helpers";
 import {
   countThreadsByParentSlug,
@@ -18,6 +19,7 @@ import {
   type EntryType,
 } from "@/lib/db";
 import { classifyAndCuratePost, listCategories } from "@/lib/curator";
+import { ensurePgHydrated, flushPgWrites } from "@/lib/pg";
 import { upsertWikiPageInQdrant } from "@/lib/qdrant";
 import type { BelfrySession } from "@/lib/types";
 import { parsedFieldsToInput, parseWikiBody } from "@/lib/wiki-input";
@@ -43,6 +45,7 @@ function isAutoValue(value: unknown): boolean {
 
 /** GET /api/wiki?category=&category_id=&room_id=&status=&type=&parent= — list wiki pages. */
 export async function GET(request: NextRequest) {
+  await ensurePgHydrated();
   const params = request.nextUrl.searchParams;
   const category = params.get("category")?.trim() || undefined;
   const categoryId =
@@ -85,13 +88,14 @@ export async function GET(request: NextRequest) {
 
 /** POST /api/wiki — create a wiki page + revision v1 + Qdrant upsert (member+). */
 export async function POST(request: NextRequest) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
   if (!auth.canEdit) {
-    return errorJson(403, "forbidden", "Only members, hosts, and admins can create wiki pages.");
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
+  await ensurePgHydrated();
 
   const rawBody = await readJsonObject(request);
   if (!rawBody) {
@@ -219,6 +223,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const page = createWikiPage(input);
+    await flushPgWrites();
     try {
       await upsertWikiPageInQdrant(page);
     } catch {

@@ -171,7 +171,7 @@ function SignInGate({ demoEnabled }: { demoEnabled: boolean }) {
       const response = await fetch("/api/auth/demo", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ role: "member" }),
+        body: JSON.stringify({ role: "editor" }),
       });
       const data = (await response.json().catch(() => null)) as
         | { message?: string }
@@ -197,15 +197,16 @@ function SignInGate({ demoEnabled }: { demoEnabled: boolean }) {
             <Lock className="size-5 text-muted-foreground" aria-hidden="true" />
           </div>
           <CardTitle className="mt-1 font-serif-display text-xl">
-            Members can post to the wiki
+            Editors can post to the wiki
           </CardTitle>
           <CardDescription>
-            Sign in with a Belfry member account to create posts and sub-posts.
+            Sign in with an editor account to create posts and sub-posts.
+            Members have view-only access by default.
           </CardDescription>
         </CardHeader>
         <CardContent className="px-6 pb-6">
           <Button asChild className="w-full">
-            <a href="/api/auth/login">Sign in with Belfry</a>
+            <Link href="/login">Sign in</Link>
           </Button>
           {demoEnabled ? (
             <>
@@ -220,7 +221,7 @@ function SignInGate({ demoEnabled }: { demoEnabled: boolean }) {
                 onClick={() => void startDemo()}
                 disabled={demoPending}
               >
-                {demoPending ? "Starting demo…" : "Continue as demo Member"}
+                {demoPending ? "Starting demo…" : "Continue as demo Editor"}
               </Button>
             </>
           ) : null}

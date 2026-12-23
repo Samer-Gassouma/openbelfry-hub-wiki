@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 
 import {
   errorJson,
-  getRequestAuth,
+  getUnifiedRequestAuth,
   NO_STORE,
   readJsonObject,
+  VIEW_ONLY_MESSAGE,
 } from "@/lib/api-helpers";
 import { classifyAndCuratePost } from "@/lib/curator";
+import { ensurePgHydrated, flushPgWrites } from "@/lib/pg";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -26,17 +28,14 @@ function deriveTitle(content: string): string {
 
 /** POST /api/curator/classify — classify a post into a space and category. */
 export async function POST(request: NextRequest) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
   if (!auth.canEdit) {
-    return errorJson(
-      403,
-      "forbidden",
-      "Only members, hosts, and admins can classify posts.",
-    );
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
+  await ensurePgHydrated();
 
   const body = await readJsonObject(request);
   if (!body) {
@@ -54,11 +53,7 @@ export async function POST(request: NextRequest) {
   const postSlug = optionalString(body.postSlug ?? body.post_slug ?? body.slug);
   const apply = body.apply === true;
   if (apply && !auth.canManageRooms) {
-    return errorJson(
-      403,
-      "forbidden",
-      "Only hosts and admins can apply classification changes.",
-    );
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
 
   try {
@@ -69,6 +64,7 @@ export async function POST(request: NextRequest) {
       postSlug,
       apply,
     });
+    await flushPgWrites();
     return NextResponse.json(result, { status: 200, headers: NO_STORE });
   } catch (error) {
     return errorJson(

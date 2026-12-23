@@ -21,6 +21,7 @@ import {
   roomNameForPage,
 } from "@/lib/hub-constants";
 
+import { MemberViewOnlyBanner } from "./MemberViewOnlyBanner";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { useHubSession } from "./useHubSession";
@@ -232,6 +233,9 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
 
   return (
     <div className="mx-auto max-w-[960px]">
+      {session?.authenticated && session.role === "member" ? (
+        <MemberViewOnlyBanner role={session.role} className="mb-4" />
+      ) : null}
       <section
         aria-label="About this wiki"
         className="relative overflow-hidden rounded-2xl border border-primary/15 bg-linear-to-br from-[#fff8df] via-[#fffaf0] to-[#f8edd4] p-6 shadow-sm dark:border-sage/25 dark:from-[#13231d] dark:via-[#10201a] dark:to-[#0d1915] sm:p-8"

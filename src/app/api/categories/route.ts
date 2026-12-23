@@ -2,13 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 
 import {
   errorJson,
-  getRequestAuth,
+  getUnifiedRequestAuth,
   NO_STORE,
   pickField,
   readJsonObject,
   toTrimmedString,
+  VIEW_ONLY_MESSAGE,
 } from "@/lib/api-helpers";
 import { listCategories } from "@/lib/curator";
+import { ensurePgHydrated, flushPgWrites } from "@/lib/pg";
 import { actorLabelForSession, createCategory } from "@/lib/taxonomy";
 
 export const dynamic = "force-dynamic";
@@ -16,18 +18,20 @@ export const runtime = "nodejs";
 
 /** GET /api/categories — list curated categories. */
 export async function GET() {
+  await ensurePgHydrated();
   return NextResponse.json({ categories: listCategories() }, { status: 200, headers: NO_STORE });
 }
 
-/** POST /api/categories — create a curated category (host/admin only). */
+/** POST /api/categories — create a curated category (editor/host/admin). */
 export async function POST(request: NextRequest) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
-  if (!auth.canManageRooms) {
-    return errorJson(403, "forbidden", "Only hosts and admins can manage categories.");
+  if (!auth.canEdit) {
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
+  await ensurePgHydrated();
 
   const body = await readJsonObject(request);
   if (!body) {
@@ -58,5 +62,6 @@ export async function POST(request: NextRequest) {
     actorLabelForSession(auth.session),
   );
 
+  await flushPgWrites();
   return NextResponse.json({ category }, { status: 201, headers: NO_STORE });
 }

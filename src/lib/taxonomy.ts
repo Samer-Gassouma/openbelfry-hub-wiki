@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 
 import { deleteRoom, getDb } from "./db";
-import * as curator from "./curator";
+import {
+  deleteTableRowFromPg,
+  isPostgresEnabled,
+  syncTableRowById,
+} from "./pg";
+import { listCategories } from "./curator";
 import type { Category } from "./curator";
 import type { BelfrySession } from "./types";
 
@@ -67,13 +72,8 @@ function ensureSchema(): Db {
   const db = getDb();
   if (ensuredDatabases.has(db)) return db;
 
-  // Use the curator's initializer when available (it also seeds starter taxonomy).
-  const ensure = (curator as unknown as { ensureCuratorTables?: () => unknown }).ensureCuratorTables;
-  if (typeof ensure === "function") {
-    ensure();
-  } else {
-    curator.listCategories();
-  }
+  // listCategories() ensures the curator schema and seeds starter taxonomy.
+  listCategories();
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS categories (
@@ -151,13 +151,14 @@ function insertActionRow(
   targetName: string,
   reasoning: string,
   actorLabel?: string,
-): void {
+): string {
+  const id = `act-${randomUUID()}`;
   db.prepare(
     `INSERT INTO curator_actions
       (id, action, target_type, target_id, target_name, reasoning, model_used, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
-    `act-${randomUUID()}`,
+    id,
     action,
     targetType,
     targetId,
@@ -166,6 +167,8 @@ function insertActionRow(
     normalizeActor(actorLabel),
     nowIso(),
   );
+  syncTableRowById(db, "curator_actions", id);
+  return id;
 }
 
 export function getCategory(id: string): Category | null {
@@ -209,6 +212,7 @@ export function createCategory(input: CategoryInput, actorLabel?: string): Categ
     );
   });
   insert();
+  syncTableRowById(db, "categories", category.id);
 
   return category;
 }
@@ -256,6 +260,7 @@ export function updateCategory(
     );
   });
   update();
+  syncTableRowById(db, "categories", next.id);
 
   return next;
 }
@@ -279,6 +284,9 @@ export function deleteCategory(
   const reassignTo = reassignRow?.id ?? null;
 
   const remove = db.transaction((): DeleteCategoryResult => {
+    const affectedRows = db
+      .prepare("SELECT id FROM wiki_pages WHERE category_id = ?")
+      .all(id) as Array<{ id: string }>;
     const affected = reassignTo
       ? db
           .prepare("UPDATE wiki_pages SET category_id = ? WHERE category_id = ?")
@@ -292,6 +300,12 @@ export function deleteCategory(
       : `Deleted category "${existing.name}" (${affected.changes} post${affected.changes === 1 ? "" : "s"} unlinked).`;
     insertActionRow(db, "delete_category", "category", id, existing.name, reasoning, actorLabel);
 
+    if (isPostgresEnabled()) {
+      for (const row of affectedRows) {
+        syncTableRowById(db, "wiki_pages", row.id);
+      }
+    }
+
     return {
       deleted: true,
       id,
@@ -300,7 +314,11 @@ export function deleteCategory(
     };
   });
 
-  return remove();
+  const result = remove();
+  if (result.deleted && isPostgresEnabled()) {
+    deleteTableRowFromPg("categories", id);
+  }
+  return result;
 }
 
 /** Friendly actor label for manually logged curator actions. */

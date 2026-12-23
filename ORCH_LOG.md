@@ -660,3 +660,39 @@ Status: **complete** (`npx tsc --noEmit` exits 0; `npm test` → 16 test files, 
 - `src/components/InventoryShelfClient.tsx`: `ItemVisual` renders transparent PNGs with `object-contain object-bottom`, drop-shadow, and `onError` fallback to `InventoryItemArtwork`; shelf slots sized 88–100px and drawer hero plinth 208–220px, bottom-aligned above the existing elliptical contact shadow.
 - `Dockerfile` already copies `public/` into the runtime runner image (verified, no change needed).
 - Added migration/seeding tests in `tests/inventory.test.ts`. `npx tsc --noEmit` clean; `npm test` → 16 files, 265/265 passing. Not committed.
+
+## 2026-12-23 — Dual Auth, RBAC, Supabase Persistence & Cloud-Primary Fallback
+
+Status: **complete** (`npm run typecheck` exits 0; `npm run build` exits 0 with no warnings; `npx vitest run` → 17 test files, 270/270 tests passing). Not committed.
+
+### Dual Auth (Supabase Google/Email + Belfry OIDC)
+
+- New `/login` page (`LoginClient.tsx`) offering Google OAuth, email + password sign-in/sign-up, and Belfry OIDC.
+- Supabase Auth session sync in `src/lib/unified-auth.ts`, `/api/auth/supabase/callback`, `/api/auth/supabase/sync`, and cookie refresh in `src/middleware.ts`.
+- Unified session resolution merges Supabase Auth, Belfry OIDC/demo cookies, and persisted `hub_users` records; `GET /api/auth/session` exposes `role`, `approved`, `canEdit`, `canManageRooms`, `canManageUsers`, and `authProvider`.
+- TopBar sign-in links now route to `/login`; sign-out calls `POST /api/auth/logout`, refreshes session state, and clears Supabase + Belfry cookies.
+
+### RBAC & Admin Users UI
+
+- Roles: `viewer`, `member`, `editor`, `host`, `admin`. **Members are view-only** — editor/host/admin may write to posts, rooms/spaces, categories, inventory, curator, uploads, and post jobs.
+- `ADMIN_EMAILS` (default `samer.samm12@gmail.com`) auto-promotes to `role="admin"`, `approved=true` on login; all other emails start as `role="member"`, `approved=false`.
+- `/admin/users` (`AdminUsersClient.tsx`) lists hub users with provider badges, role filters, stats, inline role changes, and approval toggles.
+- `GET /api/admin/users` and `PATCH /api/admin/users/[id]` enforce 401 unauthenticated, 403 non-admin, 200 admin, with self-demotion/self-revocation safeguards.
+- UI wiring: admin-only "Users" / "Admin · Users" links in TopBar and SidebarNav; `MemberViewOnlyBanner` on home; create/edit/delete/curator/room/inventory controls hidden or disabled for view-only members and unauthenticated visitors (inventory status updates now require editor access).
+
+### Supabase Postgres Persistence
+
+- `src/lib/pg.ts` mirrors SQLite writes to Supabase Postgres when `DATABASE_URL` is set and hydrates cold-started instances on read; no-op when unset so local SQLite/tests behave as before.
+- `hub_users`, wiki pages/revisions, categories, spaces, curator actions, inventory, and post jobs persist through the Postgres sync layer.
+
+### Cloud-Primary → Local-Fallback AI
+
+- Voice STT and chat use cloud providers first (Groq primary; Gemini secondary for chat), automatically falling back to the local voice engine / grounded local answers on 429, 500, 503, or quota errors.
+- Shared fallback client (`src/lib/fallback-fetch.ts`) injects `X-Fallback-Token` for local fallback services.
+
+### Build, Lint & Tests
+
+- Removed taxonomy namespace-import webpack warning (`src/lib/taxonomy.ts` now calls `listCategories()` directly) and unused `VIEW_ONLY_MESSAGE` import in `/api/admin/reindex`.
+- Tightened base64url signature verification to reject non-canonical encodings.
+- Updated RBAC test expectations for view-only members and added `tests/dual-auth-rbac.test.ts` covering admin email promotion, member defaults, Admin Users API RBAC/approval/self-demotion, and member 403 vs editor/admin success on `POST /api/wiki`.
+- Verification: `rm -rf .next && npm run typecheck && npm run build` → exit 0, zero errors/warnings; `npx eslint src tests` → 0 errors; `npx vitest run` → 270/270 passing.

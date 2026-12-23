@@ -16,6 +16,7 @@ import {
   Plus,
   Search,
   Sun,
+  Users,
 } from "lucide-react";
 
 import type { Room, WikiPage } from "@/lib/db";
@@ -54,7 +55,8 @@ interface TopBarProps {
 }
 
 const DEMO_ROLES: Array<{ role: HubRole; label: string }> = [
-  { role: "member", label: "Member" },
+  { role: "member", label: "Member (view-only)" },
+  { role: "editor", label: "Editor" },
   { role: "host", label: "Host" },
   { role: "admin", label: "Admin" },
 ];
@@ -135,7 +137,7 @@ function ThemeMenu() {
 
 export function TopBar({ rooms, pages }: TopBarProps) {
   const router = useRouter();
-  const { session, loading } = useHubSession();
+  const { session, loading, refresh } = useHubSession();
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [demoPending, setDemoPending] = useState<HubRole | null>(null);
@@ -196,6 +198,7 @@ export function TopBar({ rooms, pages }: TopBarProps) {
       }
       setAuthMenuOpen(false);
       notifySessionChange();
+      await refresh();
       router.push("/");
       router.refresh();
     } catch {
@@ -260,6 +263,19 @@ export function TopBar({ rooms, pages }: TopBarProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {session?.authenticated && session.canManageUsers ? (
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              className="border-primary/30 px-2 text-primary shadow-none sm:px-3"
+            >
+              <Link href="/admin/users" aria-label="Manage users" className="no-underline">
+                <Users />
+                <span className="hidden sm:inline">Users</span>
+              </Link>
+            </Button>
+          ) : null}
           {session?.authenticated && session.canManageRooms ? (
             <CuratorDrawer />
           ) : null}
@@ -337,6 +353,14 @@ export function TopBar({ rooms, pages }: TopBarProps) {
                     Account &amp; passes
                   </Link>
                 </DropdownMenuItem>
+                {session.canManageUsers ? (
+                  <DropdownMenuItem asChild>
+                    <Link href="/admin/users">
+                      <Users />
+                      Manage users
+                    </Link>
+                  </DropdownMenuItem>
+                ) : null}
                 <DropdownMenuItem
                   variant="destructive"
                   disabled={signingOut}
@@ -372,10 +396,10 @@ export function TopBar({ rooms, pages }: TopBarProps) {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56">
                 <DropdownMenuItem asChild>
-                  <a href="/api/auth/login">
+                  <Link href="/login">
                     <LogIn />
-                    Sign in with Belfry
-                  </a>
+                    Sign in
+                  </Link>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
@@ -409,11 +433,10 @@ export function TopBar({ rooms, pages }: TopBarProps) {
             </DropdownMenu>
           ) : (
             <Button asChild variant="outline" size="sm">
-              <a href="/api/auth/login">
+              <Link href="/login">
                 <LogIn />
-                <span className="hidden sm:inline">Sign in with Belfry</span>
-                <span className="sm:hidden">Sign in</span>
-              </a>
+                <span>Sign in</span>
+              </Link>
             </Button>
           )}
 

@@ -12,11 +12,14 @@ import {
   MessagesSquare,
   Package,
   Tags,
+  Users,
 } from "lucide-react";
 
 import type { Room, WikiPage } from "@/lib/db";
 import { groupPagesByCategory } from "@/lib/hub-constants";
 import { cn } from "@/lib/utils";
+
+import { useHubSession } from "./useHubSession";
 
 interface SidebarNavProps {
   pages: WikiPage[];
@@ -49,6 +52,10 @@ export function SidebarNav({
   layoutId = "sidebar-active-pill",
 }: SidebarNavProps) {
   const pathname = usePathname();
+  const { session } = useHubSession();
+  const canManageUsers = Boolean(
+    session?.authenticated && (session.canManageUsers || session.role === "admin"),
+  );
 
   // Unified model: every entry that is not a sub-post (thread) is a Post.
   const posts = useMemo(
@@ -149,6 +156,8 @@ export function SidebarNav({
     pathname === "/inventory" || pathname.startsWith("/inventory/");
   const timelineActive =
     pathname === "/timeline" || pathname.startsWith("/timeline/");
+  const adminActive =
+    pathname === "/admin" || pathname.startsWith("/admin/");
 
   return (
     <nav aria-label="Wiki navigation" className="flex h-full min-w-0 flex-col">
@@ -206,6 +215,25 @@ export function SidebarNav({
                 <span className="truncate">Timeline</span>
               </span>
             </Link>
+            {canManageUsers ? (
+              <Link
+                href="/admin/users"
+                onClick={onNavigate}
+                className={cn(
+                  linkBase,
+                  adminActive
+                    ? "font-medium text-primary"
+                    : "text-primary/90 hover:bg-primary/10",
+                )}
+                aria-current={adminActive ? "page" : undefined}
+              >
+                {adminActive ? activePill() : null}
+                <span className="relative z-10 flex min-w-0 flex-1 items-center gap-2 truncate">
+                  <Users className="size-4 shrink-0" />
+                  <span className="truncate">Admin · Users</span>
+                </span>
+              </Link>
+            ) : null}
           </div>
 
           <section aria-label="Categories">

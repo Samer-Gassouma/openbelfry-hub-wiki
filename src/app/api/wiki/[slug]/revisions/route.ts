@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { errorJson, NO_STORE } from "@/lib/api-helpers";
 import { getWikiPageBySlug, listWikiRevisions } from "@/lib/db";
+import { ensurePgHydrated } from "@/lib/pg";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,7 @@ interface RouteContext {
 
 /** GET /api/wiki/[slug]/revisions — revision history for a wiki page. */
 export async function GET(_request: NextRequest, context: RouteContext) {
+  await ensurePgHydrated();
   const { slug } = await context.params;
   const page = getWikiPageBySlug(slug);
   if (!page) {

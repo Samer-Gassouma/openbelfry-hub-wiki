@@ -2,30 +2,34 @@ import { NextRequest, NextResponse } from "next/server";
 
 import {
   errorJson,
-  getRequestAuth,
+  getUnifiedRequestAuth,
   NO_STORE,
   pickField,
   readJsonObject,
   toFiniteNumber,
   toTrimmedString,
+  VIEW_ONLY_MESSAGE,
 } from "@/lib/api-helpers";
 import { createRoom, getRoom, listRooms } from "@/lib/db";
+import { ensurePgHydrated, flushPgWrites } from "@/lib/pg";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  await ensurePgHydrated();
   return NextResponse.json({ rooms: listRooms() }, { status: 200, headers: NO_STORE });
 }
 
-/** POST /api/rooms — create a room (host/admin only). */
+/** POST /api/rooms — create a room (editor/host/admin). */
 export async function POST(request: NextRequest) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
   if (!auth.canManageRooms) {
-    return errorJson(403, "forbidden", "Only hosts and admins can manage rooms.");
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
+  await ensurePgHydrated();
 
   const body = await readJsonObject(request);
   if (!body) {
@@ -66,6 +70,7 @@ export async function POST(request: NextRequest) {
           : toTrimmedString(pickField(body, "scanGlbUrl", "scan_glb_url")),
     });
 
+    await flushPgWrites();
     return NextResponse.json({ room }, { status: 201, headers: NO_STORE });
   } catch (error) {
     return errorJson(

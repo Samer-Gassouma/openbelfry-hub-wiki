@@ -24,8 +24,11 @@ function makeRequest(
   return new NextRequest(new URL(pathname, BASE), init);
 }
 
-async function memberCookie(): Promise<string> {
-  const token = sealSession(createDemoSession("valleyofthecommons.com"));
+async function editorCookie(): Promise<string> {
+  const token = sealSession({
+    ...createDemoSession("valleyofthecommons.com"),
+    hubRole: "editor",
+  });
   return `${SESSION_COOKIE_NAME}=${token}`;
 }
 
@@ -182,7 +185,10 @@ describe("Pass 1 database model", () => {
     const response = await wikiRelatedPost(
       makeRequest("/api/wiki/related", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          cookie: await editorCookie(),
+        },
         body: JSON.stringify({
           title: "Dialing in light roast espresso beans",
           summary: "Grind setting and extraction timing for the Ethiopian beans",
@@ -210,7 +216,7 @@ describe("Pass 1 database model", () => {
         throw new Error("qdrant offline");
       }),
     );
-    const cookie = await memberCookie();
+    const cookie = await editorCookie();
     const form = new FormData();
     form.append(
       "file",

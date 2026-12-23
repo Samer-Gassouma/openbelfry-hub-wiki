@@ -126,11 +126,12 @@ export const CATEGORY_OPTIONS: CategoryOption[] = [
 export const ROLE_META: Record<HubRole, { label: string; description: string }> = {
   viewer: { label: "Viewer", description: "Anyone can read this guide." },
   member: { label: "Member", description: "Members and above should read before visiting." },
+  editor: { label: "Editor", description: "Editors can create and edit posts, spaces, and inventory." },
   host: { label: "Host", description: "Hosts and admins manage this space." },
   admin: { label: "Admin", description: "Admins only." },
 };
 
-export const ROLE_OPTIONS: HubRole[] = ["viewer", "member", "host", "admin"];
+export const ROLE_OPTIONS: HubRole[] = ["viewer", "member", "editor", "host", "admin"];
 
 export function categoryLabel(category: string): string {
   return CATEGORY_META[category]?.label ?? category.replace(/[-_]+/g, " ");
@@ -221,28 +222,46 @@ export function isOutdoorPage(page: WikiPage, room?: Room | null): boolean {
 }
 
 export interface SessionUser {
-  pubkey: string;
-  npub: string;
-  nip05: string | null;
+  id?: string;
+  pubkey?: string;
+  npub?: string;
+  nip05?: string | null;
   email: string | null;
-  member: boolean;
-  steward: boolean;
-  hubRole: HubRole | null;
-  authMode: "belfry" | "demo";
-  profile: {
+  name?: string;
+  avatarUrl?: string | null;
+  authProvider?: string | null;
+  role?: HubRole;
+  approved?: boolean;
+  lastSeenAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  member?: boolean;
+  steward?: boolean;
+  hubRole?: HubRole | null;
+  authMode?: "belfry" | "demo";
+  profile?: {
     name?: string | null;
     displayName?: string | null;
     picture?: string | null;
     nip05?: string | null;
     about?: string | null;
-  };
+  } | null;
 }
 
 export interface SessionResponse {
   authenticated: boolean;
+  session?: {
+    pubkey: string;
+    mode: "belfry" | "demo";
+    email: string | null;
+    [key: string]: unknown;
+  } | null;
   role: HubRole;
+  approved?: boolean;
   canEdit: boolean;
   canManageRooms: boolean;
+  canManageUsers?: boolean;
+  authProvider?: string | null;
   user: SessionUser | null;
   belfryOrigin: string;
   demoEnabled: boolean;
@@ -343,9 +362,9 @@ export interface UploadResponse {
 
 export function displayNameForUser(user: SessionUser | null | undefined): string {
   if (!user) return "Guest";
-  const name = user.profile?.displayName || user.profile?.name;
+  const name = user.profile?.displayName || user.profile?.name || user.name;
   if (name && name.trim()) return name.trim();
   if (user.nip05) return user.nip05;
   if (user.email) return user.email;
-  return user.npub.slice(0, 16);
+  return (user.npub ?? user.pubkey ?? user.id ?? "Guest").slice(0, 16);
 }

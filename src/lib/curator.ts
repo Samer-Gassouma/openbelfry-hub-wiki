@@ -9,6 +9,12 @@ import {
   type Room,
 } from "./db";
 import { getVoiceEngineUrl } from "./voice-utils";
+import { fallbackHeaders, isRateLimitOrQuotaError } from "./fallback-fetch";
+import {
+  deleteTableRowFromPg,
+  isPostgresEnabled,
+  syncTableRowById,
+} from "./pg";
 
 type Db = ReturnType<typeof getDb>;
 
@@ -91,7 +97,7 @@ export interface ClassifyPostInput {
   apply?: boolean;
 }
 
-export type ClassifyEngine = "local-embeddings" | "ollama" | "heuristic";
+export type ClassifyEngine = "gemini" | "local-embeddings" | "ollama" | "heuristic";
 
 export interface ClassifyPostResult {
   space: SpaceSummary;
@@ -732,6 +738,7 @@ function insertCategoryRow(
       (id, name, slug, description, space_id, color, icon, created_at, updated_at)
      VALUES (@id, @name, @slug, @description, @spaceId, @color, @icon, @createdAt, @updatedAt)`,
   ).run(category);
+  syncTableRowById(db, "categories", category.id);
   return category;
 }
 
@@ -759,7 +766,16 @@ function logAction(
       (id, action, target_type, target_id, target_name, reasoning, model_used, created_at)
      VALUES (@id, @action, @targetType, @targetId, @targetName, @reasoning, @modelUsed, @createdAt)`,
   ).run(entry);
+  syncTableRowById(db, "curator_actions", entry.id);
   return entry;
+}
+
+function syncWikiPageRow(db: Db, pageId: string): void {
+  syncTableRowById(db, "wiki_pages", pageId);
+}
+
+function syncCategoryRow(db: Db, categoryId: string): void {
+  syncTableRowById(db, "categories", categoryId);
 }
 
 function spaceToSummary(room: Room): SpaceSummary {
@@ -936,7 +952,7 @@ export async function getCuratorStatus(): Promise<CuratorStatus> {
   try {
     const response = await fetchWithTimeout(
       `${voiceEndpoint}/health`,
-      { method: "GET" },
+      { method: "GET", headers: fallbackHeaders() },
       EMBEDDING_HEALTH_TIMEOUT_MS,
     );
     if (response.ok) {
@@ -1035,7 +1051,7 @@ async function callLocalClassify(
       `${getVoiceEngineUrl()}/classify`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: fallbackHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ text, candidates, top_k: topK }),
       },
       EMBEDDING_CLASSIFY_TIMEOUT_MS,
@@ -1271,6 +1287,8 @@ async function decideClassification(
   spaces: Room[],
   categories: Category[],
 ): Promise<{ decision: Decision; modelUsed: string; engine: ClassifyEngine }> {
+  const gemini = await classifyWithGemini(text, title, spaces, categories);
+  if (gemini) return gemini;
   const local = await classifyWithLocalEmbeddings(text, title, spaces, categories);
   if (local) return local;
   return {
@@ -1278,6 +1296,122 @@ async function decideClassification(
     modelUsed: FALLBACK_MODEL,
     engine: "heuristic",
   };
+}
+
+/** Primary cloud classifier: Gemini, with graceful fallback to local engines. */
+async function classifyWithGemini(
+  text: string,
+  title: string,
+  spaces: Room[],
+  categories: Category[],
+): Promise<{ decision: Decision; modelUsed: string; engine: ClassifyEngine } | null> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+  const spaceList = spaces
+    .map((space) => `- ${space.id} | ${space.name} | ${space.description}`)
+    .join("\n");
+  const categoryList = categories
+    .map((category) => `- ${category.id} | ${category.name} | ${category.description}`)
+    .join("\n");
+  const prompt = `Classify this community wiki post into an existing hub space and category, or suggest new ones when nothing fits.
+
+Title: ${title || "(none)"}
+Post:
+"""
+${text.slice(0, 6000)}
+"""
+
+Existing spaces:
+${spaceList || "(none)"}
+
+Existing categories:
+${categoryList || "(none)"}
+
+Return ONLY a JSON object:
+{
+  "spaceAction": "assign" | "create",
+  "spaceId": string | null,
+  "spaceName": string,
+  "spaceDescription": string,
+  "spaceZoneType": "indoor" | "outdoor",
+  "categoryAction": "assign" | "create",
+  "categoryId": string | null,
+  "categoryName": string,
+  "categoryDescription": string,
+  "reasoning": string
+}`;
+  try {
+    const response = await fetchWithTimeout(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json", temperature: 0.1 },
+        }),
+      },
+      15_000,
+    );
+    if (!response.ok) {
+      const body = await response.text().catch(() => "");
+      if (isRateLimitOrQuotaError(response.status, body)) {
+        console.warn(
+          `[curator] Gemini classify rate-limited (HTTP ${response.status}); falling back to local embeddings.`,
+        );
+      }
+      return null;
+    }
+    const payload = (await response.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const raw = (payload.candidates?.[0]?.content?.parts ?? [])
+      .map((part) => (typeof part.text === "string" ? part.text : ""))
+      .join("")
+      .trim();
+    if (!raw) return null;
+    const jsonStart = raw.indexOf("{");
+    const jsonEnd = raw.lastIndexOf("}");
+    if (jsonStart < 0 || jsonEnd <= jsonStart) return null;
+    const parsed = JSON.parse(raw.slice(jsonStart, jsonEnd + 1)) as Record<string, unknown>;
+    const str = (value: unknown): string | undefined =>
+      typeof value === "string" && value.trim() ? value.trim() : undefined;
+
+    const categoryAction: TaxonomyAction =
+      parsed.categoryAction === "create" ? "create" : "assign";
+    const spaceAction: TaxonomyAction =
+      parsed.spaceAction === "create" ? "create" : "assign";
+
+    const spaceId = str(parsed.spaceId);
+    const space = spaceId ? spaces.find((entry) => entry.id === spaceId) : undefined;
+    if (spaceAction === "assign" && !space) return null;
+    const categoryId = str(parsed.categoryId);
+    const category = categoryId ? categories.find((entry) => entry.id === categoryId) : undefined;
+    if (categoryAction === "assign" && !category) return null;
+
+    const decision: Decision = {
+      spaceAction,
+      spaceId: space?.id,
+      spaceName: space?.name ?? str(parsed.spaceName),
+      spaceDescription: space?.description ?? str(parsed.spaceDescription),
+      spaceZoneType: space?.zoneType ?? (parsed.spaceZoneType === "outdoor" ? "outdoor" : "indoor"),
+      categoryAction,
+      categoryId: category?.id,
+      categoryName: category?.name ?? str(parsed.categoryName),
+      categoryDescription: category?.description ?? str(parsed.categoryDescription),
+      categoryColor: str(parsed.categoryColor),
+      categoryIcon: str(parsed.categoryIcon),
+      reasoning: str(parsed.reasoning) ?? "Classified by Gemini.",
+    };
+    return { decision, modelUsed: `gemini:${model}`, engine: "gemini" };
+  } catch (error) {
+    console.warn(
+      "[curator] Gemini classify failed:",
+      error instanceof Error ? error.message : String(error),
+    );
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1764,6 +1898,7 @@ export async function classifyAndCuratePost(
           icon: nextIcon,
           updatedAt,
         };
+        syncCategoryRow(db, updated.id);
         categorySummary = categoryToSummary(updated);
         actions.push(
           logAction(
@@ -1807,6 +1942,7 @@ export async function classifyAndCuratePost(
         db.prepare(
           `UPDATE wiki_pages SET category_id = ?, room_id = ?, updated_at = ? WHERE id = ?`,
         ).run(categorySummary.id, spaceSummary.id, nowIso(), page.id);
+        syncWikiPageRow(db, page.id);
         actions.push(
           logAction(
             db,
@@ -1946,10 +2082,19 @@ export async function organizeTaxonomy(
     for (const duplicate of ordered.slice(1)) {
       const reasoning = `Merged duplicate category "${duplicate.name}" into "${canonical.name}".`;
       if (apply) {
+        const affectedRows = db
+          .prepare("SELECT id FROM wiki_pages WHERE category_id = ?")
+          .all(duplicate.id) as Array<{ id: string }>;
         db.prepare(
           `UPDATE wiki_pages SET category_id = ?, updated_at = ? WHERE category_id = ?`,
         ).run(canonical.id, now, duplicate.id);
         db.prepare("DELETE FROM categories WHERE id = ?").run(duplicate.id);
+        for (const row of affectedRows) {
+          syncWikiPageRow(db, row.id);
+        }
+        if (isPostgresEnabled()) {
+          deleteTableRowFromPg("categories", duplicate.id);
+        }
         logAction(
           db,
           "merge_category",
@@ -1987,6 +2132,7 @@ export async function organizeTaxonomy(
         now,
         category.id,
       );
+      syncCategoryRow(db, category.id);
       logAction(
         db,
         "edit_category",
@@ -2108,6 +2254,7 @@ export async function organizeTaxonomy(
          SET category_id = ?, room_id = ?, updated_at = ?
          WHERE id = ?`,
       ).run(targetCategory.id, targetRoomId, now, page.id);
+      syncWikiPageRow(db, page.id);
       logAction(db, "assign_post", "post", page.id, page.title, reasoning, modelUsed);
     }
     changes.push({

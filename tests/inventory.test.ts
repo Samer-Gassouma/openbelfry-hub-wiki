@@ -638,7 +638,7 @@ describe("inventory REST APIs and RBAC", () => {
     expect(missingDelete.status).toBe(404);
   });
 
-  it("allows signed-in members to PATCH only status but hosts/admins may edit any field", async () => {
+  it("rejects view-only members and allows editors, hosts, and admins to PATCH items", async () => {
     const itemId = "inv-item-acoustic-guitar";
     const pathName = `/api/inventory/items/${itemId}`;
 
@@ -648,7 +648,7 @@ describe("inventory REST APIs and RBAC", () => {
     );
     expect(unauthPatch.status).toBe(401);
 
-    // Member can update status only.
+    // View-only members cannot update status either.
     const memberStatus = await inventoryItemPatch(
       makeRequest(pathName, {
         method: "PATCH",
@@ -657,9 +657,9 @@ describe("inventory REST APIs and RBAC", () => {
       }),
       routeContext(itemId),
     );
-    expect(memberStatus.status).toBe(200);
-    expect((await memberStatus.json()).item.status).toBe("in_use");
-    expect(getInventoryItemById(itemId)?.status).toBe("in_use");
+    expect(memberStatus.status).toBe(403);
+    expect((await memberStatus.json()).error).toBe("forbidden");
+    expect(getInventoryItemById(itemId)?.status).toBe("available");
 
     // Member cannot edit any other field, alone or alongside status.
     const memberName = await inventoryItemPatch(
@@ -685,15 +685,16 @@ describe("inventory REST APIs and RBAC", () => {
     expect(getInventoryItemById(itemId)?.name).toBe("Acoustic Guitar");
     expect(getInventoryItemById(itemId)?.shelfLabel).toBe("Main Hall · Instrument Rack");
 
-    const memberInvalidStatus = await inventoryItemPatch(
+    // Host validation still reports 400 for an invalid status.
+    const hostInvalidStatus = await inventoryItemPatch(
       makeRequest(pathName, {
         method: "PATCH",
         body: { status: "smashed" },
-        cookie: cookieFor("member"),
+        cookie: cookieFor("host"),
       }),
       routeContext(itemId),
     );
-    expect(memberInvalidStatus.status).toBe(400);
+    expect(hostInvalidStatus.status).toBe(400);
 
     // Host can edit any field.
     const hostPatch = await inventoryItemPatch(
@@ -781,7 +782,8 @@ describe("inventory REST APIs and RBAC", () => {
       }),
       routeContext("missing-item"),
     );
-    expect(memberMissing.status).toBe(404);
+    expect(memberMissing.status).toBe(403);
+    expect((await memberMissing.json()).error).toBe("forbidden");
   });
 });
 

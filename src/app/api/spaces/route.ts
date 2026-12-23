@@ -2,14 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 
 import {
   errorJson,
-  getRequestAuth,
+  getUnifiedRequestAuth,
   NO_STORE,
   pickField,
   readJsonObject,
   toFiniteNumber,
   toTrimmedString,
+  VIEW_ONLY_MESSAGE,
 } from "@/lib/api-helpers";
 import { createRoom, getRoom, listRooms } from "@/lib/db";
+import { ensurePgHydrated, flushPgWrites } from "@/lib/pg";
 import { actorLabelForSession, logSpaceAction } from "@/lib/taxonomy";
 
 export const dynamic = "force-dynamic";
@@ -17,18 +19,20 @@ export const runtime = "nodejs";
 
 /** GET /api/spaces — list spaces (rooms and outdoor zones). */
 export async function GET() {
+  await ensurePgHydrated();
   return NextResponse.json({ spaces: listRooms() }, { status: 200, headers: NO_STORE });
 }
 
-/** POST /api/spaces — create a space (host/admin only). */
+/** POST /api/spaces — create a space (editor/host/admin). */
 export async function POST(request: NextRequest) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
   if (!auth.canManageRooms) {
-    return errorJson(403, "forbidden", "Only hosts and admins can manage spaces.");
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
+  await ensurePgHydrated();
 
   const body = await readJsonObject(request);
   if (!body) {
@@ -81,6 +85,7 @@ export async function POST(request: NextRequest) {
       actorLabelForSession(auth.session),
     );
 
+    await flushPgWrites();
     return NextResponse.json({ space }, { status: 201, headers: NO_STORE });
   } catch (error) {
     return errorJson(

@@ -617,7 +617,7 @@ describe("RBAC for taxonomy mutations", () => {
     expect(memberPost.status).toBe(403);
     const memberPostBody = (await memberPost.json()) as { error: string; message: string };
     expect(memberPostBody.error).toBe("forbidden");
-    expect(memberPostBody.message).toMatch(/hosts? and admins?/i);
+    expect(memberPostBody.message).toMatch(/view-only|editor/i);
     expect(listCategories().some((entry) => entry.name === "Member Category")).toBe(false);
 
     const viewerPost = await categoriesPost(
@@ -744,7 +744,7 @@ describe("RBAC for taxonomy mutations", () => {
     expect(memberPost.status).toBe(403);
     const memberBody = (await memberPost.json()) as { error: string; message: string };
     expect(memberBody.error).toBe("forbidden");
-    expect(memberBody.message).toMatch(/hosts? and admins?/i);
+    expect(memberBody.message).toMatch(/view-only|editor/i);
 
     const hostPost = await spacesPost(
       makeRequest("/api/spaces", {

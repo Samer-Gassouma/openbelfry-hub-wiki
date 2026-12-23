@@ -4,6 +4,12 @@ import path from "node:path";
 
 import Database from "better-sqlite3";
 
+import {
+  deleteTableRowFromPg,
+  isPostgresEnabled,
+  syncTableRowById,
+  syncTableRowToPg,
+} from "./pg";
 import type { HubRole } from "./types";
 
 type Db = InstanceType<typeof Database>;
@@ -166,12 +172,44 @@ export interface WikiPageFilters {
   parentSlug?: string | null;
 }
 
+const FALLBACK_DATA_DIR = "/tmp/openbelfry-data";
+
+function prepareDataDir(dir: string): boolean {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(path.join(dir, "uploads"), { recursive: true });
+    fs.accessSync(dir, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves the writable data directory. On Vercel (read-only filesystem) or
+ * whenever the configured/default directory is not writable, falls back to
+ * `/tmp/openbelfry-data` so serverless lambdas never crash with EROFS.
+ */
 export function getDataDir(): string {
   const configured = process.env.DATA_DIR?.trim();
-  const dir = configured ? path.resolve(configured) : path.join(process.cwd(), "data");
-  fs.mkdirSync(dir, { recursive: true });
-  fs.mkdirSync(path.join(dir, "uploads"), { recursive: true });
-  return dir;
+  const candidates: string[] = [];
+  if (configured) {
+    candidates.push(path.resolve(configured));
+  } else {
+    candidates.push(path.join(process.cwd(), "data"));
+  }
+  if (process.env.VERCEL === "1") {
+    candidates.unshift(FALLBACK_DATA_DIR);
+  } else {
+    candidates.push(FALLBACK_DATA_DIR);
+  }
+
+  for (const candidate of candidates) {
+    if (prepareDataDir(candidate)) return candidate;
+  }
+  // Last resort: return the fallback path without throwing so callers report a
+  // clearer downstream error.
+  return FALLBACK_DATA_DIR;
 }
 
 export function getUploadsDir(): string {
@@ -312,7 +350,7 @@ function mapPage(row: PageRow): WikiPage {
     pinX: row.pin_x,
     pinY: row.pin_y,
     pinZ: row.pin_z,
-    requiredRole: (["viewer", "member", "host", "admin"].includes(row.required_role)
+    requiredRole: (["viewer", "member", "editor", "host", "admin"].includes(row.required_role)
       ? row.required_role
       : "viewer") as HubRole,
     stewardContact: row.steward_contact,
@@ -1417,6 +1455,7 @@ export function createRoom(input: RoomInput): Room {
     )
     .run(room);
 
+  syncTableRowById(getDb(), "rooms", room.id);
   return room;
 }
 
@@ -1449,6 +1488,7 @@ export function updateRoom(id: string, patch: Partial<RoomInput>): Room | null {
     )
     .run(next);
 
+  syncTableRowById(getDb(), "rooms", next.id);
   return next;
 }
 
@@ -1464,6 +1504,8 @@ export interface DeleteRoomResult {
  */
 export function deleteRoom(id: string): DeleteRoomResult {
   const db = getDb();
+  const affectedPageIds: string[] = [];
+  const affectedCategoryIds: string[] = [];
   const remove = db.transaction((): DeleteRoomResult => {
     const existing = db.prepare("SELECT id FROM rooms WHERE id = ?").get(id) as
       | { id: string }
@@ -1472,12 +1514,20 @@ export function deleteRoom(id: string): DeleteRoomResult {
       return { deleted: false, unlinkedPosts: 0, unlinkedCategories: 0 };
     }
 
+    const pageRows = db
+      .prepare("SELECT id FROM wiki_pages WHERE room_id = ?")
+      .all(id) as Array<{ id: string }>;
+    affectedPageIds.push(...pageRows.map((row) => row.id));
     const posts = db.prepare("UPDATE wiki_pages SET room_id = NULL WHERE room_id = ?").run(id);
     let unlinkedCategories = 0;
     const hasCategories = db
       .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'categories'")
       .get() as { 1: number } | undefined;
     if (hasCategories) {
+      const categoryRows = db
+        .prepare("SELECT id FROM categories WHERE space_id = ?")
+        .all(id) as Array<{ id: string }>;
+      affectedCategoryIds.push(...categoryRows.map((row) => row.id));
       const categories = db
         .prepare("UPDATE categories SET space_id = NULL WHERE space_id = ?")
         .run(id);
@@ -1491,7 +1541,17 @@ export function deleteRoom(id: string): DeleteRoomResult {
       unlinkedCategories,
     };
   });
-  return remove();
+  const result = remove();
+  if (result.deleted && isPostgresEnabled()) {
+    deleteTableRowFromPg("rooms", id);
+    for (const pageId of affectedPageIds) {
+      syncTableRowById(db, "wiki_pages", pageId);
+    }
+    for (const categoryId of affectedCategoryIds) {
+      syncTableRowById(db, "categories", categoryId);
+    }
+  }
+  return result;
 }
 
 /** Idempotently adds the curator-owned `category_id` column when first needed. */
@@ -1507,6 +1567,7 @@ export function setWikiPageCategoryId(pageId: string, categoryId: string | null)
   const db = getDb();
   ensureWikiPageCategoryIdColumn(db);
   db.prepare("UPDATE wiki_pages SET category_id = ? WHERE id = ?").run(categoryId, pageId);
+  syncTableRowById(db, "wiki_pages", pageId);
 }
 
 // ---------------------------------------------------------------------------
@@ -1650,6 +1711,11 @@ export function createWikiPage(input: WikiPageInput): WikiPage {
   if (input.categoryId !== undefined) {
     setWikiPageCategoryId(page.id, input.categoryId?.trim() || null);
   }
+  syncTableRowById(db, "wiki_pages", page.id);
+  const latestRevision = db
+    .prepare("SELECT * FROM wiki_revisions WHERE page_id = ? ORDER BY id DESC LIMIT 1")
+    .get(page.id) as Record<string, unknown> | undefined;
+  syncTableRowToPg("wiki_revisions", latestRevision);
   return page;
 }
 
@@ -1753,6 +1819,11 @@ export function updateWikiPage(slug: string, patch: WikiPagePatch): WikiPage | n
   if (patch.categoryId !== undefined) {
     setWikiPageCategoryId(next.id, patch.categoryId?.trim() || null);
   }
+  syncTableRowById(db, "wiki_pages", next.id);
+  const latestRevision = db
+    .prepare("SELECT * FROM wiki_revisions WHERE page_id = ? ORDER BY id DESC LIMIT 1")
+    .get(next.id) as Record<string, unknown> | undefined;
+  syncTableRowToPg("wiki_revisions", latestRevision);
 
   return next;
 }
