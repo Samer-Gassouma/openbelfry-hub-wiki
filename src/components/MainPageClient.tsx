@@ -46,49 +46,34 @@ interface QuickLink {
   note: string;
 }
 
-const COMING_LINKS: QuickLink[] = [
+const EDITION_LINKS: QuickLink[] = [
   {
-    title: "Welcome to Valley of the Commons",
-    slug: "welcome-to-valley-of-the-commons",
-    note: "What the valley is and the nine weekly worlds.",
+    title: "Valley of the Commons — Second Edition (2027)",
+    slug: "valley-of-the-commons-2027",
+    note: "4 July – 5 September 2027 · Nine weeks, nine worlds to explore.",
   },
   {
-    title: "Visiting & Preparing for the Valley",
-    slug: "visiting-and-getting-here",
-    note: "Travel, arrival orientation, and what to expect.",
-  },
-  {
-    title: "Belfry Accounts & House Culture",
-    slug: "belfry-accounts-and-roles",
-    note: "Roles, commoning etiquette, and how to take part.",
+    title: "Commons Hub & Höllental",
+    slug: "commons-hub-and-hoellental",
+    note: "Event spaces, fablab, atelier, outdoor gym, and the alpine valley south of Vienna.",
   },
 ];
 
-const HERE_LINKS: QuickLink[] = [
+const ARCHIVE_LINKS: QuickLink[] = [
   {
-    title: "Community Kitchen & Coffee Bar",
-    slug: "espresso-machine-coffee-bar",
-    note: "Espresso bar, shared cooking, and kitchen upkeep.",
+    title: "2026 Edition Archive",
+    slug: "2026-edition-archive",
+    note: "Four immersive modules, collaborators, and community partners.",
   },
   {
-    title: "Quiet Coworking & Call Booths",
-    slug: "quiet-coworking-call-booths",
-    note: "Focus hours, monitor desks, and booking booths.",
+    title: "The Valley Is Starting to Take Shape",
+    slug: "the-valley-is-starting-to-take-shape",
+    note: "May 2026 field update on partners, local allies, and valley buildings.",
   },
   {
-    title: "Hardware Workshop",
-    slug: "workshops-hardware-and-tools",
-    note: "Soldering, fume extraction, 3D printers, and tools.",
-  },
-  {
-    title: "Main Hall",
-    slug: "main-hall-and-gatherings",
-    note: "Weekly sessions, lightning talks, and AV setup.",
-  },
-  {
-    title: "Alpine Trails & Courtyard",
-    slug: "alpine-trails-rivers-and-outdoor-life",
-    note: "Trails, rivers, forest walks, and quiet hours.",
+    title: "Sponsorships (2026 Edition)",
+    slug: "sponsorships-2026",
+    note: "Sponsorship tiers and ways to support the commons.",
   },
 ];
 
@@ -258,9 +243,9 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
               Valley of the Commons Wiki
             </h1>
             <p className="mt-3 max-w-2xl text-base leading-relaxed break-words text-muted-foreground">
-              The shared community wiki for Commons Hub, Austria. Read it if you are
-              thinking of coming, or if you are already here and want to know how
-              the rooms, tools, and house rules work.
+              The shared community wiki for Valley of the Commons at Commons Hub,
+              Austria. Explore the 2027 Second Edition, venue &amp; Höllental
+              location, 2026 archive, and add new community pages.
             </p>
           </div>
 
@@ -288,17 +273,17 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
         className="mt-7 grid w-full min-w-0 grid-cols-1 gap-4 md:grid-cols-2"
       >
         <QuickStartCard
-          heading="Thinking of coming?"
-          intro="Start with these three posts before you plan your trip."
-          links={COMING_LINKS}
+          heading="2027 Edition & Venue"
+          intro="Everything about the upcoming Second Edition and the Commons Hub venue."
+          links={EDITION_LINKS}
           icon={Compass}
           accent="sage"
           subPostCountByParent={subPostCountByParent}
         />
         <QuickStartCard
-          heading="Already at Commons Hub?"
-          intro="The practical guides for everyday life around the building."
-          links={HERE_LINKS}
+          heading="2026 Archive & Updates"
+          intro="Look back at the 2026 edition and follow the latest updates."
+          links={ARCHIVE_LINKS}
           icon={MapPin}
           accent="glow"
           subPostCountByParent={subPostCountByParent}
