@@ -12,11 +12,13 @@ import { POST as wikiPost } from "@/app/api/wiki/route";
 import { closeDb } from "@/lib/db";
 import { createDemoSession } from "@/lib/demo-data";
 import { buildPgPoolConfig } from "@/lib/pg";
+import { canEditWiki } from "@/lib/rbac";
 import { SESSION_COOKIE_NAME, sealSession } from "@/lib/session";
 import type { HubRole } from "@/lib/types";
 import {
   isAdminEmail,
   listUsers,
+  updateUserRoleAndApproval,
   upsertUserOnLogin,
 } from "@/lib/users";
 
@@ -163,18 +165,59 @@ describe("ADMIN_EMAILS login promotion", () => {
     expect(adminAgain.approved).toBe(true);
   });
 
-  it("defaults other emails to view-only members pending approval", async () => {
-    const member = await upsertUserOnLogin({
-      id: "supabase-member-user",
+  it("auto-approves new non-admin signups as editors with edit access", async () => {
+    const newUser = await upsertUserOnLogin({
+      id: "supabase-new-user",
       email: "visitor@example.com",
       name: "Visitor",
+      avatarUrl: null,
+      authProvider: "supabase_email",
+    });
+
+    expect(newUser.role).toBe("editor");
+    expect(newUser.approved).toBe(true);
+    expect(canEditWiki(newUser.role)).toBe(true);
+  });
+
+  it("respects explicit default roles and preserves role/approval on later logins", async () => {
+    const member = await upsertUserOnLogin({
+      id: "supabase-member-user",
+      email: "member@example.com",
+      name: "Member",
       avatarUrl: null,
       authProvider: "supabase_email",
       defaultRole: "member",
     });
 
     expect(member.role).toBe("member");
-    expect(member.approved).toBe(false);
+    expect(member.approved).toBe(true);
+    expect(canEditWiki(member.role)).toBe(false);
+
+    // Re-login keeps an explicitly assigned member role.
+    const memberAgain = await upsertUserOnLogin({
+      id: "supabase-member-user",
+      email: "member@example.com",
+      name: "Member",
+      avatarUrl: null,
+      authProvider: "supabase_email",
+    });
+    expect(memberAgain.role).toBe("member");
+    expect(memberAgain.approved).toBe(true);
+
+    // Admin changes to role and approval stick across subsequent logins.
+    await updateUserRoleAndApproval("supabase-member-user", {
+      role: "editor",
+      approved: false,
+    });
+    const preserved = await upsertUserOnLogin({
+      id: "supabase-member-user",
+      email: "member@example.com",
+      name: "Member",
+      avatarUrl: null,
+      authProvider: "supabase_email",
+    });
+    expect(preserved.role).toBe("editor");
+    expect(preserved.approved).toBe(false);
   });
 });
 
@@ -304,8 +347,8 @@ describe("Write endpoint RBAC with view-only members", () => {
     title,
     summary: "A test post created through the dual-auth RBAC suite.",
     markdownBody: "Body content for the test post.",
-    categoryId: "cat-local-resources",
-    roomId: "kitchen-coffee",
+    categoryId: "cat-venue-location",
+    roomId: "commons-hub",
     entryType: "post",
   });
 

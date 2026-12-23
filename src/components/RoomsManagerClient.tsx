@@ -212,32 +212,32 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
   }
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
-        <div>
-          <h1 className="font-serif-display text-3xl">
+    <div className="mx-auto w-full min-w-0 max-w-3xl overflow-x-hidden">
+      <header className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4">
+        <div className="min-w-0">
+          <h1 className="font-serif-display text-2xl leading-tight sm:text-3xl">
             Spaces
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-1 text-sm break-words text-muted-foreground">
             Rooms and outdoor zones across Valley of the Commons at Commons Hub, Austria.
           </p>
         </div>
         {canManage ? (
-          <Button type="button" size="sm" onClick={openCreate}>
+          <Button type="button" size="sm" onClick={openCreate} className="w-full sm:w-auto">
             <Plus />
             Add space
           </Button>
         ) : null}
       </header>
 
-      <div className="mt-6 overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+      <div className="mt-6 max-w-full min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-sm">
         {rooms.length === 0 ? (
           <p className="p-6 text-center text-sm text-muted-foreground">
             No spaces have been added yet.
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <div className="no-scrollbar w-full max-w-full overflow-x-auto">
+            <table className="w-full min-w-[560px] text-sm">
               <thead className="bg-sidebar text-left text-xs tracking-wide text-muted-foreground uppercase">
                 <tr className="border-b border-border">
                   <th className="px-4 py-2.5 font-medium">Name</th>
@@ -281,7 +281,7 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
                           type="button"
                           variant="ghost"
                           size="sm"
-                          className="h-7 px-2"
+                          className="h-10 min-w-10 px-2 sm:h-7 sm:min-w-0"
                           onClick={() => openEdit(room)}
                           aria-label={`Edit ${room.name}`}
                           title="Edit space"
@@ -292,7 +292,7 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
                           type="button"
                           variant="ghost"
                           size="sm"
-                          className="h-7 px-2 hover:bg-destructive/10 hover:text-destructive"
+                          className="h-10 min-w-10 px-2 hover:bg-destructive/10 hover:text-destructive sm:h-7 sm:min-w-0"
                           onClick={() => openDelete(room)}
                           aria-label={`Delete ${room.name}`}
                           title="Delete space"
@@ -310,7 +310,7 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
       </div>
 
       <Dialog open={dialogOpen} onOpenChange={handleDialogChange}>
-        <DialogContent>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto p-4 sm:p-6 [&>button.absolute]:top-2 [&>button.absolute]:right-2 [&>button.absolute]:inline-flex [&>button.absolute]:size-10 [&>button.absolute]:items-center [&>button.absolute]:justify-center [&>button.absolute]:rounded-full [&>button.absolute]:hover:bg-secondary">
           <DialogHeader>
             <DialogTitle>{editingRoom ? "Edit space" : "Add space"}</DialogTitle>
             <DialogDescription>
@@ -452,7 +452,7 @@ export function RoomsManagerClient({ initialRooms, pages }: RoomsManagerClientPr
           }
         }}
       >
-        <DialogContent>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto p-4 sm:p-6 [&>button.absolute]:top-2 [&>button.absolute]:right-2 [&>button.absolute]:inline-flex [&>button.absolute]:size-10 [&>button.absolute]:items-center [&>button.absolute]:justify-center [&>button.absolute]:rounded-full [&>button.absolute]:hover:bg-secondary">
           <DialogHeader>
             <DialogTitle>Delete space</DialogTitle>
             <DialogDescription>

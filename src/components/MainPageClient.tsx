@@ -112,10 +112,10 @@ function QuickStartCard({
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.24, ease: "easeOut" }}
-      className="flex flex-col rounded-2xl border border-border bg-card p-5 shadow-sm"
+      className="flex min-w-0 max-w-full flex-col overflow-hidden rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5"
       aria-label={heading}
     >
-      <div className="flex items-start gap-3">
+      <div className="flex min-w-0 items-start gap-3">
         <span
           className={
             accent === "sage"
@@ -125,7 +125,7 @@ function QuickStartCard({
         >
           <Icon className="size-4.5" aria-hidden="true" />
         </span>
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1 break-words">
           <h2 className="font-serif-display text-lg leading-snug">{heading}</h2>
           <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
             {intro}
@@ -150,10 +150,10 @@ function QuickStartCard({
                     />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-heading transition-colors group-hover:text-primary">
+                    <span className="block text-sm font-medium break-words text-heading transition-colors group-hover:text-primary">
                       {link.title}
                     </span>
-                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                    <span className="mt-0.5 block text-xs break-words text-muted-foreground sm:truncate">
                       {link.note}
                     </span>
                   </span>
@@ -232,48 +232,48 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
       : groups.filter((group) => group.key === activeCategory);
 
   return (
-    <div className="mx-auto max-w-[960px]">
+    <div className="mx-auto w-full min-w-0 max-w-[960px] overflow-x-hidden">
       {session?.authenticated && session.role === "member" ? (
         <MemberViewOnlyBanner role={session.role} className="mb-4" />
       ) : null}
       <section
         aria-label="About this wiki"
-        className="relative overflow-hidden rounded-2xl border border-primary/15 bg-linear-to-br from-[#fff8df] via-[#fffaf0] to-[#f8edd4] p-6 shadow-sm dark:border-sage/25 dark:from-[#13231d] dark:via-[#10201a] dark:to-[#0d1915] sm:p-8"
+        className="relative w-full max-w-full overflow-hidden rounded-2xl border border-primary/15 bg-linear-to-br from-[#fff8df] via-[#fffaf0] to-[#f8edd4] p-4 shadow-sm sm:p-8 dark:border-sage/25 dark:from-[#13231d] dark:via-[#10201a] dark:to-[#0d1915]"
       >
-        <div className="flex flex-col gap-5">
+        <div className="flex min-w-0 flex-col gap-5">
           <div className="flex flex-wrap items-center gap-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/valley-logo.png"
               alt="Valley of the Commons emblem"
-              className="size-11 shrink-0 rounded-xl object-contain"
+              className="size-10 shrink-0 rounded-xl object-contain sm:size-11"
             />
-            <span className="inline-flex items-center rounded-full border border-primary/20 bg-card/70 px-3 py-1 text-xs font-medium text-primary dark:border-sage/30 dark:text-foreground">
+            <span className="inline-flex max-w-full items-center rounded-full border border-primary/20 bg-card/70 px-3 py-1 text-xs font-medium break-words text-primary dark:border-sage/30 dark:text-foreground">
               Commons Hub, Austria · 4 July – 5 September 2027
             </span>
           </div>
 
-          <div>
-            <h1 className="font-serif-display text-3xl leading-tight sm:text-4xl">
+          <div className="min-w-0">
+            <h1 className="font-serif-display text-2xl leading-tight break-words sm:text-3xl lg:text-4xl">
               Valley of the Commons Wiki
             </h1>
-            <p className="mt-3 max-w-2xl text-base leading-relaxed text-muted-foreground">
+            <p className="mt-3 max-w-2xl text-base leading-relaxed break-words text-muted-foreground">
               The shared community wiki for Commons Hub, Austria. Read it if you are
               thinking of coming, or if you are already here and want to know how
               the rooms, tools, and house rules work.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-col gap-2.5 min-[420px]:flex-row min-[420px]:flex-wrap min-[420px]:items-center sm:gap-2.5">
             {canCreate ? (
-              <Button asChild className="shadow-sm">
+              <Button asChild className="w-full shadow-sm min-[420px]:w-auto">
                 <Link href="/create" className="no-underline">
                   <Plus aria-hidden="true" />
                   New post
                 </Link>
               </Button>
             ) : null}
-            <Button asChild variant="outline">
+            <Button asChild variant="outline" className="w-full min-[420px]:w-auto">
               <Link href="/rooms" className="no-underline">
                 <DoorOpen aria-hidden="true" />
                 Browse Spaces
@@ -285,7 +285,7 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
 
       <section
         aria-label="Quick start"
-        className="mt-7 grid gap-4 md:grid-cols-2"
+        className="mt-7 grid w-full min-w-0 grid-cols-1 gap-4 md:grid-cols-2"
       >
         <QuickStartCard
           heading="Thinking of coming?"
@@ -305,7 +305,7 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
         />
       </section>
 
-      <section className="mt-12" aria-labelledby="directory-heading">
+      <section className="mt-10 min-w-0 sm:mt-12" aria-labelledby="directory-heading">
         <h2 id="directory-heading" className="font-serif-display text-2xl">
           Posts Directory
         </h2>
@@ -316,7 +316,7 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
         <div
           role="tablist"
           aria-label="Filter posts by category"
-          className="mt-4 flex flex-wrap items-center gap-2"
+          className="no-scrollbar -mx-1 mt-4 flex flex-nowrap items-center gap-2 overflow-x-auto px-1 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0"
         >
           <button
             type="button"
@@ -325,8 +325,8 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
             onClick={() => setActiveCategory("all")}
             className={
               activeCategory === "all"
-                ? "inline-flex items-center gap-1.5 rounded-full border border-primary bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground shadow-sm transition-colors"
-                : "inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/30 hover:text-heading"
+                ? "inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border border-primary bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground shadow-sm transition-colors sm:min-h-0"
+                : "inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/30 hover:text-heading sm:min-h-0"
             }
           >
             All
@@ -343,8 +343,8 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
                 onClick={() => setActiveCategory(group.key)}
                 className={
                   active
-                    ? "inline-flex items-center gap-1.5 rounded-full border border-primary bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground shadow-sm transition-colors"
-                    : "inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/30 hover:text-heading"
+                    ? "inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border border-primary bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground shadow-sm transition-colors sm:min-h-0"
+                    : "inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/30 hover:text-heading sm:min-h-0"
                 }
               >
                 {group.label}
@@ -361,20 +361,20 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
             No posts have been published yet.
           </p>
         ) : (
-          <div className="mt-6 space-y-8">
+          <div className="mt-6 min-w-0 space-y-8">
             {visibleGroups.map((group) => (
               <section
                 key={group.key}
                 id={`category-${group.key}`}
-                className="scroll-mt-20"
+                className="min-w-0 scroll-mt-20"
               >
-                <h3 className="mb-2.5 flex items-center gap-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                <h3 className="mb-2.5 flex min-w-0 items-center gap-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                   <span>{group.label}</span>
                   <span className="text-[11px] font-normal normal-case">
                     {group.pages.length}
                   </span>
                 </h3>
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {group.pages.map((page) => {
                     const subCount = subPostCountByParent.get(page.slug) ?? 0;
                     const relatedCount = relatedCountBySlug.get(page.slug) ?? 0;
@@ -447,13 +447,13 @@ export function MainPageClient({ rooms, pages }: MainPageClientProps) {
         )}
       </section>
 
-      <section className="mt-12" aria-labelledby="recent-heading">
+      <section className="mt-10 min-w-0 sm:mt-12" aria-labelledby="recent-heading">
         <h2 id="recent-heading" className="font-serif-display text-2xl">
           Recently updated Posts &amp; Sub-posts
         </h2>
-        <div className="mt-4 overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+        <div className="mt-4 max-w-full min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+          <div className="no-scrollbar w-full max-w-full overflow-x-auto">
+            <table className="w-full min-w-[560px] text-sm">
               <thead className="bg-sidebar text-left text-xs tracking-wide text-muted-foreground uppercase">
                 <tr className="border-b border-border">
                   <th className="px-4 py-2.5 font-medium">Title</th>

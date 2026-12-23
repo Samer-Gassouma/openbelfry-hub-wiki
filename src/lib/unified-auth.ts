@@ -133,7 +133,6 @@ export async function getUnifiedSession(request?: NextRequest): Promise<BelfrySe
         name,
         avatarUrl,
         authProvider,
-        defaultRole: "member",
       });
       return sessionFromHubUser(dbUser, authProvider, {
         name,
@@ -168,7 +167,16 @@ export async function getUnifiedSession(request?: NextRequest): Promise<BelfrySe
   const defaultRole: HubRole =
     devIdentity || adminEmail
       ? "admin"
-      : requestedRole ?? (session.steward ? "host" : session.member ? "member" : "viewer");
+      : requestedRole ??
+        (authProvider === "demo"
+          ? session.steward
+            ? "host"
+            : session.member
+              ? "member"
+              : "viewer"
+          : session.steward
+            ? "host"
+            : "editor");
 
   const displayName =
     session.profile?.displayName?.trim() ||

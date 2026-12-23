@@ -142,15 +142,9 @@ describe("curator schema and seeding", () => {
     expect(columnNames("wiki_pages")).not.toContain("category_id");
 
     const categories = listCategories();
-    expect(categories).toHaveLength(5);
+    expect(categories).toHaveLength(4);
     expect(categories.map((category) => category.slug).sort()).toEqual(
-      [
-        "community-operations",
-        "events-gatherings",
-        "guides-how-tos",
-        "local-resources",
-        "projects-builds",
-      ].sort(),
+      ["2026-archive", "2027-edition", "updates", "venue-location"].sort(),
     );
     expect(categories.every((category) => category.description.length > 0)).toBe(true);
 
@@ -164,7 +158,7 @@ describe("curator schema and seeding", () => {
     expect(listCuratorLogs()).toEqual([]);
 
     // Idempotent: calling again does not duplicate seeds.
-    expect(listCategories()).toHaveLength(5);
+    expect(listCategories()).toHaveLength(4);
   });
 });
 
@@ -206,8 +200,8 @@ describe("classifyAndCuratePost", () => {
     });
 
     const fetchMock = mockVoiceClassify(
-      { "kitchen-coffee": 0.72, "main-hall": 0.51 },
-      { "cat-events-gatherings": 0.66, "cat-local-resources": 0.38 },
+      { "commons-hub": 0.72, "hoellental": 0.51 },
+      { "cat-updates": 0.66, "cat-2026-archive": 0.38 },
     );
 
     const result = await classifyAndCuratePost({
@@ -220,8 +214,8 @@ describe("classifyAndCuratePost", () => {
 
     expect(result.spaceAction).toBe("assign");
     expect(result.categoryAction).toBe("assign");
-    expect(result.space.id).toBe("kitchen-coffee");
-    expect(result.category.id).toBe("cat-events-gatherings");
+    expect(result.space.id).toBe("commons-hub");
+    expect(result.category.id).toBe("cat-updates");
     expect(result.modelUsed).toBe(EMBEDDING_MODEL);
     expect(result.engine).toBe("local-embeddings");
     expect(result.applied).toBe(true);
@@ -246,23 +240,23 @@ describe("classifyAndCuratePost", () => {
         },
     );
     const spacePayload = classifyBodies.find((body) =>
-      body.candidates.some((candidate) => candidate.id === "outdoor-courtyard"),
+      body.candidates.some((candidate) => candidate.id === "outdoor-gym"),
     );
     const categoryPayload = classifyBodies.find((body) =>
-      body.candidates.some((candidate) => candidate.id === "cat-projects-builds"),
+      body.candidates.some((candidate) => candidate.id === "cat-venue-location"),
     );
-    expect(spacePayload?.candidates.find((c) => c.id === "outdoor-courtyard")?.description).toMatch(
-      /solar|garden|trails/i,
+    expect(spacePayload?.candidates.find((c) => c.id === "outdoor-gym")?.description).toMatch(
+      /outdoor|garden|trails/i,
     );
     expect(
-      categoryPayload?.candidates.find((c) => c.id === "cat-projects-builds")?.description,
-    ).toMatch(/solar|water pump|hardware/i);
+      categoryPayload?.candidates.find((c) => c.id === "cat-venue-location")?.description,
+    ).toMatch(/venue|location|vienna/i);
 
     const row = getDb()
       .prepare("SELECT category_id, room_id FROM wiki_pages WHERE slug = ?")
       .get("community-pasta-night") as { category_id: string | null; room_id: string | null };
-    expect(row.category_id).toBe("cat-events-gatherings");
-    expect(row.room_id).toBe("kitchen-coffee");
+    expect(row.category_id).toBe("cat-updates");
+    expect(row.room_id).toBe("commons-hub");
 
     const logs = listCuratorLogs();
     expect(logs.some((log) => log.action === "assign_post" && log.modelUsed === EMBEDDING_MODEL)).toBe(
@@ -282,26 +276,26 @@ describe("classifyAndCuratePost", () => {
       {
         title: "Solar water pump for the garden",
         content: "A solar water pump irrigates the garden beds.",
-        spaceScores: { "outdoor-courtyard": 0.71, "hardware-lab": 0.45 },
-        categoryScores: { "cat-projects-builds": 0.68, "cat-local-resources": 0.39 },
-        expectedSpace: "outdoor-courtyard",
-        expectedCategories: ["cat-projects-builds"],
+        spaceScores: { "commons-hub": 0.71, "fablab": 0.45 },
+        categoryScores: { "cat-venue-location": 0.68, "cat-2026-archive": 0.39 },
+        expectedSpace: "commons-hub",
+        expectedCategories: ["cat-venue-location"],
       },
       {
         title: "Bike repair corner",
         content: "Tools and a repair stand for fixing bikes in the courtyard.",
-        spaceScores: { "outdoor-courtyard": 0.69, "hardware-lab": 0.52 },
-        categoryScores: { "cat-projects-builds": 0.58, "cat-local-resources": 0.55 },
-        expectedSpace: "outdoor-courtyard",
-        expectedCategories: ["cat-projects-builds", "cat-local-resources"],
+        spaceScores: { "outdoor-gym": 0.69, "atelier": 0.52 },
+        categoryScores: { "cat-venue-location": 0.58, "cat-2027-edition": 0.55 },
+        expectedSpace: "outdoor-gym",
+        expectedCategories: ["cat-venue-location", "cat-2027-edition"],
       },
       {
         title: "Weekly community dinner",
         content: "Shared cooking meal in the kitchen every Friday evening.",
-        spaceScores: { "kitchen-coffee": 0.74, "main-hall": 0.57 },
-        categoryScores: { "cat-events-gatherings": 0.67, "cat-local-resources": 0.36 },
-        expectedSpace: "kitchen-coffee",
-        expectedCategories: ["cat-events-gatherings"],
+        spaceScores: { "commons-hub": 0.74, "hoellental": 0.57 },
+        categoryScores: { "cat-updates": 0.67, "cat-venue-location": 0.36 },
+        expectedSpace: "commons-hub",
+        expectedCategories: ["cat-updates"],
       },
     ];
 
@@ -324,8 +318,8 @@ describe("classifyAndCuratePost", () => {
 
   it("proposes a clean new category when similarity is below the threshold", async () => {
     mockVoiceClassify(
-      { "main-hall": 0.38, "quiet-coworking": 0.31 },
-      { "cat-events-gatherings": 0.22, "cat-local-resources": 0.19, "cat-projects-builds": 0.18 },
+      { "commons-hub": 0.38, "hoellental": 0.31 },
+      { "cat-updates": 0.22, "cat-2026-archive": 0.19, "cat-venue-location": 0.18 },
     );
 
     const result = await classifyAndCuratePost({
@@ -337,7 +331,7 @@ describe("classifyAndCuratePost", () => {
     expect(result.engine).toBe("local-embeddings");
     expect(result.modelUsed).toBe(EMBEDDING_MODEL);
     expect(result.spaceAction).toBe("assign");
-    expect(result.space.id).toBe("main-hall");
+    expect(result.space.id).toBe("commons-hub");
     expect(result.categoryAction).toBe("create");
     expect(result.category.name).toBe("Underwater Basket Weaving");
     expect(result.category.slug).toBe("underwater-basket-weaving");
@@ -354,16 +348,16 @@ describe("classifyAndCuratePost", () => {
 
     const result = await classifyAndCuratePost({
       title: "Autumn community gathering",
-      content: "Join our weekly gathering with lightning talks in the shared hall.",
+      content: "Join our weekly gathering with lightning talks at Commons Hub in the valley.",
       apply: false,
     });
 
     expect(result.modelUsed).toBe("fallback");
     expect(result.engine).toBe("heuristic");
     expect(result.spaceAction).toBe("assign");
-    expect(result.categoryAction).toBe("assign");
-    expect(result.space.id).toBe("main-hall");
-    expect(result.category.slug).toBe("events-gatherings");
+    expect(result.categoryAction).toBe("create");
+    expect(result.space.id).toBe("commons-hub");
+    expect(result.category.slug).toBe("events-and-gatherings");
     expect(result.applied).toBe(false);
     expect(result.actions).toEqual([]);
     expect(listCuratorLogs()).toEqual([]);
@@ -372,13 +366,12 @@ describe("classifyAndCuratePost", () => {
   it("creates missing taxonomy deterministically without throwing when voice-engine is offline", async () => {
     offlineFetch();
 
-    const eventCategory = listCategories().find((category) => category.slug === "events-gatherings");
-    expect(eventCategory).toBeDefined();
-    getDb().prepare("DELETE FROM categories WHERE id = ?").run(eventCategory!.id);
+    const initialCategories = listCategories();
+    expect(initialCategories).toHaveLength(4);
 
     const result = await classifyAndCuratePost({
       title: "Autumn community gathering",
-      content: "Join our weekly gathering with lightning talks in the shared hall.",
+      content: "Join our weekly gathering with lightning talks at Commons Hub in the valley.",
       apply: true,
     });
 
@@ -463,7 +456,7 @@ describe("organizeTaxonomy", () => {
       `INSERT INTO categories
         (id, name, slug, description, space_id, color, icon, created_at, updated_at)
        VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
-    ).run("cat-events-dup", "Events", "events", "", "#d97706", "folder", later, later);
+    ).run("cat-archive-dup", "2026 Archive", "2026-archive-copy", "", "#d97706", "folder", later, later);
     db.prepare(
       `INSERT INTO categories
         (id, name, slug, description, space_id, color, icon, created_at, updated_at)
@@ -477,7 +470,7 @@ describe("organizeTaxonomy", () => {
       markdownBody: "Bring a dish and share recipes.",
     });
     db.prepare("UPDATE wiki_pages SET category_id = ? WHERE slug = ?").run(
-      "cat-events-dup",
+      "cat-archive-dup",
       "friday-potluck",
     );
 
@@ -490,7 +483,7 @@ describe("organizeTaxonomy", () => {
         (change) => change.action === "edit_category" && change.targetId === "cat-build-lab",
       ),
     ).toBe(true);
-    expect(listCategories().some((category) => category.id === "cat-events-dup")).toBe(true);
+    expect(listCategories().some((category) => category.id === "cat-archive-dup")).toBe(true);
     expect(listCuratorLogs()).toEqual([]);
 
     const applied = await organizeTaxonomy({ apply: true });
@@ -498,8 +491,8 @@ describe("organizeTaxonomy", () => {
     expect(applied.summary).toContain("merge");
 
     const categories = listCategories();
-    expect(categories.some((category) => category.id === "cat-events-dup")).toBe(false);
-    expect(categories.some((category) => category.id === "cat-events-gatherings")).toBe(true);
+    expect(categories.some((category) => category.id === "cat-archive-dup")).toBe(false);
+    expect(categories.some((category) => category.id === "cat-2026-archive")).toBe(true);
 
     const buildLab = categories.find((category) => category.id === "cat-build-lab");
     expect(buildLab).toBeDefined();
@@ -511,7 +504,7 @@ describe("organizeTaxonomy", () => {
     const row = db
       .prepare("SELECT category_id FROM wiki_pages WHERE slug = ?")
       .get("friday-potluck") as { category_id: string | null };
-    expect(row.category_id).toBe("cat-events-gatherings");
+    expect(row.category_id).toBe("cat-2026-archive");
 
     const logs = listCuratorLogs();
     expect(logs.some((log) => log.action === "merge_category")).toBe(true);
@@ -530,8 +523,8 @@ describe("organizeTaxonomy", () => {
     });
 
     mockVoiceClassify(
-      { "kitchen-coffee": 0.74, "main-hall": 0.57 },
-      { "cat-events-gatherings": 0.67, "cat-local-resources": 0.36 },
+      { "commons-hub": 0.74, "hoellental": 0.57 },
+      { "cat-updates": 0.67, "cat-2026-archive": 0.36 },
     );
 
     const result = await organizeTaxonomy({ apply: true });
@@ -542,13 +535,13 @@ describe("organizeTaxonomy", () => {
       (change) => change.action === "assign_post" && change.targetName === "Weekly community dinner",
     );
     expect(assignment).toBeDefined();
-    expect(assignment?.reasoning).toContain("Events & Gatherings");
+    expect(assignment?.reasoning).toContain("Updates & Sponsorships");
 
     const row = getDb()
       .prepare("SELECT category_id, room_id FROM wiki_pages WHERE slug = ?")
       .get("weekly-community-dinner") as { category_id: string | null; room_id: string | null };
-    expect(row.category_id).toBe("cat-events-gatherings");
-    expect(row.room_id).toBe("kitchen-coffee");
+    expect(row.category_id).toBe("cat-updates");
+    expect(row.room_id).toBe("commons-hub");
   });
 });
 
@@ -558,8 +551,8 @@ describe("curator API routes", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     const body = (await response.json()) as { categories: Array<{ slug: string }> };
-    expect(body.categories).toHaveLength(5);
-    expect(body.categories.some((category) => category.slug === "guides-how-tos")).toBe(true);
+    expect(body.categories).toHaveLength(4);
+    expect(body.categories.some((category) => category.slug === "updates")).toBe(true);
   });
 
   it("GET /api/curator/status reports ready when the model is present", async () => {
@@ -589,7 +582,7 @@ describe("curator API routes", () => {
     expect(body.model).toBe("qwen2.5:1.5b");
     expect(body.endpoint).toBe("http://127.0.0.1:11434");
     expect(body.spacesCount).toBe(5);
-    expect(body.categoriesCount).toBe(5);
+    expect(body.categoriesCount).toBe(4);
     expect(body.actionsCount).toBe(0);
 
     const warmupCall = fetchMock.mock.calls.find((call) =>
@@ -645,7 +638,7 @@ describe("curator API routes", () => {
     expect(typeof status.latencyMs).toBe("number");
     expect(status.latencyMs).toBeGreaterThanOrEqual(0);
     expect(status.spacesCount).toBe(5);
-    expect(status.categoriesCount).toBe(5);
+    expect(status.categoriesCount).toBe(4);
     expect(status.actionsCount).toBe(0);
     expect(
       fetchMock.mock.calls.some((call) => String(call[0]).endsWith("/api/tags")),
@@ -673,8 +666,8 @@ describe("curator API routes", () => {
     });
 
     mockVoiceClassify(
-      { "main-hall": 0.73, "quiet-coworking": 0.41 },
-      { "cat-events-gatherings": 0.69, "cat-projects-builds": 0.35 },
+      { "commons-hub": 0.73, "hoellental": 0.41 },
+      { "cat-updates": 0.69, "cat-2027-edition": 0.35 },
     );
 
     const response = await classifyPost(
@@ -700,8 +693,8 @@ describe("curator API routes", () => {
       applied: boolean;
       actions: Array<{ action: string }>;
     };
-    expect(body.space.id).toBe("main-hall");
-    expect(body.category.id).toBe("cat-events-gatherings");
+    expect(body.space.id).toBe("commons-hub");
+    expect(body.category.id).toBe("cat-updates");
     expect(body.spaceAction).toBe("assign");
     expect(body.categoryAction).toBe("assign");
     expect(body.engine).toBe("local-embeddings");

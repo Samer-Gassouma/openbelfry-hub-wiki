@@ -1088,13 +1088,13 @@ export function InventoryShelfClient({
   }
 
   return (
-    <div className="mx-auto max-w-[1280px]">
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border pb-2.5">
+    <div className="mx-auto w-full min-w-0 max-w-[1280px] overflow-x-hidden">
+      <header className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-border pb-2.5">
         <div className="min-w-0 flex-1 basis-52">
-          <h1 className="font-serif-display text-2xl leading-tight sm:text-[1.65rem]">
+          <h1 className="font-serif-display text-2xl leading-tight break-words sm:text-[1.65rem]">
             Shelf Inventory
           </h1>
-          <p className="truncate text-xs text-muted-foreground">
+          <p className="text-xs leading-snug break-words text-muted-foreground sm:truncate">
             Tools, supplies, and shared gear across the Commons — grouped by
             shelf, ready to borrow.
           </p>
@@ -1147,12 +1147,13 @@ export function InventoryShelfClient({
         </div>
 
         {canManage ? (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
             <Button
               type="button"
               size="sm"
               variant="outline"
               onClick={openCreateCategory}
+              className="min-h-[40px] flex-1 sm:min-h-0 sm:flex-none"
             >
               <Plus />
               Add Category
@@ -1162,6 +1163,7 @@ export function InventoryShelfClient({
               size="sm"
               onClick={() => openCreateItem()}
               disabled={categories.length === 0}
+              className="min-h-[40px] flex-1 sm:min-h-0 sm:flex-none"
             >
               <Plus />
               Add Item
@@ -1177,7 +1179,7 @@ export function InventoryShelfClient({
             type="button"
             variant="outline"
             size="icon"
-            className="size-7 shrink-0 rounded-full"
+            className="size-9 shrink-0 rounded-full sm:size-7"
             onClick={goPrev}
             disabled={safeIndex <= 0 || categories.length < 2}
             aria-label="Previous category"
@@ -1235,7 +1237,7 @@ export function InventoryShelfClient({
             type="button"
             variant="outline"
             size="icon"
-            className="size-7 shrink-0 rounded-full"
+            className="size-9 shrink-0 rounded-full sm:size-7"
             onClick={goNext}
             disabled={safeIndex >= categories.length - 1 || categories.length < 2}
             aria-label="Next category"
@@ -1296,7 +1298,7 @@ export function InventoryShelfClient({
                 </div>
 
                 {matchingItems.length === 0 ? (
-                  <div className="mt-3 rounded-xl border border-dashed border-border bg-card/60 p-8 text-center text-sm text-muted-foreground">
+                  <div className="mt-3 rounded-xl border border-dashed border-border bg-card/60 p-5 text-center text-sm break-words text-muted-foreground sm:p-8">
                     {matchingCategories.length > 0
                       ? `No items match “${trimmedQuery}”, but there are matching categories above.`
                       : `No categories or items match “${trimmedQuery}”.`}
@@ -1372,7 +1374,7 @@ export function InventoryShelfClient({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.18, ease: "easeOut" }}
-              className="rounded-2xl border border-dashed border-border bg-card/60 p-10 text-center"
+              className="rounded-2xl border border-dashed border-border bg-card/60 p-5 text-center sm:p-10"
             >
               <p className="font-serif-display text-xl text-heading">
                 No inventory categories yet
@@ -1449,7 +1451,7 @@ export function InventoryShelfClient({
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="size-7"
+                      className="size-10 sm:size-7"
                       onClick={() => openEditCategory(activeCategory)}
                       aria-label={`Edit ${activeCategory.name}`}
                       title="Edit category"
@@ -1460,7 +1462,7 @@ export function InventoryShelfClient({
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="size-7 hover:bg-destructive/10 hover:text-destructive"
+                      className="size-10 hover:bg-destructive/10 hover:text-destructive sm:size-7"
                       onClick={() => setDeletingCategory(activeCategory)}
                       aria-label={`Delete ${activeCategory.name}`}
                       title="Delete category"
@@ -1472,11 +1474,11 @@ export function InventoryShelfClient({
               </div>
 
               {shelves.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-border bg-card/60 p-10 text-center">
+                <div className="rounded-2xl border border-dashed border-border bg-card/60 p-5 text-center sm:p-10">
                   <p className="font-serif-display text-lg text-heading">
                     These shelves are empty
                   </p>
-                  <p className="mx-auto mt-1.5 max-w-sm text-sm text-muted-foreground">
+                  <p className="mx-auto mt-1.5 max-w-sm text-sm break-words text-muted-foreground">
                     Add an item to start filling the{" "}
                     {activeCategory.name.toLowerCase()} shelf.
                   </p>
@@ -1484,7 +1486,7 @@ export function InventoryShelfClient({
                     <Button
                       type="button"
                       size="sm"
-                      className="mt-4"
+                      className="mt-4 min-h-[40px]"
                       onClick={() => openCreateItem(activeCategory.id)}
                     >
                       <Plus />
@@ -1569,7 +1571,7 @@ export function InventoryShelfClient({
       >
         <SheetContent
           side="right"
-          className="w-full gap-0 overflow-hidden bg-background p-0 sm:max-w-lg"
+          className="w-full max-w-full gap-0 overflow-x-hidden overflow-y-auto bg-background p-0 sm:max-w-lg [&>button.absolute]:top-2 [&>button.absolute]:right-2 [&>button.absolute]:z-30 [&>button.absolute]:inline-flex [&>button.absolute]:size-10 [&>button.absolute]:items-center [&>button.absolute]:justify-center [&>button.absolute]:rounded-full [&>button.absolute]:bg-card/90 [&>button.absolute]:hover:bg-secondary"
         >
           {selectedItem ? (
             <>

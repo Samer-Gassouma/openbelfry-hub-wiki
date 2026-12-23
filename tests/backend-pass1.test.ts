@@ -10,7 +10,7 @@ import { POST as mediaAnalyzePost } from "@/app/api/media/analyze/route";
 import { POST as wikiRelatedPost } from "@/app/api/wiki/related/route";
 import { GET as wikiListGet } from "@/app/api/wiki/route";
 import { GET as wikiGet } from "@/app/api/wiki/[slug]/route";
-import { closeDb, getDb, getWikiPageBySlug } from "@/lib/db";
+import { closeDb, createWikiPage, getDb, getWikiPageBySlug } from "@/lib/db";
 import { createDemoSession } from "@/lib/demo-data";
 import { SESSION_COOKIE_NAME, sealSession } from "@/lib/session";
 
@@ -97,23 +97,16 @@ describe("Pass 1 database model", () => {
     expect(legacyPage?.entryType).toBe("wiki");
     expect(legacyPage?.relatedSlugs).toEqual([]);
 
-    const thread = getWikiPageBySlug("dialing-in-light-roast-espresso-beans");
-    expect(thread).toMatchObject({
-      entryType: "thread",
-      parentSlug: "espresso-machine-coffee-bar",
-      category: "equipment",
-      roomId: "kitchen-coffee",
+    const post = getWikiPageBySlug("valley-of-the-commons-2027");
+    expect(post).toMatchObject({
+      entryType: "wiki",
+      parentSlug: null,
+      category: "2027-edition",
+      roomId: "commons-hub",
+      relatedSlugs: ["commons-hub-and-hoellental", "2026-edition-archive"],
+      requiredRole: "viewer",
       videoUrl: null,
       audioUrl: null,
-    });
-
-    const post = getWikiPageBySlug("welcome-to-valley-of-the-commons");
-    expect(post).toMatchObject({
-      entryType: "post",
-      parentSlug: null,
-      category: "guide",
-      roomId: "main-hall",
-      relatedSlugs: ["visiting-and-getting-here", "belfry-accounts-and-roles"],
     });
 
     // Re-running initialization does not duplicate seeded entries.
@@ -121,20 +114,48 @@ describe("Pass 1 database model", () => {
     getDb();
     const count = (
       getDb().prepare("SELECT COUNT(*) AS count FROM wiki_pages WHERE slug = ?").get(
-        "welcome-to-valley-of-the-commons",
+        "valley-of-the-commons-2027",
       ) as { count: number }
     ).count;
     expect(count).toBe(1);
   });
 
   it("filters by type/parent, returns threadCount, threads, and related pages", async () => {
+    createWikiPage({
+      slug: "commons-hub-field-notes",
+      title: "Commons Hub Field Notes",
+      category: "venue-location",
+      roomId: "commons-hub",
+      entryType: "wiki",
+      relatedSlugs: ["commons-hub-fablab-notes"],
+      markdownBody: "Notes from Commons Hub.",
+    });
+    createWikiPage({
+      slug: "commons-hub-fablab-notes",
+      title: "Fablab Notes",
+      category: "venue-location",
+      roomId: "fablab",
+      entryType: "thread",
+      parentSlug: "commons-hub-field-notes",
+      markdownBody: "Notes from the fablab.",
+    });
+    createWikiPage({
+      slug: "commons-hub-atelier-notes",
+      title: "Atelier Notes",
+      category: "venue-location",
+      roomId: "atelier",
+      entryType: "thread",
+      parentSlug: "commons-hub-field-notes",
+      markdownBody: "Notes from the atelier.",
+    });
+
     const listResponse = await wikiListGet(makeRequest("/api/wiki?type=thread"));
     const listBody = await listResponse.json();
     expect(listResponse.status).toBe(200);
     expect(listBody.pages).toHaveLength(2);
     const threadSlugs = listBody.pages.map((page: { slug: string }) => page.slug);
-    expect(threadSlugs).toContain("dialing-in-light-roast-espresso-beans");
-    expect(threadSlugs).toContain("what-to-pack-for-alpine-summer");
+    expect(threadSlugs).toContain("commons-hub-fablab-notes");
+    expect(threadSlugs).toContain("commons-hub-atelier-notes");
     expect(listBody.pages[0].threadCount).toBe(0);
 
     const parentsResponse = await wikiListGet(makeRequest("/api/wiki?type=wiki"));
@@ -142,35 +163,37 @@ describe("Pass 1 database model", () => {
     expect(
       parentsBody.pages.every((page: { entryType: string }) => page.entryType !== "thread"),
     ).toBe(true);
-    const espresso = parentsBody.pages.find(
-      (page: { slug: string }) => page.slug === "espresso-machine-coffee-bar",
+    const parent = parentsBody.pages.find(
+      (page: { slug: string }) => page.slug === "commons-hub-field-notes",
     );
-    expect(espresso.threadCount).toBe(1);
+    expect(parent.threadCount).toBe(2);
 
     const detailResponse = await wikiGet(
-      makeRequest("/api/wiki/espresso-machine-coffee-bar"),
-      { params: Promise.resolve({ slug: "espresso-machine-coffee-bar" }) },
+      makeRequest("/api/wiki/commons-hub-field-notes"),
+      { params: Promise.resolve({ slug: "commons-hub-field-notes" }) },
     );
     const detail = await detailResponse.json();
     expect(detailResponse.status).toBe(200);
-    expect(detail.threads).toHaveLength(1);
-    expect(detail.threads[0].slug).toBe("dialing-in-light-roast-espresso-beans");
+    expect(detail.threads).toHaveLength(2);
+    expect(detail.threads.map((thread: { slug: string }) => thread.slug)).toContain(
+      "commons-hub-fablab-notes",
+    );
     expect(detail.parentPage).toBeNull();
     expect(detail.relatedPages).toContainEqual(
       expect.objectContaining({
-        slug: "dialing-in-light-roast-espresso-beans",
+        slug: "commons-hub-fablab-notes",
         entryType: "thread",
       }),
     );
 
     const threadResponse = await wikiGet(
-      makeRequest("/api/wiki/dialing-in-light-roast-espresso-beans"),
-      { params: Promise.resolve({ slug: "dialing-in-light-roast-espresso-beans" }) },
+      makeRequest("/api/wiki/commons-hub-fablab-notes"),
+      { params: Promise.resolve({ slug: "commons-hub-fablab-notes" }) },
     );
     const threadDetail = await threadResponse.json();
     expect(threadDetail.parentPage).toMatchObject({
-      slug: "espresso-machine-coffee-bar",
-      entryType: "post",
+      slug: "commons-hub-field-notes",
+      entryType: "wiki",
     });
   });
 
@@ -190,9 +213,10 @@ describe("Pass 1 database model", () => {
           cookie: await editorCookie(),
         },
         body: JSON.stringify({
-          title: "Dialing in light roast espresso beans",
-          summary: "Grind setting and extraction timing for the Ethiopian beans",
-          content: "18 g in, 36 g out, grind finer for light roasts.",
+          title: "Nine weeks and nine worlds of the 2027 edition",
+          summary: "Second Edition at Commons Hub, Austria from 4 July to 5 September 2027",
+          content:
+            "Commoning, Distributed Computing & Convivial Technologies, AI: Promise & Peril, Prologue to Protopia, Intersect, The Happening, Privacy & Autonomy, More-than-Human, Mutualism & Solidarity Economies.",
         }),
       }),
     );
@@ -204,7 +228,7 @@ describe("Pass 1 database model", () => {
       body.matches.every((match: { entryType: string }) => match.entryType !== "thread"),
     ).toBe(true);
     expect(body.matches.map((match: { slug: string }) => match.slug)).toContain(
-      "espresso-machine-coffee-bar",
+      "valley-of-the-commons-2027",
     );
     expect(["thread", "link", "new"]).toContain(body.suggestedAction);
   });
@@ -220,12 +244,12 @@ describe("Pass 1 database model", () => {
     const form = new FormData();
     form.append(
       "file",
-      new File([new Uint8Array([1, 2, 3, 4])], "coffee-bar-walkthrough.mp3", {
+      new File([new Uint8Array([1, 2, 3, 4])], "commons-hub-walkthrough.mp3", {
         type: "audio/mpeg",
       }),
     );
     form.append("entryType", "thread");
-    form.append("parentSlug", "espresso-machine-coffee-bar");
+    form.append("parentSlug", "valley-of-the-commons-2027");
 
     const response = await mediaAnalyzePost(
       makeRequest("/api/media/analyze", {

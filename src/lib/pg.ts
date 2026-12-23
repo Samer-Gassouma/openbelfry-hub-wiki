@@ -177,8 +177,8 @@ export async function ensurePgSchema(): Promise<void> {
         name TEXT NOT NULL DEFAULT '',
         avatar_url TEXT,
         auth_provider TEXT NOT NULL DEFAULT '',
-        role TEXT NOT NULL DEFAULT 'member',
-        approved BOOLEAN NOT NULL DEFAULT FALSE,
+        role TEXT NOT NULL DEFAULT 'editor',
+        approved BOOLEAN NOT NULL DEFAULT TRUE,
         last_seen_at TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL

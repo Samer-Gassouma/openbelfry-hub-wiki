@@ -696,3 +696,23 @@ Status: **complete** (`npm run typecheck` exits 0; `npm run build` exits 0 with 
 - Tightened base64url signature verification to reject non-canonical encodings.
 - Updated RBAC test expectations for view-only members and added `tests/dual-auth-rbac.test.ts` covering admin email promotion, member defaults, Admin Users API RBAC/approval/self-demotion, and member 403 vs editor/admin success on `POST /api/wiki`.
 - Verification: `rm -rf .next && npm run typecheck && npm run build` → exit 0, zero errors/warnings; `npx eslint src tests` → 0 errors; `npx vitest run` → 270/270 passing.
+
+## 2026-12-23 — Multi-Agent Hardening Run: Auto-Approve, Scraped-Only Content & Mobile Optimization
+
+Status: **complete** (`npm run typecheck`, `npm run lint`, `npm test` → 18 files / 273 passing, `npm run build` clean). Multi-agent run combined three tracks: auto-approval for new sign-ins, scraped-only content enforcement, and a strict mobile-first UI pass.
+
+### Auto-Approve & Scraped-Only Content Tracks
+
+- Auto-approve track updates new-user provisioning/approval defaults across auth and admin flows.
+- Scraped-only content track ensures imported/scraped wiki content is the only content source surfaced by ingestion and curator flows.
+
+### Mobile Optimization (375px / 390px, light + dark, no desktop regression)
+
+- `src/app/globals.css`: set `max-width: 100%` + `overflow-x: clip` on `html`/`body`, media `max-width: 100%`, `.wiki-prose` `max-width: min(72ch, 100%)` + `overflow-wrap: anywhere`, scrollable `.wiki-prose table` and `pre` with touch scrolling, smaller mobile prose type/spacing, and `.no-scrollbar` utility for horizontal pill rails.
+- `WikiShell.tsx` / `TopBar.tsx` / `SidebarNav.tsx`: overflow-clipped shell, compact mobile header with 40px tap targets, shortened labels and hidden secondary actions below `sm`/`lg`, mobile `Sheet` drawer constrained to `w-[280px] max-w-[calc(100vw-2rem)]`, larger mobile nav row heights (`min-h-[44px]`) and safer mobile padding.
+- `MainPageClient.tsx`, `CategoryFeedClient.tsx`, `RoomsManagerClient.tsx`, `DashboardClient.tsx`, `EventsTimelineClient.tsx`: `min-w-0`/`break-words` on flex and grid children, single-column mobile layouts with `sm:`/`lg:` expansion, horizontally scrollable category/sort/filter pills, wrap/stack mobile action bars, scrollable tables with `no-scrollbar`, and compact mobile padding/headings.
+- `InventoryShelfClient.tsx`: overflow-safe header/actions, `min-w-0` root, mobile-sized category controls and drawers, and polished dashed empty states for empty inventory categories/shelves.
+- `WikiArticleClient.tsx`, `WikiEditorClient.tsx`, `SmartPostComposer.tsx`: readable `prose max-w-none break-words` article content, overflow wrappers around markdown, wrapping/stacking action and parent-post bars, scrollable editors/pill rails, and single-column mobile layout grid.
+- `AdminUsersClient.tsx`: mobile stacked user cards below `md` with provider badge, full-width role select, approval toggle, feedback and last-seen; desktop table preserved at `md+` with scrollable wrapper; compact header and horizontal role-filter pills.
+- `SearchModal.tsx` / `WikiChatWidget.tsx`: mobile panel constrained to `w-[calc(100vw-1.5rem)] max-w-md` and `max-h-[80dvh]`, safe bottom/right spacing, scrollable results/message panes, and `min-w-0 break-words` bubbles.
+- Verification: Playwright checks at 375px and 390px confirmed `document.documentElement.scrollWidth <= window.innerWidth` across home, article, spaces, inventory, timeline, create, admin users, and login routes, plus mobile nav (`280px` sheet, `40px` close target, `44px` links), search modal (`366px` within viewport), and chat panel (`366px` at 390px, `max-h-[80dvh]`). `npm run typecheck`, `npm run lint`, `npm test` (18 files / 273 passing), and `npm run build` all pass.

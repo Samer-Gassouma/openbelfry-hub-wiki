@@ -1544,7 +1544,7 @@ export function SmartPostComposer({
   const draftEditorCard = (
     <section
       aria-label="Post draft"
-      className="space-y-5 rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-6"
+      className="min-w-0 max-w-full space-y-5 rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-6"
     >
       <div className="space-y-2">
         <label
@@ -1635,7 +1635,7 @@ export function SmartPostComposer({
           <TabsContent value="preview">
             <div className="min-h-[360px] rounded-lg border border-border bg-background p-4">
               {body.trim() ? (
-                <Markdown source={body} />
+                <Markdown source={body} className="max-w-none break-words" />
               ) : (
                 <p className="text-sm text-muted-foreground">
                   Nothing to preview yet.
@@ -1831,14 +1831,14 @@ export function SmartPostComposer({
   }) {
     return (
       <form onSubmit={(event) => void handlePublish(event)}>
-        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
-          <div className="min-w-0 space-y-5">
+        <div className="grid min-w-0 grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="min-w-0 max-w-full space-y-5">
             {options.top}
             {placementCard}
             {draftEditorCard}
             {options.bottom}
           </div>
-          <aside className="space-y-5 lg:sticky lg:top-20 lg:self-start">
+          <aside className="min-w-0 space-y-5 lg:sticky lg:top-20 lg:self-start">
             {options.right}
             {publishCard}
           </aside>
@@ -2610,13 +2610,13 @@ export function SmartPostComposer({
   }
 
   return (
-    <div className="mx-auto max-w-[1180px]">
-      <header className="mb-6 flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4">
-        <div>
+    <div className="mx-auto w-full min-w-0 max-w-[1180px] overflow-x-hidden">
+      <header className="mb-6 flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
+        <div className="min-w-0">
           <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             {parentSlug ? "New sub-post" : "New post"}
           </p>
-          <h1 className="mt-1 font-serif-display text-3xl leading-tight">
+          <h1 className="mt-1 font-serif-display text-2xl leading-tight break-words sm:text-3xl">
             {parentSlug ? "Add a sub-post" : "Create a post"}
           </h1>
         </div>
@@ -2635,13 +2635,13 @@ export function SmartPostComposer({
       ) : null}
 
       {parentSlug ? (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-secondary/60 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2.5 text-sm">
+        <div className="mb-5 flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-secondary/60 px-3.5 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
             <Link2 className="size-4 shrink-0 text-primary" aria-hidden="true" />
             <span className="text-muted-foreground">Adding sub-post under</span>
             <Link
               href={`/wiki/${parentSlug}`}
-              className="min-w-0 truncate font-medium text-heading no-underline transition-colors hover:text-primary"
+              className="min-w-0 max-w-full truncate font-medium text-heading no-underline transition-colors hover:text-primary"
             >
               {parentTitle}
             </Link>
@@ -2651,6 +2651,7 @@ export function SmartPostComposer({
             variant="outline"
             size="sm"
             onClick={() => setParentSlug(null)}
+            className="w-full sm:w-auto"
           >
             Detach as standalone post
           </Button>
@@ -2661,7 +2662,7 @@ export function SmartPostComposer({
         <div
           role="tablist"
           aria-label="Composer mode"
-          className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary/60 p-1"
+          className="no-scrollbar inline-flex max-w-full items-center gap-1 self-start overflow-x-auto rounded-full border border-border bg-secondary/60 p-1"
         >
           {TAB_OPTIONS.map((option) => {
             const Icon = option.icon;
@@ -2674,7 +2675,7 @@ export function SmartPostComposer({
                 aria-selected={active}
                 onClick={() => setActiveTab(option.value)}
                 className={cn(
-                  "relative inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                  "relative inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 sm:min-h-0 sm:px-4",
                   active
                     ? "text-primary-foreground"
                     : "text-muted-foreground hover:text-heading",

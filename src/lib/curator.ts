@@ -432,49 +432,40 @@ const SEED_CATEGORIES: Array<{
   icon: string;
 }> = [
   {
-    id: "cat-guides-how-tos",
-    name: "Guides & How-Tos",
-    slug: "guides-how-tos",
+    id: "cat-2027-edition",
+    name: "2027 Edition",
+    slug: "2027-edition",
     description:
-      "Step-by-step guides, checklists, and practical how-to notes for living and working well at the hub.",
+      "The Second Edition of Valley of the Commons at Commons Hub, Austria | 4 July – 5 September 2027, and its nine weeks.",
     color: "#2563eb",
-    icon: "book-open",
-  },
-  {
-    id: "cat-events-gatherings",
-    name: "Events & Gatherings",
-    slug: "events-gatherings",
-    description:
-      "Weekly sessions, talks, workshops, and community gatherings hosted in the hub and valley.",
-    color: "#d97706",
     icon: "calendar-days",
   },
   {
-    id: "cat-community-operations",
-    name: "Community Operations",
-    slug: "community-operations",
+    id: "cat-2026-archive",
+    name: "2026 Archive",
+    slug: "2026-archive",
     description:
-      "Roles, governance, house culture, accounts, safety, and everyday community operations.",
+      "Archive of the 2026 edition of Valley of the Commons (24 August – 20 September 2026): four immersive modules, collaborators, and community partners.",
     color: "#7c3aed",
-    icon: "users",
+    icon: "archive",
   },
   {
-    id: "cat-projects-builds",
-    name: "Projects & Builds",
-    slug: "projects-builds",
+    id: "cat-venue-location",
+    name: "Venue & Location",
+    slug: "venue-location",
     description:
-      "Open hardware, prototypes, repairs, and member-led builds with notes others can reproduce.",
+      "Commons Hub as the venue and Höllental as the location, just an hour south of Vienna.",
     color: "#059669",
-    icon: "hammer",
+    icon: "map-pin",
   },
   {
-    id: "cat-local-resources",
-    name: "Local Resources",
-    slug: "local-resources",
+    id: "cat-updates",
+    name: "Updates & Sponsorships",
+    slug: "updates",
     description:
-      "Trails, rivers, kitchens, rooms, and local places and resources around the valley.",
-    color: "#0891b2",
-    icon: "map-pin",
+      "Valley of the Commons updates and sponsorship tiers for the 2026 edition.",
+    color: "#d97706",
+    icon: "newspaper",
   },
 ];
 

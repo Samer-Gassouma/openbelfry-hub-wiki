@@ -62,8 +62,8 @@ export function MemberViewOnlyBanner({
       <p className="min-w-0 flex-1 leading-relaxed">
         You have{" "}
         <span className="font-medium text-foreground">view-only access</span> as
-        a member. You can read everything in the wiki; an admin can grant editor
-        permissions if you need to contribute.
+        a member. You can read everything in the wiki; ask an admin if you need
+        editor permissions to contribute.
       </p>
       <button
         type="button"

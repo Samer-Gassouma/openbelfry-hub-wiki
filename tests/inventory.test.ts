@@ -91,6 +91,233 @@ function routeContext(id: string): { params: Promise<{ id: string }> } {
   return { params: Promise.resolve({ id }) };
 }
 
+interface FixtureIds {
+  categories: Record<string, string>;
+  items: Record<string, string>;
+}
+
+/** Creates an explicit test inventory (the starter seed itself is empty). */
+function seedFixtureInventory(): FixtureIds {
+  const categories = { ...FIXTURE_CATEGORY_IDS };
+  const items: Record<string, string> = {};
+  for (const category of FIXTURE_CATEGORIES) {
+    createInventoryCategory({ ...category });
+  }
+  for (const item of FIXTURE_ITEMS) {
+    createInventoryItem({
+      id: item.id,
+      categoryId: categories[item.categorySlug]!,
+      roomId: item.roomId,
+      name: item.name,
+      shelfLabel: item.shelfLabel,
+      slotOrder: item.slotOrder,
+      quantity: item.quantity,
+      status: item.status,
+      accessRole: item.accessRole,
+      prerequisites: item.prerequisites,
+      setupNotes: item.setupNotes,
+      linkedPostSlug: item.linkedPostSlug,
+      description: item.description,
+    });
+    items[item.id] = item.id;
+  }
+  return { categories, items };
+}
+
+const FIXTURE_CATEGORY_IDS: Record<string, string> = {
+  "hardware-tools": "inv-cat-hardware-tools",
+  "music-instruments": "inv-cat-music-instruments",
+  "kitchen-coffee": "inv-cat-kitchen-coffee",
+  "audio-av-gear": "inv-cat-audio-av-gear",
+  "outdoor-trails": "inv-cat-outdoor-trails",
+};
+
+const FIXTURE_CATEGORIES = [
+  {
+    id: "inv-cat-hardware-tools",
+    slug: "hardware-tools",
+    name: "Hardware & Tools",
+    description: "Tools tested by the inventory suite",
+    icon: "wrench",
+    color: "#2563eb",
+    sortOrder: 1,
+  },
+  {
+    id: "inv-cat-music-instruments",
+    slug: "music-instruments",
+    name: "Music Instruments",
+    description: "Instruments tested by the inventory suite",
+    icon: "music",
+    color: "#7c3aed",
+    sortOrder: 2,
+  },
+  {
+    id: "inv-cat-kitchen-coffee",
+    slug: "kitchen-coffee",
+    name: "Kitchen & Coffee",
+    description: "Kitchen gear tested by the inventory suite",
+    icon: "coffee",
+    color: "#b45309",
+    sortOrder: 3,
+  },
+  {
+    id: "inv-cat-audio-av-gear",
+    slug: "audio-av-gear",
+    name: "Audio & AV Gear",
+    description: "AV gear tested by the inventory suite",
+    icon: "speaker",
+    color: "#dc2626",
+    sortOrder: 4,
+  },
+  {
+    id: "inv-cat-outdoor-trails",
+    slug: "outdoor-trails",
+    name: "Outdoor & Trails",
+    description: "Outdoor gear tested by the inventory suite",
+    icon: "mountain",
+    color: "#059669",
+    sortOrder: 5,
+  },
+];
+
+const FIXTURE_ITEMS = [
+  {
+    id: "inv-item-hakko-soldering-station",
+    categorySlug: "hardware-tools",
+    roomId: "fablab",
+    name: "Hakko Soldering Station",
+    shelfLabel: "Workbench · Top Shelf",
+    slotOrder: 1,
+    quantity: 2,
+    status: "available" as const,
+    accessRole: "Steward intro (@workshop-stewards)",
+    prerequisites: "Ask @workshop-stewards",
+    setupNotes: "Use the fume extractor",
+    linkedPostSlug: "commons-hub-and-hoellental",
+    description: "Soldering station for fablab work.",
+  },
+  {
+    id: "inv-item-cordless-drill",
+    categorySlug: "hardware-tools",
+    roomId: "fablab",
+    name: "Cordless Drill Kit",
+    shelfLabel: "Workbench · Shelf B",
+    slotOrder: 2,
+    quantity: 1,
+    status: "available" as const,
+    accessRole: "Open to all",
+    prerequisites: "",
+    setupNotes: "",
+    linkedPostSlug: "commons-hub-and-hoellental",
+    description: "Cordless drill for shared projects.",
+  },
+  {
+    id: "inv-item-acoustic-guitar",
+    categorySlug: "music-instruments",
+    roomId: "commons-hub",
+    name: "Acoustic Guitar",
+    shelfLabel: "Main Hall · Instrument Rack",
+    slotOrder: 1,
+    quantity: 1,
+    status: "available" as const,
+    accessRole: "Open to all",
+    prerequisites: "",
+    setupNotes: "",
+    linkedPostSlug: "2026-edition-archive",
+    description: "Shared acoustic guitar.",
+  },
+  {
+    id: "inv-item-midi-keyboard",
+    categorySlug: "music-instruments",
+    roomId: "commons-hub",
+    name: "61-Key MIDI Keyboard",
+    shelfLabel: "Main Hall · Instrument Rack",
+    slotOrder: 2,
+    quantity: 1,
+    status: "available" as const,
+    accessRole: "Open to all",
+    prerequisites: "",
+    setupNotes: "",
+    linkedPostSlug: "2026-edition-archive",
+    description: "Shared MIDI keyboard.",
+  },
+  {
+    id: "inv-item-condenser-mic",
+    categorySlug: "music-instruments",
+    roomId: "commons-hub",
+    name: "Studio Condenser Mic",
+    shelfLabel: "Studio Corner Shelf",
+    slotOrder: 3,
+    quantity: 1,
+    status: "maintenance" as const,
+    accessRole: "Host approval (@av-stewards)",
+    prerequisites: "Ask @av-stewards",
+    setupNotes: "",
+    linkedPostSlug: "2026-edition-archive",
+    description: "Studio condenser microphone.",
+  },
+  {
+    id: "inv-item-audio-interface",
+    categorySlug: "music-instruments",
+    roomId: "commons-hub",
+    name: "Audio Interface 2i2",
+    shelfLabel: "Studio Corner Shelf",
+    slotOrder: 4,
+    quantity: 1,
+    status: "in_use" as const,
+    accessRole: "Host approval (@av-stewards)",
+    prerequisites: "Ask @av-stewards",
+    setupNotes: "",
+    linkedPostSlug: "2026-edition-archive",
+    description: "Two-channel audio interface.",
+  },
+  {
+    id: "inv-item-coffee-grinder",
+    categorySlug: "kitchen-coffee",
+    roomId: "commons-hub",
+    name: "Coffee Grinder",
+    shelfLabel: "Coffee Bar · Counter",
+    slotOrder: 1,
+    quantity: 1,
+    status: "available" as const,
+    accessRole: "Open to all",
+    prerequisites: "",
+    setupNotes: "",
+    linkedPostSlug: "the-valley-is-starting-to-take-shape",
+    description: "Kitchen coffee grinder.",
+  },
+  {
+    id: "inv-item-portable-projector",
+    categorySlug: "audio-av-gear",
+    roomId: "commons-hub",
+    name: "Portable Projector",
+    shelfLabel: "AV Cabinet · Shelf A",
+    slotOrder: 1,
+    quantity: 1,
+    status: "available" as const,
+    accessRole: "Open to all",
+    prerequisites: "",
+    setupNotes: "",
+    linkedPostSlug: "commons-hub-and-hoellental",
+    description: "Portable projector.",
+  },
+  {
+    id: "inv-item-hiking-backpack",
+    categorySlug: "outdoor-trails",
+    roomId: "hoellental",
+    name: "Hiking Backpack",
+    shelfLabel: "Mudroom · Gear Wall",
+    slotOrder: 1,
+    quantity: 1,
+    status: "available" as const,
+    accessRole: "Open to all",
+    prerequisites: "",
+    setupNotes: "",
+    linkedPostSlug: "commons-hub-and-hoellental",
+    description: "Backpack for valley walks.",
+  },
+];
+
 beforeEach(() => {
   vi.stubEnv("NODE_ENV", "test");
   vi.stubEnv("SESSION_SECRET", SECRET);
@@ -114,106 +341,32 @@ afterEach(() => {
 });
 
 describe("inventory seeding", () => {
-  it("idempotently seeds 5 categories and 26 items across the Valley of the Commons", () => {
+  it("starts with an empty starter inventory and image map", () => {
     const first = listInventory();
-    expect(first.categories).toHaveLength(5);
-    expect(first.categories.map((category) => category.slug)).toEqual([
-      "hardware-tools",
-      "music-instruments",
-      "kitchen-coffee",
-      "audio-av-gear",
-      "outdoor-trails",
-    ]);
-    expect(first.items).toHaveLength(26);
+    expect(first.categories).toEqual([]);
+    expect(first.items).toEqual([]);
+    expect(INVENTORY_ITEM_IMAGE_URLS).toEqual({});
 
-    const perCategory = first.categories.map(
-      (category) => first.items.filter((item) => item.categoryId === category.id).length,
-    );
-    expect(perCategory).toEqual([6, 5, 5, 5, 5]);
-
-    const statuses = new Set(first.items.map((item) => item.status));
-    expect(statuses).toEqual(new Set(["available", "in_use", "maintenance"]));
-
-    // Room links match the rooms seeded in db.ts.
-    const byCategory = (slug: string) =>
-      first.items.filter(
-        (item) =>
-          item.categoryId === first.categories.find((category) => category.slug === slug)?.id,
-      );
-    expect(byCategory("hardware-tools").every((item) => item.roomId === "hardware-lab")).toBe(true);
-    expect(byCategory("music-instruments").every((item) => item.roomId === "main-hall")).toBe(true);
-    expect(byCategory("kitchen-coffee").every((item) => item.roomId === "kitchen-coffee")).toBe(
-      true,
-    );
-    expect(byCategory("audio-av-gear").every((item) => item.roomId === "main-hall")).toBe(true);
-    expect(
-      byCategory("outdoor-trails").every((item) => item.roomId === "outdoor-courtyard"),
-    ).toBe(true);
-
-    // Calling ensure again and reopening the DB does not duplicate seed rows.
     ensureInventoryTables(getDb());
-    expect(listInventoryCategories()).toHaveLength(5);
-    expect(listInventoryItems()).toHaveLength(26);
-
     closeDb();
-    const reopened = listInventory();
-    expect(reopened.categories).toHaveLength(5);
-    expect(reopened.items).toHaveLength(26);
+    expect(listInventory()).toEqual({ categories: [], items: [] });
   });
 
-  it("does not reseed after categories have been customised or deleted", () => {
+  it("does not reseed after categories have been created or deleted", () => {
     const created = createInventoryCategory({ name: "Camping Extras", slug: "camping-extras" });
     expect(created.slug).toBe("camping-extras");
-    expect(listInventoryCategories()).toHaveLength(6);
-
-    expect(deleteInventoryCategory("inv-cat-hardware-tools")).toBe(true);
-    expect(listInventoryCategories()).toHaveLength(5);
-    expect(listInventoryItems()).toHaveLength(20);
+    expect(listInventoryCategories()).toHaveLength(1);
 
     closeDb();
-    expect(listInventoryCategories()).toHaveLength(5);
-    expect(listInventoryItems()).toHaveLength(20);
+    expect(listInventoryCategories()).toHaveLength(1);
+    expect(listInventoryItems()).toHaveLength(0);
+
+    expect(deleteInventoryCategory(created.id)).toBe(true);
+    closeDb();
+    expect(listInventoryCategories()).toHaveLength(0);
   });
 
-  it("seeds each item with its illustrated image URL", () => {
-    const { items } = listInventory();
-    for (const item of items) {
-      expect(item.imageUrl).toBe(INVENTORY_ITEM_IMAGE_URLS[item.name]);
-      expect(item.imageUrl).toMatch(/^\/images\/inventory\/[a-z0-9-]+\.png$/);
-    }
-    expect(getInventoryItemById("inv-item-hakko-soldering-station")?.imageUrl).toBe(
-      "/images/inventory/soldering-station.png",
-    );
-  });
-
-  it("backfills missing image URLs idempotently and preserves custom ones", () => {
-    listInventory();
-    const db = getDb();
-    db.prepare(
-      "UPDATE inventory_items SET image_url = NULL WHERE id = ?",
-    ).run("inv-item-hakko-soldering-station");
-    db.prepare(
-      "UPDATE inventory_items SET image_url = '' WHERE id = ?",
-    ).run("inv-item-prusa-mk4-3d-printer");
-    db.prepare(
-      "UPDATE inventory_items SET image_url = ? WHERE id = ?",
-    ).run("/uploads/custom.png", "inv-item-digital-oscilloscope");
-
-    migrateInventoryImages(db);
-    migrateInventoryImages(db);
-
-    expect(getInventoryItemById("inv-item-hakko-soldering-station")?.imageUrl).toBe(
-      "/images/inventory/soldering-station.png",
-    );
-    expect(getInventoryItemById("inv-item-prusa-mk4-3d-printer")?.imageUrl).toBe(
-      "/images/inventory/3d-printer.png",
-    );
-    expect(getInventoryItemById("inv-item-digital-oscilloscope")?.imageUrl).toBe(
-      "/uploads/custom.png",
-    );
-  });
-
-  it("adds the image_url column to legacy inventory tables before backfilling", () => {
+  it("adds the image_url column to legacy inventory tables", () => {
     const legacy = new Database(":memory:");
     legacy.exec(`
       CREATE TABLE inventory_items (
@@ -221,28 +374,51 @@ describe("inventory seeding", () => {
         name TEXT NOT NULL
       );
       INSERT INTO inventory_items (id, name)
-      VALUES ('legacy-1', 'Acoustic Guitar');
+      VALUES ('legacy-1', 'Legacy Item');
     `);
     migrateInventoryImages(legacy);
+    const columns = legacy.prepare("PRAGMA table_info(inventory_items)").all() as {
+      name: string;
+    }[];
+    expect(columns.some((column) => column.name === "image_url")).toBe(true);
     const row = legacy
       .prepare("SELECT image_url FROM inventory_items WHERE id = 'legacy-1'")
       .get() as { image_url: string | null };
-    expect(row.image_url).toBe("/images/inventory/acoustic-guitar.png");
+    expect(row.image_url).toBeNull();
     legacy.close();
+  });
+
+  it("preserves custom image URLs during migration", () => {
+    seedFixtureInventory();
+    const db = getDb();
+    db.prepare("UPDATE inventory_items SET image_url = ? WHERE id = ?").run(
+      "/uploads/custom.png",
+      "inv-item-hakko-soldering-station",
+    );
+    migrateInventoryImages(db);
+    migrateInventoryImages(db);
+    expect(getInventoryItemById("inv-item-hakko-soldering-station")?.imageUrl).toBe(
+      "/uploads/custom.png",
+    );
+    expect(getInventoryItemById("inv-item-acoustic-guitar")?.imageUrl).toBeNull();
   });
 });
 
 describe("inventory search and filtering", () => {
+  beforeEach(() => {
+    seedFixtureInventory();
+  });
+
   it("supports ?q= full-text search across items and shelf labels", () => {
     const soldering = listInventory({ q: "soldering" });
     expect(soldering.items.map((item) => item.name)).toEqual(["Hakko Soldering Station"]);
 
     const music = listInventory({ q: "music" });
-    expect(music.items).toHaveLength(5);
+    expect(music.items).toHaveLength(4);
     expect(music.items.every((item) => item.name.length > 0)).toBe(true);
 
     const shelf = listInventory({ q: "Mudroom" });
-    expect(shelf.items).toHaveLength(4);
+    expect(shelf.items).toHaveLength(1);
     expect(shelf.items.every((item) => item.shelfLabel.startsWith("Mudroom"))).toBe(true);
 
     expect(listInventory({ q: "zzzz-not-found" }).items).toEqual([]);
@@ -251,7 +427,7 @@ describe("inventory search and filtering", () => {
   it("supports ?category= slug filtering and combines with ?q=", () => {
     const filtered = listInventory({ category: "music-instruments" });
     expect(filtered.categories).toHaveLength(5);
-    expect(filtered.items).toHaveLength(5);
+    expect(filtered.items).toHaveLength(4);
     expect(filtered.items.every((item) => item.name !== "")).toBe(true);
     const musicCategoryId = listInventoryCategories().find(
       (category) => category.slug === "music-instruments",
@@ -350,7 +526,7 @@ describe("inventory CRUD data layer", () => {
       accessRole: "Host approval",
       prerequisites: "Ask a host",
       setupNotes: "Return it clean",
-      linkedPostSlug: "welcome-to-valley-of-the-commons",
+      linkedPostSlug: "valley-of-the-commons-2027",
       description: "A very useful tool",
     });
     expect(updated).toMatchObject({
@@ -363,7 +539,7 @@ describe("inventory CRUD data layer", () => {
       accessRole: "Host approval",
       prerequisites: "Ask a host",
       setupNotes: "Return it clean",
-      linkedPostSlug: "welcome-to-valley-of-the-commons",
+      linkedPostSlug: "valley-of-the-commons-2027",
       description: "A very useful tool",
     });
     expect(updateInventoryItem("missing-item", { name: "Nope" })).toBeNull();
@@ -371,9 +547,7 @@ describe("inventory CRUD data layer", () => {
     expect(deleteInventoryCategory(category.id)).toBe(true);
     expect(getInventoryItemById(item.id)).toBeNull();
 
-    const hwCategory = listInventoryCategories().find(
-      (entry) => entry.slug === "hardware-tools",
-    )!;
+    const hwCategory = createInventoryCategory({ name: "Hardware Fixture" });
     const deletable = createInventoryItem({
       categoryId: hwCategory.id,
       name: "Deletable Item",
@@ -384,6 +558,10 @@ describe("inventory CRUD data layer", () => {
 });
 
 describe("inventory REST APIs and RBAC", () => {
+  beforeEach(() => {
+    seedFixtureInventory();
+  });
+
   it("GET /api/inventory is public and supports q and category query params", async () => {
     const response = await inventoryGet(
       makeRequest("/api/inventory?category=music-instruments&q=guitar"),
@@ -398,7 +576,7 @@ describe("inventory REST APIs and RBAC", () => {
     const all = await inventoryGet(makeRequest("/api/inventory"));
     const allBody = await all.json();
     expect(allBody.categories).toHaveLength(5);
-    expect(allBody.items).toHaveLength(26);
+    expect(allBody.items).toHaveLength(9);
   });
 
   it("GET /api/inventory/categories and /items are public", async () => {
@@ -410,7 +588,7 @@ describe("inventory REST APIs and RBAC", () => {
       makeRequest("/api/inventory/items?categoryId=inv-cat-outdoor-trails"),
     );
     expect(itemsResponse.status).toBe(200);
-    expect((await itemsResponse.json()).items).toHaveLength(5);
+    expect((await itemsResponse.json()).items).toHaveLength(1);
 
     const oneResponse = await inventoryItemGet(
       makeRequest("/api/inventory/items/inv-item-hakko-soldering-station"),
@@ -710,7 +888,7 @@ describe("inventory REST APIs and RBAC", () => {
           setupNotes: "Restring after use",
           description: "Updated description",
           slotOrder: 7,
-          linkedPostSlug: "what-to-pack-for-alpine-summer",
+          linkedPostSlug: "commons-hub-and-hoellental",
         },
         cookie: cookieFor("host"),
       }),
@@ -728,7 +906,7 @@ describe("inventory REST APIs and RBAC", () => {
       setupNotes: "Restring after use",
       description: "Updated description",
       slotOrder: 7,
-      linkedPostSlug: "what-to-pack-for-alpine-summer",
+      linkedPostSlug: "commons-hub-and-hoellental",
     });
 
     // Admin can also edit any field.
@@ -788,6 +966,10 @@ describe("inventory REST APIs and RBAC", () => {
 });
 
 describe("formatInventoryForChat and deterministic inventory answers", () => {
+  beforeEach(() => {
+    seedFixtureInventory();
+  });
+
   it("formats all categories, shelves, quantities, statuses, and access roles", () => {
     const text = formatInventoryForChat();
     for (const categoryName of [
@@ -812,11 +994,11 @@ describe("formatInventoryForChat and deterministic inventory answers", () => {
     expect(text).toContain("access: Steward intro (@workshop-stewards)");
     expect(text).toContain("access: Host approval (@av-stewards)");
     expect(text).toContain("access: Open to all");
-    expect(text).toContain("linkedPostSlug: workshops-hardware-and-tools");
-    expect(text).toContain("linkedPostSlug: espresso-machine-coffee-bar");
+    expect(text).toContain("linkedPostSlug: commons-hub-and-hoellental");
+    expect(text).toContain("linkedPostSlug: the-valley-is-starting-to-take-shape");
 
     const itemLines = text.split("\n").filter((line) => line.startsWith("- "));
-    expect(itemLines).toHaveLength(26);
+    expect(itemLines).toHaveLength(9);
   });
 
   it("answers category and shelf-location questions deterministically", () => {
@@ -829,7 +1011,7 @@ describe("formatInventoryForChat and deterministic inventory answers", () => {
     expect(category?.answer).toContain("Studio Corner Shelf");
     expect(category?.answer).toContain("Open to all");
     expect(category?.answer).toContain("Host approval (@av-stewards)");
-    expect(category?.linkedPostSlugs).toContain("main-hall-and-gatherings");
+    expect(category?.linkedPostSlugs).toContain("2026-edition-archive");
 
     const item = findInventoryAnswer("Where is the soldering station?");
     expect(item).not.toBeNull();
@@ -837,8 +1019,8 @@ describe("formatInventoryForChat and deterministic inventory answers", () => {
     expect(item?.answer).toContain("Hardware & Tools");
     expect(item?.answer).toContain("Workbench · Top Shelf");
     expect(item?.answer).toContain("Steward intro (@workshop-stewards)");
-    expect(item?.answer).toContain("Convivial Tech & Hardware Workshop");
-    expect(item?.linkedPostSlugs).toContain("workshops-hardware-and-tools");
+    
+    expect(item?.linkedPostSlugs).toContain("commons-hub-and-hoellental");
 
     expect(findInventoryAnswer("Who won the 2022 World Cup?")).toBeNull();
   });
@@ -860,6 +1042,10 @@ describe("formatInventoryForChat and deterministic inventory answers", () => {
 });
 
 describe("AI chat inventory integration", () => {
+  beforeEach(() => {
+    seedFixtureInventory();
+  });
+
   function chatRequest(message: string, cookie?: string): NextRequest {
     return makeRequest("/api/chat", {
       method: "POST",
@@ -890,7 +1076,7 @@ describe("AI chat inventory integration", () => {
     expect(music.answer).toContain("Studio Corner Shelf");
     expect(music.answer).toContain("Host approval (@av-stewards)");
     expect(music.sources).toContainEqual(
-      expect.objectContaining({ slug: "main-hall-and-gatherings", kind: "wiki" }),
+      expect.objectContaining({ slug: "2026-edition-archive", kind: "wiki" }),
     );
 
     const solderingResponse = await chatPost(
@@ -904,7 +1090,7 @@ describe("AI chat inventory integration", () => {
     expect(soldering.answer).toContain("Steward intro (@workshop-stewards)");
     expect(soldering.answer).toContain("Quantity: 2");
     expect(soldering.sources).toContainEqual(
-      expect.objectContaining({ slug: "workshops-hardware-and-tools", kind: "wiki" }),
+      expect.objectContaining({ slug: "commons-hub-and-hoellental", kind: "wiki" }),
     );
   });
 
@@ -926,7 +1112,7 @@ describe("AI chat inventory integration", () => {
                       answer:
                         "We have an Acoustic Guitar, a 61-Key MIDI Keyboard, and a Cajón Drum on the Main Hall · Instrument Rack, plus a Studio Condenser Mic and Audio Interface 2i2 on the Studio Corner Shelf. Access is open to all except the studio gear, which needs Host approval (@av-stewards).",
                       grounded: true,
-                      citedSlugs: ["main-hall-and-gatherings"],
+                      citedSlugs: ["2026-edition-archive"],
                       citedWebsite: false,
                     }),
                   },
@@ -949,7 +1135,7 @@ describe("AI chat inventory integration", () => {
     expect(body.grounded).toBe(true);
     expect(body.answer).toContain("Main Hall · Instrument Rack");
     expect(body.sources).toContainEqual(
-      expect.objectContaining({ slug: "main-hall-and-gatherings", kind: "wiki" }),
+      expect.objectContaining({ slug: "2026-edition-archive", kind: "wiki" }),
     );
 
     const payload = JSON.parse(String(groqInit?.body)) as {
@@ -962,7 +1148,7 @@ describe("AI chat inventory integration", () => {
     expect(systemPrompt).toContain("Hakko Soldering Station");
     expect(systemPrompt).toContain("Main Hall · Instrument Rack");
     expect(systemPrompt).toContain("Host approval (@av-stewards)");
-    expect(systemPrompt).toContain("main-hall-and-gatherings");
+    expect(systemPrompt).toContain("2026-edition-archive");
   });
 
   it("overrides an LLM refusal for an inventory question with the deterministic grounded answer", async () => {

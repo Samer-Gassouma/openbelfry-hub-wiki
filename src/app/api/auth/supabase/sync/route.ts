@@ -66,7 +66,6 @@ export async function POST(request: NextRequest) {
       name,
       avatarUrl,
       authProvider: providerFor(user),
-      defaultRole: "member",
     });
 
     return NextResponse.json(

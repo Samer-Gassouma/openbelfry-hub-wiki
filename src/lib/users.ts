@@ -43,8 +43,8 @@ function ensureSqliteUsersTable() {
         name TEXT NOT NULL DEFAULT '',
         avatar_url TEXT,
         auth_provider TEXT NOT NULL DEFAULT '',
-        role TEXT NOT NULL DEFAULT 'member',
-        approved INTEGER NOT NULL DEFAULT 0,
+        role TEXT NOT NULL DEFAULT 'editor',
+        approved INTEGER NOT NULL DEFAULT 1,
         last_seen_at TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -174,8 +174,8 @@ export async function upsertUserOnLogin(input: UpsertUserOnLoginInput): Promise<
       return mapPgUser(updated.rows[0]);
     }
 
-    const role: HubRole = adminEmail ? "admin" : input.defaultRole ?? "member";
-    const approved = adminEmail;
+    const role: HubRole = adminEmail ? "admin" : input.defaultRole ?? "editor";
+    const approved = true;
     const inserted = await pool.query<PgUserRow>(
       `INSERT INTO hub_users
          (id, email, name, avatar_url, auth_provider, role, approved, last_seen_at, created_at, updated_at)
@@ -221,8 +221,8 @@ export async function upsertUserOnLogin(input: UpsertUserOnLoginInput): Promise<
     return mapSqliteUser(updated);
   }
 
-  const role: HubRole = adminEmail ? "admin" : input.defaultRole ?? "member";
-  const approved = adminEmail ? 1 : 0;
+  const role: HubRole = adminEmail ? "admin" : input.defaultRole ?? "editor";
+  const approved = 1;
   db.prepare(
     `INSERT INTO hub_users
        (id, email, name, avatar_url, auth_provider, role, approved, last_seen_at, created_at, updated_at)

@@ -378,6 +378,14 @@ export async function syncAllPagesToQdrant(): Promise<number> {
  */
 export async function reindexAllPagesInQdrant(): Promise<number> {
   await ensureQdrantCollections();
+  const clearResponse = await qdrantFetch(`/collections/${WIKI_COLLECTION}/points/delete?wait=true`, {
+    method: "POST",
+    body: JSON.stringify({ filter: {} }),
+  });
+  if (!clearResponse.ok) {
+    const body = await clearResponse.text().catch(() => "");
+    throw new Error(`Qdrant clear failed: HTTP ${clearResponse.status} ${body}`);
+  }
   const pages = listWikiPages();
   if (pages.length === 0) return 0;
 

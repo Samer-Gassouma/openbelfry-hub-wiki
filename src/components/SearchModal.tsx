@@ -141,7 +141,7 @@ export function SearchModal({ open, onOpenChange, rooms }: SearchModalProps) {
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="top-[12vh] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-xl"
+        className="top-[10dvh] max-h-[80dvh] w-[calc(100vw-1.5rem)] max-w-[calc(100vw-1.5rem)] translate-y-0 gap-0 overflow-hidden p-0 sm:top-[12vh] sm:w-full sm:max-w-xl"
       >
         <DialogTitle className="sr-only">Search posts</DialogTitle>
         <DialogDescription className="sr-only">
@@ -164,7 +164,7 @@ export function SearchModal({ open, onOpenChange, rooms }: SearchModalProps) {
           ) : null}
         </div>
 
-        <div className="max-h-[60vh] overflow-y-auto p-2">
+        <div className="max-h-[55dvh] min-w-0 overflow-x-hidden overflow-y-auto p-2 sm:max-h-[60vh]">
           {!query.trim() ? (
             <div className="px-3 py-8 text-center text-sm text-muted-foreground">
               Search posts, sub-posts, spaces, equipment, activities, and house rules.

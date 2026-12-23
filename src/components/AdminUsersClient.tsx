@@ -240,7 +240,7 @@ function RoleSelect({
     >
       <SelectTrigger
         size="sm"
-        className="w-[196px] bg-background"
+        className="w-full min-w-0 bg-background sm:w-[196px]"
         aria-label={`Role for ${user.name || user.email || "user"}`}
       >
         <SelectValue />
@@ -536,9 +536,9 @@ export function AdminUsersClient() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-background">
       <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-2 px-3.5 sm:gap-3 sm:px-6">
           <Link
             href="/"
             className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-1 text-sm font-semibold text-heading no-underline transition-colors hover:text-primary"
@@ -572,7 +572,7 @@ export function AdminUsersClient() {
 
       <main
         id="main"
-        className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8"
+        className="mx-auto w-full max-w-6xl px-3.5 py-6 sm:px-6 sm:py-8 lg:px-8"
       >
         {loadState.kind === "loading" ? (
           <LoadingState />
@@ -590,7 +590,7 @@ export function AdminUsersClient() {
                 <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
                   Admin
                 </p>
-                <h1 className="font-serif-display text-3xl text-heading">
+                <h1 className="font-serif-display text-2xl leading-tight text-heading sm:text-3xl">
                   User Management
                 </h1>
                 <p className="mt-1 max-w-xl text-sm text-muted-foreground">
@@ -603,6 +603,7 @@ export function AdminUsersClient() {
                 variant="outline"
                 size="sm"
                 onClick={() => void loadUsers()}
+                className="min-h-[40px] w-full sm:min-h-0 sm:w-auto"
               >
                 <RefreshCw />
                 Refresh
@@ -655,7 +656,7 @@ export function AdminUsersClient() {
                   />
                 </div>
                 <div
-                  className="flex flex-wrap gap-1.5"
+                  className="no-scrollbar flex max-w-full flex-nowrap gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0"
                   role="group"
                   aria-label="Filter users by role"
                 >
@@ -668,7 +669,7 @@ export function AdminUsersClient() {
                         onClick={() => setRoleFilter(filter.value)}
                         aria-pressed={active}
                         className={cn(
-                          "inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                          "inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors sm:min-h-0",
                           active
                             ? "border-transparent bg-primary text-primary-foreground"
                             : "border-border bg-background text-muted-foreground hover:bg-secondary hover:text-secondary-foreground",
@@ -697,7 +698,109 @@ export function AdminUsersClient() {
                   </p>
                 </div>
 
-                <div className="overflow-x-auto">
+                <ul className="divide-y divide-border md:hidden" aria-label="Members">
+                  {filteredUsers.length === 0 ? (
+                    <li className="px-4 py-12 text-center">
+                      <div className="flex flex-col items-center gap-2">
+                        <span className="flex size-10 items-center justify-center rounded-full bg-secondary text-muted-foreground">
+                          <Users className="size-5" />
+                        </span>
+                        <p className="text-sm font-medium text-foreground">
+                          {users.length === 0
+                            ? "No hub users yet"
+                            : "No users match your filters"}
+                        </p>
+                        <p className="max-w-sm text-xs text-muted-foreground">
+                          {users.length === 0
+                            ? "Members appear here after their first sign-in."
+                            : "Try a different search term or role filter."}
+                        </p>
+                        {users.length > 0 ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={resetFilters}
+                          >
+                            Clear filters
+                          </Button>
+                        ) : null}
+                      </div>
+                    </li>
+                  ) : (
+                    filteredUsers.map((user) => {
+                      const saving = Boolean(savingById[user.id]);
+                      const feedback = feedbackById[user.id];
+                      return (
+                        <li key={user.id} className="min-w-0 space-y-3 p-4">
+                          <div className="flex min-w-0 items-center gap-3">
+                            <Avatar className="size-10 shrink-0 border border-border/60">
+                              {user.avatarUrl ? (
+                                <AvatarImage src={user.avatarUrl} alt="" />
+                              ) : null}
+                              <AvatarFallback className="bg-secondary text-xs">
+                                {initialsFor(user.name, user.email)}
+                              </AvatarFallback>
+                            </Avatar>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-medium text-foreground">
+                                {user.name || "Unnamed member"}
+                              </p>
+                              <p className="truncate text-xs text-muted-foreground">
+                                {user.email || "No email on file"}
+                              </p>
+                            </div>
+                            <ProviderBadge provider={user.authProvider} />
+                          </div>
+                          <div className="flex min-w-0 items-center gap-2">
+                            <div className="min-w-0 flex-1">
+                              <RoleSelect
+                                user={user}
+                                saving={saving}
+                                onChange={(role) =>
+                                  void updateUser(user.id, { role })
+                                }
+                              />
+                            </div>
+                            <ApprovalToggle
+                              user={user}
+                              saving={saving}
+                              onToggle={() =>
+                                void updateUser(user.id, {
+                                  approved: !user.approved,
+                                })
+                              }
+                            />
+                          </div>
+                          {feedback ? (
+                            <p
+                              role="status"
+                              className={cn(
+                                "text-[11px] leading-snug break-words",
+                                feedback.tone === "error"
+                                  ? "text-destructive"
+                                  : "text-emerald-700 dark:text-emerald-300",
+                              )}
+                            >
+                              {feedback.message}
+                            </p>
+                          ) : null}
+                          <p className="text-[11px] text-muted-foreground">
+                            Last seen{" "}
+                            <time
+                              dateTime={user.lastSeenAt}
+                              title={formatLocalTimestamp(user.lastSeenAt)}
+                            >
+                              {formatRelativeTime(user.lastSeenAt)}
+                            </time>
+                          </p>
+                        </li>
+                      );
+                    })
+                  )}
+                </ul>
+
+                <div className="no-scrollbar hidden w-full max-w-full overflow-x-auto md:block">
                   <table className="w-full min-w-[760px] text-left text-sm">
                     <thead>
                       <tr className="border-b border-border bg-sidebar/70 text-[11px] uppercase tracking-[0.12em] text-muted-foreground">

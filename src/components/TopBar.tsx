@@ -91,7 +91,7 @@ function ThemeMenu() {
           type="button"
           variant="outline"
           size="icon"
-          className="size-8 border-border bg-card/70 shadow-none hover:bg-secondary"
+          className="size-10 shrink-0 border-border bg-card/70 shadow-none hover:bg-secondary sm:size-8"
           aria-label={`Change theme (current: ${current?.label ?? "System"})`}
           title={`Theme: ${current?.label ?? "System"}`}
         >
@@ -214,13 +214,13 @@ export function TopBar({ rooms, pages }: TopBarProps) {
   const role = session?.role;
 
   return (
-    <header className="sticky top-0 z-40 h-14 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/85">
-      <div className="flex h-full items-center gap-2 px-3 sm:gap-3 sm:px-4">
+    <header className="sticky top-0 z-40 h-14 w-full max-w-full overflow-x-clip border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/85">
+      <div className="flex h-full min-w-0 max-w-full items-center gap-1.5 px-3 sm:gap-3 sm:px-4">
         <Button
           type="button"
           variant="ghost"
           size="icon"
-          className="size-8 lg:hidden"
+          className="size-10 shrink-0 lg:hidden"
           onClick={() => setMobileOpen(true)}
           aria-label="Open navigation"
         >
@@ -229,7 +229,8 @@ export function TopBar({ rooms, pages }: TopBarProps) {
 
         <Link
           href="/"
-          className="flex min-w-0 items-center gap-2 rounded-lg px-1.5 py-1 text-sm font-semibold text-heading no-underline transition-colors hover:text-primary"
+          className="flex min-h-10 min-w-10 shrink-0 items-center justify-center gap-2 rounded-lg px-1 py-1 text-sm font-semibold text-heading no-underline transition-colors hover:text-primary sm:min-w-0 sm:justify-start sm:px-1.5"
+          aria-label="Valley of the Commons Wiki home"
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
@@ -247,45 +248,54 @@ export function TopBar({ rooms, pages }: TopBarProps) {
           </span>
         </Link>
 
-        <div className="flex min-w-0 flex-1 justify-center px-1 sm:px-4">
+        <div className="flex min-w-0 flex-1 justify-center px-0.5 sm:px-4">
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
-            className="flex h-9 w-full max-w-md items-center gap-2 rounded-lg border border-border bg-card/70 px-3 text-sm text-muted-foreground shadow-xs transition-colors hover:border-primary/30 hover:bg-secondary"
+            className="flex h-10 w-full min-w-0 max-w-md items-center gap-2 rounded-lg border border-border bg-card/70 px-2.5 text-sm text-muted-foreground shadow-xs transition-colors hover:border-primary/30 hover:bg-secondary sm:h-9 sm:px-3"
             aria-label="Search posts"
           >
             <Search className="size-4 shrink-0" aria-hidden="true" />
-            <span className="flex-1 truncate text-left">Search posts...</span>
+            <span className="flex-1 truncate text-left">
+              <span className="sm:hidden">Search</span>
+              <span className="hidden sm:inline">Search posts...</span>
+            </span>
             <kbd className="hidden h-5 items-center rounded border border-border bg-background px-1.5 font-mono text-[10px] text-muted-foreground sm:inline-flex">
               ⌘K
             </kbd>
           </button>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {session?.authenticated && session.canManageUsers ? (
             <Button
               asChild
               variant="outline"
               size="sm"
-              className="border-primary/30 px-2 text-primary shadow-none sm:px-3"
+              className="hidden min-h-10 border-primary/30 px-2 text-primary shadow-none sm:inline-flex sm:min-h-0 sm:px-3 lg:px-3"
             >
               <Link href="/admin/users" aria-label="Manage users" className="no-underline">
                 <Users />
-                <span className="hidden sm:inline">Users</span>
+                <span className="hidden lg:inline">Users</span>
               </Link>
             </Button>
           ) : null}
           {session?.authenticated && session.canManageRooms ? (
-            <CuratorDrawer />
+            <span className="hidden sm:inline-flex">
+              <CuratorDrawer />
+            </span>
           ) : null}
-          {session?.authenticated && session.canEdit ? <PostJobsBell /> : null}
+          {session?.authenticated && session.canEdit ? (
+            <span className="hidden sm:inline-flex">
+              <PostJobsBell />
+            </span>
+          ) : null}
 
           {session?.authenticated && session.canEdit ? (
             <Button
               asChild
               size="sm"
-              className="px-2 shadow-sm sm:px-3"
+              className="size-10 shrink-0 px-0 shadow-sm sm:size-auto sm:px-3"
             >
               <Link href="/create" aria-label="New post" className="no-underline">
                 <Plus />
@@ -296,7 +306,7 @@ export function TopBar({ rooms, pages }: TopBarProps) {
 
           {loading && !session ? (
             <div
-              className="h-8 w-24 animate-pulse rounded-md bg-muted"
+              className="h-10 w-10 shrink-0 animate-pulse rounded-full bg-muted sm:h-8 sm:w-24 sm:rounded-md"
               aria-hidden="true"
             />
           ) : authenticated && session && user ? (
@@ -312,7 +322,8 @@ export function TopBar({ rooms, pages }: TopBarProps) {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-8 gap-2 px-1.5 sm:px-2"
+                  className="size-10 shrink-0 gap-1.5 px-0 sm:h-8 sm:w-auto sm:px-2"
+                  aria-label={`Account menu for ${displayName}`}
                 >
                   <Avatar className="size-7">
                     <AvatarFallback className="bg-secondary text-[11px]">
@@ -323,11 +334,11 @@ export function TopBar({ rooms, pages }: TopBarProps) {
                     {displayName}
                   </span>
                   {role ? (
-                    <Badge variant="secondary" className="hidden sm:inline-flex">
+                    <Badge variant="secondary" className="hidden lg:inline-flex">
                       {roleLabel(role)}
                     </Badge>
                   ) : null}
-                  <ChevronDown className="size-3.5 text-muted-foreground" />
+                  <ChevronDown className="hidden size-3.5 text-muted-foreground sm:block" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-60">
@@ -388,10 +399,15 @@ export function TopBar({ rooms, pages }: TopBarProps) {
               }}
             >
               <DropdownMenuTrigger asChild>
-                <Button type="button" variant="outline" size="sm">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-10 shrink-0 px-2.5 sm:h-8 sm:px-3"
+                >
                   <span className="hidden sm:inline">Sign in with Belfry</span>
                   <span className="sm:hidden">Sign in</span>
-                  <ChevronDown className="size-3.5 text-muted-foreground" />
+                  <ChevronDown className="hidden size-3.5 text-muted-foreground sm:block" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56">
@@ -432,7 +448,7 @@ export function TopBar({ rooms, pages }: TopBarProps) {
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (
-            <Button asChild variant="outline" size="sm">
+            <Button asChild variant="outline" size="sm" className="h-10 shrink-0 px-2.5 sm:h-8 sm:px-3">
               <Link href="/login">
                 <LogIn />
                 <span>Sign in</span>
@@ -445,9 +461,12 @@ export function TopBar({ rooms, pages }: TopBarProps) {
       </div>
 
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-        <SheetContent side="left" className="flex w-[280px] max-w-[85vw] flex-col gap-0 p-0">
-          <SheetHeader className="h-14 shrink-0 justify-center border-b border-border px-4 py-0">
-            <SheetTitle className="flex items-center gap-2 text-sm font-semibold">
+        <SheetContent
+          side="left"
+          className="flex w-[280px] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-x-hidden p-0 pb-[env(safe-area-inset-bottom)] [&>button.absolute]:top-2 [&>button.absolute]:right-2 [&>button.absolute]:inline-flex [&>button.absolute]:size-10 [&>button.absolute]:items-center [&>button.absolute]:justify-center [&>button.absolute]:rounded-full [&>button.absolute]:hover:bg-secondary"
+        >
+          <SheetHeader className="h-14 shrink-0 justify-center border-b border-border px-4 py-0 pr-12">
+            <SheetTitle className="flex min-w-0 items-center gap-2 text-sm font-semibold">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src="/valley-logo.png"

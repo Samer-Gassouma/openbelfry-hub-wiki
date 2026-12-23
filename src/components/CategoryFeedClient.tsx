@@ -75,14 +75,14 @@ export function CategoryFeedClient({
   const postCount = initialPosts.length;
 
   return (
-    <div className="mx-auto max-w-[860px]">
+    <div className="mx-auto w-full min-w-0 max-w-[860px] overflow-x-hidden">
       <header
-        className="rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-6"
+        className="w-full max-w-full rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-6"
         style={{ borderTopColor: accent, borderTopWidth: 3 }}
       >
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <span
                 className="size-3 shrink-0 rounded-full"
                 style={{ backgroundColor: accent }}
@@ -97,15 +97,15 @@ export function CategoryFeedClient({
               >
                 Category
               </span>
-              <span className="text-xs text-muted-foreground">
+              <span className="min-w-0 truncate text-xs text-muted-foreground">
                 c/{category.slug}
               </span>
             </div>
-            <h1 className="mt-2 font-serif-display text-3xl leading-tight">
+            <h1 className="mt-2 font-serif-display text-2xl leading-tight break-words sm:text-3xl">
               {category.name}
             </h1>
             {category.description ? (
-              <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+              <p className="mt-1.5 max-w-2xl text-sm leading-relaxed break-words text-muted-foreground">
                 {category.description}
               </p>
             ) : null}
@@ -115,7 +115,7 @@ export function CategoryFeedClient({
           </div>
 
           {canCreate ? (
-            <Button asChild className="shadow-sm">
+            <Button asChild className="w-full shadow-sm sm:w-auto">
               <Link
                 href={`/create?categoryId=${encodeURIComponent(category.id)}`}
                 className="no-underline"
@@ -128,11 +128,11 @@ export function CategoryFeedClient({
         </div>
       </header>
 
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+      <div className="mt-5 flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div
           role="tablist"
           aria-label="Sort posts"
-          className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary/60 p-1"
+          className="no-scrollbar inline-flex max-w-full items-center gap-1 self-start overflow-x-auto rounded-full border border-border bg-secondary/60 p-1 sm:flex-wrap sm:overflow-visible"
         >
           {SORT_OPTIONS.map((option) => {
             const active = sort === option.value;
@@ -144,7 +144,7 @@ export function CategoryFeedClient({
                 aria-selected={active}
                 onClick={() => setSort(option.value)}
                 className={cn(
-                  "inline-flex items-center rounded-full px-3 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                  "inline-flex min-h-[40px] shrink-0 items-center rounded-full px-3 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 sm:min-h-0",
                   active
                     ? "bg-primary text-primary-foreground shadow-sm"
                     : "text-muted-foreground hover:text-heading",
@@ -167,7 +167,7 @@ export function CategoryFeedClient({
       {sortedPosts.length === 0 ? (
         <section
           aria-label="Empty category"
-          className="mt-4 rounded-2xl border border-dashed border-border bg-card px-6 py-12 text-center shadow-sm"
+          className="mt-4 w-full max-w-full rounded-2xl border border-dashed border-border bg-card px-4 py-10 text-center shadow-sm sm:px-6 sm:py-12"
         >
           <span
             className="mx-auto flex size-11 items-center justify-center rounded-full"
@@ -197,30 +197,30 @@ export function CategoryFeedClient({
           ) : null}
         </section>
       ) : (
-        <div className="mt-4 space-y-3">
+        <div className="mt-4 min-w-0 space-y-3">
           {sortedPosts.map((page) => {
             const room = page.roomId ? roomsById.get(page.roomId) : undefined;
             const threadCount = threadCounts[page.slug] ?? 0;
             return (
               <article
                 key={page.id}
-                className="rounded-xl border border-border bg-card p-4 shadow-sm transition-all duration-150 hover:border-primary/35 hover:shadow-md"
+                className="min-w-0 max-w-full rounded-xl border border-border bg-card p-4 shadow-sm transition-all duration-150 hover:border-primary/35 hover:shadow-md"
               >
                 <Link
                   href={`/wiki/${page.slug}`}
-                  className="group block no-underline"
+                  className="group block min-w-0 no-underline"
                 >
-                  <h2 className="text-base font-semibold leading-snug text-heading transition-colors group-hover:text-primary">
+                  <h2 className="text-base font-semibold leading-snug break-words text-heading transition-colors group-hover:text-primary">
                     {page.title}
                   </h2>
                   {page.summary ? (
-                    <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
+                    <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed break-words text-muted-foreground">
                       {page.summary}
                     </p>
                   ) : null}
                 </Link>
 
-                <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+                <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
                   {room ? (
                     <Badge variant="outline" className="text-[11px] font-normal">
                       {room.name}

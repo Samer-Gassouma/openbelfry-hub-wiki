@@ -29,7 +29,7 @@ interface SidebarNavProps {
 }
 
 const linkBase =
-  "relative flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-sm no-underline transition-colors";
+  "relative flex min-h-[44px] w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-sm no-underline transition-colors lg:min-h-[34px] lg:py-1.5";
 const linkIdle = "text-sidebar-foreground/85 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground";
 
 const countPill =
@@ -160,8 +160,8 @@ export function SidebarNav({
     pathname === "/admin" || pathname.startsWith("/admin/");
 
   return (
-    <nav aria-label="Wiki navigation" className="flex h-full min-w-0 flex-col">
-      <div className="h-full w-full overflow-x-hidden overflow-y-auto overscroll-contain">
+    <nav aria-label="Wiki navigation" className="flex h-full min-w-0 flex-col overflow-x-hidden">
+      <div className="h-full w-full min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain">
         <div className="min-w-0 space-y-5 px-3 pt-4 pb-8">
           <div className="space-y-0.5">
             <Link
@@ -241,7 +241,7 @@ export function SidebarNav({
               type="button"
               onClick={() => setCategoriesOpen((open) => !open)}
               aria-expanded={categoriesOpen}
-              className="flex w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-xs font-semibold tracking-wide text-muted-foreground uppercase transition-colors hover:text-heading"
+              className="flex min-h-[44px] w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-xs font-semibold tracking-wide text-muted-foreground uppercase transition-colors hover:text-heading lg:min-h-[30px]"
             >
               <motion.span
                 className="inline-flex shrink-0"
@@ -337,7 +337,7 @@ export function SidebarNav({
               type="button"
               onClick={() => setTreeOpen((open) => !open)}
               aria-expanded={treeOpen}
-              className="flex w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-xs font-semibold tracking-wide text-muted-foreground uppercase transition-colors hover:text-heading"
+              className="flex min-h-[44px] w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-xs font-semibold tracking-wide text-muted-foreground uppercase transition-colors hover:text-heading lg:min-h-[30px]"
             >
               <motion.span
                 className="inline-flex shrink-0"
@@ -377,7 +377,7 @@ export function SidebarNav({
                             type="button"
                             onClick={() => toggleGroup(group.key)}
                             aria-expanded={!isCollapsed}
-                            className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[11px] font-semibold tracking-wide text-muted-foreground/90 uppercase transition-colors hover:text-heading"
+                            className="flex min-h-[40px] w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[11px] font-semibold tracking-wide text-muted-foreground/90 uppercase transition-colors hover:text-heading lg:min-h-[28px]"
                           >
                             <motion.span
                               className="inline-flex shrink-0"

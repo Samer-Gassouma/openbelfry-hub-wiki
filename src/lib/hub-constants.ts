@@ -14,12 +14,10 @@ export interface CategoryMeta {
 }
 
 export const CATEGORY_META: Record<string, CategoryMeta> = {
-  space: { label: "Space", color: "#2563eb" },
-  equipment: { label: "Equipment", color: "#2563eb" },
-  "activity-inside": { label: "Activity", color: "#2563eb" },
-  "activity-outside": { label: "Activity", color: "#2563eb" },
-  rule: { label: "House Rule", color: "#2563eb" },
-  guide: { label: "Guide", color: "#2563eb" },
+  "2027-edition": { label: "2027 Edition", color: "#2563eb" },
+  "2026-archive": { label: "2026 Archive", color: "#7c3aed" },
+  "venue-location": { label: "Venue & Location", color: "#059669" },
+  updates: { label: "Updates & Sponsorships", color: "#d97706" },
   general: { label: "General", color: "#2563eb" },
 };
 
@@ -31,22 +29,17 @@ export interface CategoryGroupDef {
 
 /** Sidebar / directory grouping for wiki pages. */
 export const CATEGORY_GROUPS: CategoryGroupDef[] = [
-  { key: "guides", label: "Guides", categories: ["guide", "general"] },
-  { key: "spaces", label: "Spaces", categories: ["space"] },
-  { key: "equipment", label: "Equipment", categories: ["equipment"] },
-  {
-    key: "activities",
-    label: "Activities",
-    categories: ["activity-inside", "activity-outside"],
-  },
-  { key: "rules", label: "House Rules", categories: ["rule"] },
+  { key: "2027-edition", label: "2027 Edition", categories: ["2027-edition"] },
+  { key: "2026-archive", label: "2026 Archive", categories: ["2026-archive"] },
+  { key: "venue-location", label: "Venue & Location", categories: ["venue-location"] },
+  { key: "updates", label: "Updates & Sponsorships", categories: ["updates", "general"] },
 ];
 
 export function categoryGroupKey(category: string): string {
   for (const group of CATEGORY_GROUPS) {
     if (group.categories.includes(category)) return group.key;
   }
-  return "guides";
+  return "updates";
 }
 
 export interface PageGroup {
@@ -109,12 +102,10 @@ export interface CategoryOption {
 /** Pills shown above the wiki directory on the home explorer. */
 export const CATEGORY_FILTERS: CategoryOption[] = [
   { value: "all", label: "All" },
-  { value: "space", label: "Space" },
-  { value: "equipment", label: "Equipment" },
-  { value: "activity-inside", label: "Activity · Inside" },
-  { value: "activity-outside", label: "Activity · Outside" },
-  { value: "rule", label: "Rule" },
-  { value: "guide", label: "Guide" },
+  { value: "2027-edition", label: "2027 Edition" },
+  { value: "2026-archive", label: "2026 Archive" },
+  { value: "venue-location", label: "Venue & Location" },
+  { value: "updates", label: "Updates & Sponsorships" },
 ];
 
 /** Categories offered in the wiki editors (includes the AI fallback category). */

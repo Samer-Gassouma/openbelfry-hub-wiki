@@ -539,11 +539,11 @@ export function LoginClient() {
               <p className="flex items-start gap-2 rounded-lg bg-secondary/50 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
                 <Info className="mt-0.5 size-3.5 shrink-0 text-primary" />
                 <span>
-                  New accounts start as{" "}
+                  New accounts are{" "}
                   <span className="font-medium text-foreground">
-                    view-only members
-                  </span>
-                  . An admin can grant editor permissions once you’re approved.
+                    automatically approved
+                  </span>{" "}
+                  as editors, so you can start contributing right away.
                 </span>
               </p>
             </CardContent>
