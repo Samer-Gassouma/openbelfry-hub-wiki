@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { errorJson, getRequestAuth, NO_STORE, readJsonObject } from "@/lib/api-helpers";
+import { errorJson, getUnifiedRequestAuth, NO_STORE, readJsonObject } from "@/lib/api-helpers";
 import {
   formatLiveEventsKnowledgeText,
   getLiveBelfryEvents,
@@ -25,7 +25,9 @@ import {
   type GroundedChatResult,
 } from "@/lib/chat-grounding";
 import { listWikiPages, type WikiPage } from "@/lib/db";
+import { fetchFallbackVoice, isRateLimitOrQuotaError } from "@/lib/fallback-fetch";
 import { formatInventoryForChat } from "@/lib/inventory";
+import { ensurePgHydrated } from "@/lib/pg";
 import { findRelatedPages } from "@/lib/related";
 import { canAccessRole } from "@/lib/rbac";
 import { getWebsiteKnowledgeText } from "@/lib/website-knowledge";
@@ -148,6 +150,12 @@ async function transcribeAudio(audio: File, apiKey: string): Promise<string> {
     },
   );
   if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    if (isRateLimitOrQuotaError(response.status, body)) {
+      console.warn(
+        `[chat] Gemini transcription rate-limited (HTTP ${response.status}); falling back to local voice engine.`,
+      );
+    }
     throw new Error(`Gemini transcription failed: HTTP ${response.status}`);
   }
   const payload = (await response.json()) as {
@@ -158,6 +166,21 @@ async function transcribeAudio(audio: File, apiKey: string): Promise<string> {
     .join("")
     .trim();
   return text.replace(/^["'“”]+|["'“”]+$/g, "").trim();
+}
+
+async function transcribeWithLocalVoice(audio: File): Promise<string> {
+  const form = new FormData();
+  form.append("audio", audio, audio.name || "audio.webm");
+  const response = await fetchFallbackVoice("/stt", {
+    method: "POST",
+    body: form,
+    signal: AbortSignal.timeout(25_000),
+  });
+  if (!response.ok) {
+    throw new Error(`voice-engine STT failed: HTTP ${response.status}`);
+  }
+  const payload = (await response.json()) as { text?: unknown };
+  return typeof payload.text === "string" ? payload.text.trim() : "";
 }
 
 async function findRelatedPagesWithTimeout(question: string) {
@@ -235,6 +258,12 @@ async function answerWithGroq(
     signal: AbortSignal.timeout(GROQ_CHAT_TIMEOUT_MS),
   });
   if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    if (isRateLimitOrQuotaError(response.status, body)) {
+      console.warn(
+        `[chat] Groq chat rate-limited (HTTP ${response.status}); falling back to grounded local answer.`,
+      );
+    }
     throw new Error(`Groq chat failed: HTTP ${response.status}`);
   }
   const payload = (await response.json()) as {
@@ -291,6 +320,12 @@ async function answerWithGemini(
     },
   );
   if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    if (isRateLimitOrQuotaError(response.status, body)) {
+      console.warn(
+        `[chat] Gemini generateContent rate-limited (HTTP ${response.status}); falling back to grounded local answer.`,
+      );
+    }
     throw new Error(`Gemini generateContent failed: HTTP ${response.status}`);
   }
   const payload = (await response.json()) as {
@@ -360,32 +395,33 @@ export async function POST(request: NextRequest) {
   if (audio) {
     const audioError = validateAudio(audio);
     if (audioError) return audioError;
+    let transcribed = "";
     const apiKey = process.env.GEMINI_API_KEY?.trim();
-    if (!apiKey) {
-      return errorJson(
-        503,
-        "voice_unavailable",
-        "Voice input is unavailable because GEMINI_API_KEY is not configured.",
-      );
-    }
-    try {
-      const transcribed = await transcribeAudio(audio, apiKey);
-      if (!transcribed) {
-        return errorJson(
-          400,
-          "transcription_failed",
-          "Could not transcribe any spoken English question from the audio.",
-        );
+    if (apiKey) {
+      try {
+        transcribed = await transcribeAudio(audio, apiKey);
+      } catch {
+        transcribed = "";
       }
-      transcript = transcribed;
-      message = transcribed;
-    } catch {
+    }
+    if (!transcribed) {
+      try {
+        transcribed = await transcribeWithLocalVoice(audio);
+      } catch {
+        transcribed = "";
+      }
+    }
+    if (!transcribed) {
       return errorJson(
-        400,
-        "transcription_failed",
-        "Could not transcribe the audio recording. Please try again.",
+        apiKey ? 400 : 503,
+        apiKey ? "transcription_failed" : "voice_unavailable",
+        apiKey
+          ? "Could not transcribe the audio recording. Please try again."
+          : "Voice input is unavailable because no speech-to-text provider is configured.",
       );
     }
+    transcript = transcribed;
+    message = transcribed;
   }
 
   const question = message.trim();
@@ -393,7 +429,8 @@ export async function POST(request: NextRequest) {
     return errorJson(400, "empty_message", "Please enter a question.");
   }
 
-  const auth = getRequestAuth(request);
+  await ensurePgHydrated();
+  const auth = await getUnifiedRequestAuth(request);
   const accessiblePages = listWikiPages({ status: "published" }).filter((page) =>
     canAccessRole(auth.role, page.requiredRole),
   );
@@ -427,6 +464,7 @@ export async function POST(request: NextRequest) {
     return result;
   };
 
+  // Cloud primary: Groq Chat Completions when configured.
   const groqKey = process.env.GROQ_API_KEY?.trim();
   if (groqKey) {
     try {
@@ -462,55 +500,46 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // Secondary cloud provider: Gemini when configured.
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!geminiKey) {
-    return NextResponse.json(
-      fallbackBody(
-        retrievalQuery,
-        websiteText,
-        accessiblePages,
-        liveEvents,
-        transcript,
-        inventoryText,
-      ),
-      { status: 200, headers: NO_STORE },
-    );
+  if (geminiKey) {
+    try {
+      const result = resolveResult(
+        overrideEventTimeframeRefusal(
+          await answerWithGemini(
+            geminiKey,
+            question,
+            history,
+            citablePages,
+            mode,
+            liveEventsText,
+            liveEventSources,
+            inventoryText,
+          ),
+          question,
+          liveEvents,
+        ),
+      );
+      const body: ChatResponseBody = {
+        ...result,
+        ...(transcript ? { transcript } : {}),
+        mode: "gemini",
+      };
+      return NextResponse.json(body, { status: 200, headers: NO_STORE });
+    } catch {
+      // Rate-limited, timed out, or failed: fall through to the grounded local answer.
+    }
   }
 
-  try {
-    const result = resolveResult(
-      overrideEventTimeframeRefusal(
-        await answerWithGemini(
-          geminiKey,
-          question,
-          history,
-          citablePages,
-          mode,
-          liveEventsText,
-          liveEventSources,
-          inventoryText,
-        ),
-        question,
-        liveEvents,
-      ),
-    );
-    const body: ChatResponseBody = {
-      ...result,
-      ...(transcript ? { transcript } : {}),
-      mode: "gemini",
-    };
-    return NextResponse.json(body, { status: 200, headers: NO_STORE });
-  } catch {
-    return NextResponse.json(
-      fallbackBody(
-        retrievalQuery,
-        websiteText,
-        accessiblePages,
-        liveEvents,
-        transcript,
-        inventoryText,
-      ),
-      { status: 200, headers: NO_STORE },
-    );
-  }
+  return NextResponse.json(
+    fallbackBody(
+      retrievalQuery,
+      websiteText,
+      accessiblePages,
+      liveEvents,
+      transcript,
+      inventoryText,
+    ),
+    { status: 200, headers: NO_STORE },
+  );
 }

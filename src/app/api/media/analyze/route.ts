@@ -6,11 +6,14 @@ import { NextRequest, NextResponse } from "next/server";
 
 import {
   errorJson,
-  getRequestAuth,
+  getUnifiedRequestAuth,
   NO_STORE,
   parseRequiredRole,
   toFiniteNumber,
+  VIEW_ONLY_MESSAGE,
 } from "@/lib/api-helpers";
+import { classifyAndCuratePost } from "@/lib/curator";
+import { isRateLimitOrQuotaError } from "@/lib/fallback-fetch";
 import {
   getRoom,
   getUploadsDir,
@@ -20,6 +23,7 @@ import {
   type EntryType,
   type WikiHighlight,
 } from "@/lib/db";
+import { ensurePgHydrated, flushPgWrites } from "@/lib/pg";
 import { findRelatedPages } from "@/lib/related";
 import type { HubRole } from "@/lib/types";
 import { parseHighlights } from "@/lib/wiki-input";
@@ -549,6 +553,11 @@ async function analyzeWithGemini(
     );
     if (!response.ok) {
       const body = await response.text().catch(() => "");
+      if (isRateLimitOrQuotaError(response.status, body)) {
+        console.warn(
+          `[media] Gemini analysis rate-limited/quota error (HTTP ${response.status}); falling back to local analysis.`,
+        );
+      }
       throw new Error(`Gemini generateContent failed: HTTP ${response.status} ${body.slice(0, 200)}`);
     }
     const payload = (await response.json()) as {
@@ -571,13 +580,14 @@ async function analyzeWithGemini(
  * structured wiki/blog/thread draft plus related page matches (member+).
  */
 export async function POST(request: NextRequest) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
   if (!auth.canEdit) {
-    return errorJson(403, "forbidden", "Only members, hosts, and admins can analyze media.");
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
+  await ensurePgHydrated();
 
   let form: FormData;
   try {
@@ -677,6 +687,9 @@ export async function POST(request: NextRequest) {
       notice = `Analyzed with Gemini (${GEMINI_MODEL}). Review the draft before publishing.`;
     } catch (error) {
       const reason = error instanceof Error ? error.message : "unknown error";
+      if (/HTTP (?:429|500|503)\b/i.test(reason) || /RESOURCE_EXHAUSTED|rate_limit|quota/i.test(reason)) {
+        console.warn("[media] Gemini analysis failed; using local fallback draft.");
+      }
       const shortReason = reason.length > 200 ? `${reason.slice(0, 197)}...` : reason;
       const authHint = /HTTP (?:401|403)\b/i.test(reason)
         ? " GEMINI_API_KEY appears to be invalid or unauthorized."
@@ -687,11 +700,34 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  if (aiMode === "fallback") {
+    try {
+      const classification = await classifyAndCuratePost({
+        title: draft.title,
+        summary: draft.summary,
+        content: draft.content_markdown,
+        apply: false,
+      });
+      if (classification.space?.id && getRoom(classification.space.id)) {
+        draft = { ...draft, room_id: classification.space.id };
+      }
+      if (classification.category?.slug || classification.category?.name) {
+        draft = {
+          ...draft,
+          category: classification.category.slug || classification.category.name,
+        };
+      }
+    } catch {
+      // Keep the plain structured fallback draft when local classification is unavailable.
+    }
+  }
+
   const related = await findRelatedPages({
     title: draft.title,
     summary: draft.summary,
     content: draft.content_markdown,
   });
+  await flushPgWrites();
 
   return NextResponse.json(
     {

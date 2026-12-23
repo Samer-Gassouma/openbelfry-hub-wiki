@@ -104,6 +104,9 @@ function openPayload(token: string | null | undefined): Record<string, unknown> 
   }
 
   const provided = Buffer.from(encodedSignature, "base64url");
+  // Reject non-canonical base64url encodings (trailing padding bits must be 0)
+  // so a mutated final character cannot decode to the same signature bytes.
+  if (provided.toString("base64url") !== encodedSignature) return null;
   if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
     return null;
   }
@@ -138,6 +141,7 @@ function isBelfrySession(payload: Record<string, unknown>): payload is Record<st
     (payload.hubRole === undefined ||
       payload.hubRole === "viewer" ||
       payload.hubRole === "member" ||
+      payload.hubRole === "editor" ||
       payload.hubRole === "host" ||
       payload.hubRole === "admin") &&
     (payload.email === null || typeof payload.email === "string") &&

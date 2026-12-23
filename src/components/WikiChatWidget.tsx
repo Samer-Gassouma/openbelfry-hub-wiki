@@ -1488,7 +1488,7 @@ export function WikiChatWidget() {
     return (
       <div
         data-avatar-state={avatarState}
-        className="fixed bottom-4 right-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-2"
+        className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-3 z-40 flex max-w-[calc(100vw-1.5rem)] items-center gap-2 sm:right-4"
       >
         <button
           type="button"
@@ -1522,7 +1522,7 @@ export function WikiChatWidget() {
       role="dialog"
       aria-label="Ask Valley of the Commons"
       data-avatar-state={avatarState}
-      className="fixed inset-x-2 bottom-2 top-16 z-40 flex max-w-full flex-col overflow-hidden rounded-2xl border border-border bg-card pb-[env(safe-area-inset-bottom)] text-card-foreground shadow-2xl sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[560px] sm:max-h-[calc(100dvh-5rem)] sm:w-[400px] sm:pb-0"
+      className="fixed bottom-3 left-1/2 z-40 flex h-[min(80dvh,calc(100dvh-5rem))] max-h-[80dvh] w-[calc(100vw-1.5rem)] max-w-md -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-card pb-[env(safe-area-inset-bottom)] text-card-foreground shadow-2xl sm:right-5 sm:bottom-5 sm:left-auto sm:h-[560px] sm:max-h-[calc(100dvh-5rem)] sm:w-[400px] sm:max-w-[calc(100vw-2.5rem)] sm:translate-x-0 sm:pb-0"
     >
       {/* Compact avatar portrait header */}
       <div className="flex items-center gap-3 border-b border-border bg-sidebar/70 px-3.5 py-3">
@@ -1635,13 +1635,13 @@ export function WikiChatWidget() {
         {messages.map((message) =>
           message.role === "user" ? (
             <div key={message.id} className="flex justify-end">
-              <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-3.5 py-2 text-sm leading-relaxed text-primary-foreground">
+              <div className="max-w-[85%] min-w-0 whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-3.5 py-2 text-sm leading-relaxed text-primary-foreground">
                 {message.content}
               </div>
             </div>
           ) : (
             <div key={message.id} className="flex flex-col items-start">
-              <div className="max-w-[94%] rounded-2xl rounded-bl-md border border-border bg-background/70 px-3.5 py-2.5 text-sm leading-relaxed text-foreground">
+              <div className="max-w-[94%] min-w-0 rounded-2xl rounded-bl-md border border-border bg-background/70 px-3.5 py-2.5 text-sm leading-relaxed break-words text-foreground">
                 <div className="mb-1.5 flex items-center justify-between gap-3">
                   <span
                     className={cn(

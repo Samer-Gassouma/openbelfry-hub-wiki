@@ -345,6 +345,7 @@ describe("POST /api/voice/stt providers", () => {
     expect(await response.json()).toEqual({
       text: "Where is the kitchen?",
       provider: "groq",
+      fallbackUsed: false,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -374,7 +375,8 @@ describe("POST /api/voice/stt providers", () => {
       expect(response.headers.get("cache-control")).toBe("no-store");
       expect(await response.json()).toEqual({
         text: "Local transcript",
-        provider: "whisper-local",
+        provider: "local-voice-engine",
+        fallbackUsed: true,
       });
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(String(fetchMock.mock.calls[0]?.[0])).toBe(

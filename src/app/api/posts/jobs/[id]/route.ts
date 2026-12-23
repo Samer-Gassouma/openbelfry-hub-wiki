@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { errorJson, getRequestAuth, NO_STORE } from "@/lib/api-helpers";
+import {
+  errorJson,
+  getUnifiedRequestAuth,
+  NO_STORE,
+  VIEW_ONLY_MESSAGE,
+} from "@/lib/api-helpers";
+import { ensurePgHydrated } from "@/lib/pg";
 import { getPostJob, serializePostJob } from "@/lib/post-jobs";
 
 export const dynamic = "force-dynamic";
@@ -12,17 +18,14 @@ interface RouteContext {
 
 /** GET /api/posts/jobs/[id] — fetch one background post job. */
 export async function GET(request: NextRequest, context: RouteContext) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
   if (!auth.canEdit) {
-    return errorJson(
-      403,
-      "forbidden",
-      "Only members, hosts, and admins can view post jobs.",
-    );
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
+  await ensurePgHydrated();
 
   const { id } = await context.params;
   const job = getPostJob(id);

@@ -237,22 +237,23 @@ describe("getTimelineEvents wiki inclusion and deduplication", () => {
       summary: "A weekend of shared practice and trail walks at Commons Hub.",
       markdownBody: "Join us 2027-05-14 to 2027-05-16 in the alpine valley.",
       category: "Events & Gatherings",
-      roomId: "main-hall",
+      categoryId: "cat-updates",
+      roomId: "commons-hub",
     });
     createWikiPage({
       slug: "solstice-potluck",
       title: "Solstice Potluck",
       summary: "Mark the shortest day on 2026-12-20 with soup and music.",
-      category: "general",
-      categoryId: "events",
-      roomId: "kitchen-coffee",
+      category: "Events & Gatherings",
+      categoryId: "cat-updates",
+      roomId: "commons-hub",
     });
     createWikiPage({
       slug: "kitchen-notes",
       title: "Kitchen Notes",
       summary: "Not an event — just notes about the coffee bar.",
       category: "equipment",
-      roomId: "kitchen-coffee",
+      roomId: "commons-hub",
     });
 
     const { events, liveCount } = await getTimelineEvents(NOW);

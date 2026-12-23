@@ -213,7 +213,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-8">
+    <div className="mx-auto w-full min-w-0 max-w-3xl space-y-8 overflow-x-hidden">
       <header className="border-b border-border pb-4">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
@@ -440,8 +440,8 @@ export function DashboardClient({ session }: DashboardClientProps) {
             requires a NIP-98 signed lookup through your NIP-46 signer.
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <div className="no-scrollbar w-full max-w-full overflow-x-auto">
+            <table className="w-full min-w-[620px] text-sm">
               <thead className="text-left text-xs tracking-wide text-muted-foreground uppercase">
                 <tr className="border-b border-border">
                   <th className="px-4 py-2 font-medium">Pass</th>
@@ -514,7 +514,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
               formatter.
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex w-full flex-wrap gap-2 sm:w-auto">
             {noFieldsSelected ? (
               <>
                 <Button type="button" size="sm" disabled>
@@ -545,7 +545,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
           </div>
         </div>
 
-        <div className="grid gap-6 p-4 lg:grid-cols-[240px_1fr]">
+        <div className="grid min-w-0 gap-6 p-4 sm:p-5 lg:grid-cols-[240px_1fr]">
           <div className="space-y-4">
             <div className="space-y-1.5">
               <label
@@ -649,7 +649,7 @@ export function DashboardClient({ session }: DashboardClientProps) {
                 </Button>
               </div>
             </div>
-            <pre className="max-h-80 min-h-[180px] overflow-auto rounded-md border border-border bg-sidebar p-3 font-mono text-xs whitespace-pre text-foreground">
+            <pre className="max-h-80 min-h-[180px] max-w-full overflow-auto rounded-md border border-border bg-sidebar p-3 font-mono text-xs break-words whitespace-pre text-foreground">
               {preview || "Select at least one field to preview."}
             </pre>
           </div>

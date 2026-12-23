@@ -10,7 +10,28 @@
 export type AuthMode = "belfry" | "demo";
 
 /** Hub-level role controlling wiki edit and room-management permissions. */
-export type HubRole = "viewer" | "member" | "host" | "admin";
+export type HubRole = "viewer" | "member" | "editor" | "host" | "admin";
+
+/** How a hub user authenticated. */
+export type AuthProvider =
+  | "supabase_google"
+  | "supabase_email"
+  | "belfry_oidc"
+  | "demo";
+
+/** Persistent hub user record (mirrors Postgres `hub_users` / SQLite `hub_users`). */
+export interface HubUser {
+  id: string;
+  email: string | null;
+  name: string;
+  avatarUrl: string | null;
+  authProvider: string;
+  role: HubRole;
+  approved: boolean;
+  lastSeenAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface BelfryConnectEndpoints {
   authorize: string;
@@ -122,6 +143,14 @@ export interface BelfrySession {
   steward: boolean;
   /** Optional explicit hub role (used by demo sessions and local dev identities). */
   hubRole?: HubRole;
+  /** Which authentication provider produced this session. */
+  authProvider?: AuthProvider;
+  /** Whether an admin has approved this hub user's access. */
+  approved?: boolean;
+  /** Hub user id from the persistent user store. */
+  userId?: string;
+  /** Avatar URL resolved from the auth provider. */
+  avatarUrl?: string | null;
   email: string | null;
   passes: BelfryPass[];
   profile: BelfryProfile;

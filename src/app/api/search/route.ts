@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { NO_STORE } from "@/lib/api-helpers";
 import { getWikiPageById, getWikiPageBySlug, listWikiPages, type WikiPage } from "@/lib/db";
+import { ensurePgHydrated } from "@/lib/pg";
 import {
   countWikiEntries,
   ensureQdrantCollections,
@@ -64,6 +65,7 @@ function sqliteFallback(
  * Qdrant is temporarily unreachable.
  */
 export async function GET(request: NextRequest) {
+  await ensurePgHydrated();
   const params = request.nextUrl.searchParams;
   const query = params.get("q")?.trim() ?? "";
   const category = params.get("category")?.trim() || undefined;

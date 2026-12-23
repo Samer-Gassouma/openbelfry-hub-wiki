@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { getDataDir, getDb } from "./db";
+import { flushPgWrites, isPostgresEnabled, syncTableRowById } from "./pg";
 
 export type PostJobMode = "voice" | "video";
 export type PostJobStatus = "queued" | "processing" | "ready" | "failed";
@@ -169,6 +170,7 @@ export function createPostJob(input: CreatePostJobInput): PostJob {
       @createdAt, @updatedAt, @seenAt
     )`,
   ).run(job);
+  syncTableRowById(db, "post_jobs", job.id);
 
   return job;
 }
@@ -243,6 +245,8 @@ export function updatePostJob(id: string, patch: UpdatePostJobPatch): PostJob | 
       seen_at = @seenAt
      WHERE id = @id`,
   ).run(next);
+  syncTableRowById(db, "post_jobs", next.id);
+  if (isPostgresEnabled()) void flushPgWrites().catch(() => undefined);
 
   return next;
 }
@@ -253,6 +257,7 @@ export function markPostJobSeen(id: string): PostJob | null {
   const now = new Date().toISOString();
   const db = ensurePostJobsSchema();
   db.prepare("UPDATE post_jobs SET seen_at = ?, updated_at = ? WHERE id = ?").run(now, now, id);
+  syncTableRowById(db, "post_jobs", id);
   return { ...existing, seenAt: now, updatedAt: now };
 }
 
@@ -272,6 +277,7 @@ export function resetPostJobForRetry(id: string): PostJob | null {
        updated_at = ?
      WHERE id = ?`,
   ).run(now, id);
+  syncTableRowById(db, "post_jobs", id);
   return {
     ...existing,
     status: "queued",

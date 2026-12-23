@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { errorJson, NO_STORE } from "@/lib/api-helpers";
-import { getVoiceEngineUrl } from "@/lib/voice-utils";
+import {
+  fetchFallbackVoice,
+  isRateLimitOrQuotaError,
+} from "@/lib/fallback-fetch";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -38,6 +41,12 @@ async function transcribeWithGroq(audio: File, apiKey: string): Promise<string> 
     signal: AbortSignal.timeout(GROQ_TIMEOUT_MS),
   });
   if (!response.ok) {
+    const bodyText = await response.text().catch(() => "");
+    if (isRateLimitOrQuotaError(response.status, bodyText)) {
+      console.warn(
+        `[voice] Groq STT rate-limited/quota error (HTTP ${response.status}); falling back to local voice engine.`,
+      );
+    }
     throw new Error(`Groq transcription failed: HTTP ${response.status}`);
   }
   const payload = (await response.json()) as { text?: unknown };
@@ -97,10 +106,9 @@ async function transcribeWithGemini(audio: File, apiKey: string): Promise<string
 async function transcribeWithVoiceEngine(audio: File): Promise<string> {
   const form = new FormData();
   form.append("audio", audio, audio.name || "audio.webm");
-  const response = await fetch(`${getVoiceEngineUrl()}/stt`, {
+  const response = await fetchFallbackVoice("/stt", {
     method: "POST",
     body: form,
-    cache: "no-store",
     signal: AbortSignal.timeout(VOICE_ENGINE_TIMEOUT_MS),
   });
   if (!response.ok) {
@@ -145,7 +153,7 @@ export async function POST(request: NextRequest) {
       const text = await transcribeWithGroq(audioRaw, groqKey);
       if (text) {
         return NextResponse.json(
-          { text, provider: "groq" },
+          { text, provider: "groq", fallbackUsed: false },
           { status: 200, headers: NO_STORE },
         );
       }
@@ -157,7 +165,7 @@ export async function POST(request: NextRequest) {
   try {
     const text = await transcribeWithVoiceEngine(audioRaw);
     return NextResponse.json(
-      { text, provider: "whisper-local" },
+      { text, provider: "local-voice-engine", fallbackUsed: true },
       { status: 200, headers: NO_STORE },
     );
   } catch {
@@ -169,7 +177,7 @@ export async function POST(request: NextRequest) {
     try {
       const text = await transcribeWithGemini(audioRaw, apiKey);
       return NextResponse.json(
-        { text, provider: "gemini" },
+        { text, provider: "gemini", fallbackUsed: true },
         { status: 200, headers: NO_STORE },
       );
     } catch {

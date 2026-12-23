@@ -171,7 +171,7 @@ function SignInGate({ demoEnabled }: { demoEnabled: boolean }) {
       const response = await fetch("/api/auth/demo", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ role: "member" }),
+        body: JSON.stringify({ role: "editor" }),
       });
       const data = (await response.json().catch(() => null)) as
         | { message?: string }
@@ -197,15 +197,16 @@ function SignInGate({ demoEnabled }: { demoEnabled: boolean }) {
             <Lock className="size-5 text-muted-foreground" aria-hidden="true" />
           </div>
           <CardTitle className="mt-1 font-serif-display text-xl">
-            Members can post to the wiki
+            Editors can post to the wiki
           </CardTitle>
           <CardDescription>
-            Sign in with a Belfry member account to create posts and sub-posts.
+            Sign in with an editor account to create posts and sub-posts.
+            Members have view-only access by default.
           </CardDescription>
         </CardHeader>
         <CardContent className="px-6 pb-6">
           <Button asChild className="w-full">
-            <a href="/api/auth/login">Sign in with Belfry</a>
+            <Link href="/login">Sign in</Link>
           </Button>
           {demoEnabled ? (
             <>
@@ -220,7 +221,7 @@ function SignInGate({ demoEnabled }: { demoEnabled: boolean }) {
                 onClick={() => void startDemo()}
                 disabled={demoPending}
               >
-                {demoPending ? "Starting demo…" : "Continue as demo Member"}
+                {demoPending ? "Starting demo…" : "Continue as demo Editor"}
               </Button>
             </>
           ) : null}
@@ -1370,7 +1371,7 @@ export function WikiEditorClient({
           <TabsContent value="preview">
             <div className="min-h-[360px] rounded-lg border border-border bg-background p-4">
               {body.trim() ? (
-                <Markdown source={body} />
+                <Markdown source={body} className="max-w-none break-words" />
               ) : (
                 <p className="text-sm text-muted-foreground">
                   Nothing to preview yet.
@@ -1429,7 +1430,7 @@ export function WikiEditorClient({
   );
 
   return (
-    <div className="mx-auto max-w-[1180px]">
+    <div className="mx-auto w-full min-w-0 max-w-[1180px] overflow-x-hidden">
       <header className="mb-6 border-b border-border pb-4">
         <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
           {mode === "edit"
@@ -1438,7 +1439,7 @@ export function WikiEditorClient({
               ? "New sub-post"
               : "New post"}
         </p>
-        <h1 className="mt-1 font-serif-display text-3xl leading-tight">
+        <h1 className="mt-1 font-serif-display text-2xl leading-tight break-words sm:text-3xl">
           {mode === "edit"
             ? `Edit ${page?.title ?? "post"}`
             : parentSlug
@@ -1448,12 +1449,12 @@ export function WikiEditorClient({
       </header>
 
       <form onSubmit={(event) => void handleSubmit(event)}>
-        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="grid min-w-0 grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
           {/* Left column — main creation & editor surface */}
-          <div className="min-w-0 space-y-5">
+          <div className="min-w-0 max-w-full space-y-5">
             {parentSlug ? (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-secondary/60 px-4 py-3">
-                <div className="flex min-w-0 items-center gap-2.5 text-sm">
+              <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-secondary/60 px-3.5 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4">
+                <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
                   <MessagesSquare
                     className="size-4 shrink-0 text-primary"
                     aria-hidden="true"
@@ -1461,7 +1462,7 @@ export function WikiEditorClient({
                   <span className="text-muted-foreground">Adding sub-post under</span>
                   <Link
                     href={`/wiki/${parentSlug}`}
-                    className="min-w-0 truncate font-medium text-heading no-underline transition-colors hover:text-primary"
+                    className="min-w-0 max-w-full truncate font-medium text-heading no-underline transition-colors hover:text-primary"
                   >
                     {parentTitle}
                   </Link>
@@ -1471,6 +1472,7 @@ export function WikiEditorClient({
                   variant="outline"
                   size="sm"
                   onClick={detachParent}
+                  className="w-full sm:w-auto"
                 >
                   Detach as standalone post
                 </Button>
@@ -1482,7 +1484,7 @@ export function WikiEditorClient({
                 <div
                   role="tablist"
                   aria-label="Creation mode"
-                  className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary/60 p-1"
+                  className="no-scrollbar inline-flex max-w-full items-center gap-1 self-start overflow-x-auto rounded-full border border-border bg-secondary/60 p-1"
                 >
                   {MODE_OPTIONS.map((option) => {
                     const Icon = option.icon;
@@ -1495,7 +1497,7 @@ export function WikiEditorClient({
                         aria-selected={active}
                         onClick={() => setCreateMode(option.value)}
                         className={cn(
-                          "relative inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition-colors",
+                          "relative inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors sm:min-h-0 sm:px-4",
                           active
                             ? "text-primary-foreground"
                             : "text-muted-foreground hover:text-heading",
@@ -1545,7 +1547,7 @@ export function WikiEditorClient({
           </div>
 
           {/* Right column — Connect & Publish rail */}
-          <aside className="space-y-5 lg:sticky lg:top-20 lg:self-start">
+          <aside className="min-w-0 space-y-5 lg:sticky lg:top-20 lg:self-start">
             <Card className="gap-3 rounded-2xl border border-border bg-card py-4 shadow-sm">
               <CardHeader className="gap-1 px-4">
                 <div className="flex items-start justify-between gap-2">

@@ -14,12 +14,10 @@ export interface CategoryMeta {
 }
 
 export const CATEGORY_META: Record<string, CategoryMeta> = {
-  space: { label: "Space", color: "#2563eb" },
-  equipment: { label: "Equipment", color: "#2563eb" },
-  "activity-inside": { label: "Activity", color: "#2563eb" },
-  "activity-outside": { label: "Activity", color: "#2563eb" },
-  rule: { label: "House Rule", color: "#2563eb" },
-  guide: { label: "Guide", color: "#2563eb" },
+  "2027-edition": { label: "2027 Edition", color: "#2563eb" },
+  "2026-archive": { label: "2026 Archive", color: "#7c3aed" },
+  "venue-location": { label: "Venue & Location", color: "#059669" },
+  updates: { label: "Updates & Sponsorships", color: "#d97706" },
   general: { label: "General", color: "#2563eb" },
 };
 
@@ -31,22 +29,17 @@ export interface CategoryGroupDef {
 
 /** Sidebar / directory grouping for wiki pages. */
 export const CATEGORY_GROUPS: CategoryGroupDef[] = [
-  { key: "guides", label: "Guides", categories: ["guide", "general"] },
-  { key: "spaces", label: "Spaces", categories: ["space"] },
-  { key: "equipment", label: "Equipment", categories: ["equipment"] },
-  {
-    key: "activities",
-    label: "Activities",
-    categories: ["activity-inside", "activity-outside"],
-  },
-  { key: "rules", label: "House Rules", categories: ["rule"] },
+  { key: "2027-edition", label: "2027 Edition", categories: ["2027-edition"] },
+  { key: "2026-archive", label: "2026 Archive", categories: ["2026-archive"] },
+  { key: "venue-location", label: "Venue & Location", categories: ["venue-location"] },
+  { key: "updates", label: "Updates & Sponsorships", categories: ["updates", "general"] },
 ];
 
 export function categoryGroupKey(category: string): string {
   for (const group of CATEGORY_GROUPS) {
     if (group.categories.includes(category)) return group.key;
   }
-  return "guides";
+  return "updates";
 }
 
 export interface PageGroup {
@@ -109,12 +102,10 @@ export interface CategoryOption {
 /** Pills shown above the wiki directory on the home explorer. */
 export const CATEGORY_FILTERS: CategoryOption[] = [
   { value: "all", label: "All" },
-  { value: "space", label: "Space" },
-  { value: "equipment", label: "Equipment" },
-  { value: "activity-inside", label: "Activity · Inside" },
-  { value: "activity-outside", label: "Activity · Outside" },
-  { value: "rule", label: "Rule" },
-  { value: "guide", label: "Guide" },
+  { value: "2027-edition", label: "2027 Edition" },
+  { value: "2026-archive", label: "2026 Archive" },
+  { value: "venue-location", label: "Venue & Location" },
+  { value: "updates", label: "Updates & Sponsorships" },
 ];
 
 /** Categories offered in the wiki editors (includes the AI fallback category). */
@@ -126,11 +117,12 @@ export const CATEGORY_OPTIONS: CategoryOption[] = [
 export const ROLE_META: Record<HubRole, { label: string; description: string }> = {
   viewer: { label: "Viewer", description: "Anyone can read this guide." },
   member: { label: "Member", description: "Members and above should read before visiting." },
+  editor: { label: "Editor", description: "Editors can create and edit posts, spaces, and inventory." },
   host: { label: "Host", description: "Hosts and admins manage this space." },
   admin: { label: "Admin", description: "Admins only." },
 };
 
-export const ROLE_OPTIONS: HubRole[] = ["viewer", "member", "host", "admin"];
+export const ROLE_OPTIONS: HubRole[] = ["viewer", "member", "editor", "host", "admin"];
 
 export function categoryLabel(category: string): string {
   return CATEGORY_META[category]?.label ?? category.replace(/[-_]+/g, " ");
@@ -221,28 +213,46 @@ export function isOutdoorPage(page: WikiPage, room?: Room | null): boolean {
 }
 
 export interface SessionUser {
-  pubkey: string;
-  npub: string;
-  nip05: string | null;
+  id?: string;
+  pubkey?: string;
+  npub?: string;
+  nip05?: string | null;
   email: string | null;
-  member: boolean;
-  steward: boolean;
-  hubRole: HubRole | null;
-  authMode: "belfry" | "demo";
-  profile: {
+  name?: string;
+  avatarUrl?: string | null;
+  authProvider?: string | null;
+  role?: HubRole;
+  approved?: boolean;
+  lastSeenAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  member?: boolean;
+  steward?: boolean;
+  hubRole?: HubRole | null;
+  authMode?: "belfry" | "demo";
+  profile?: {
     name?: string | null;
     displayName?: string | null;
     picture?: string | null;
     nip05?: string | null;
     about?: string | null;
-  };
+  } | null;
 }
 
 export interface SessionResponse {
   authenticated: boolean;
+  session?: {
+    pubkey: string;
+    mode: "belfry" | "demo";
+    email: string | null;
+    [key: string]: unknown;
+  } | null;
   role: HubRole;
+  approved?: boolean;
   canEdit: boolean;
   canManageRooms: boolean;
+  canManageUsers?: boolean;
+  authProvider?: string | null;
   user: SessionUser | null;
   belfryOrigin: string;
   demoEnabled: boolean;
@@ -343,9 +353,9 @@ export interface UploadResponse {
 
 export function displayNameForUser(user: SessionUser | null | undefined): string {
   if (!user) return "Guest";
-  const name = user.profile?.displayName || user.profile?.name;
+  const name = user.profile?.displayName || user.profile?.name || user.name;
   if (name && name.trim()) return name.trim();
   if (user.nip05) return user.nip05;
   if (user.email) return user.email;
-  return user.npub.slice(0, 16);
+  return (user.npub ?? user.pubkey ?? user.id ?? "Guest").slice(0, 16);
 }

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GET as wikiListGet, POST as wikiPost } from "@/app/api/wiki/route";
 import { closeDb, createWikiPage, getDb } from "@/lib/db";
+import { listCategories } from "@/lib/curator";
 import { createDemoSession } from "@/lib/demo-data";
 import { SESSION_COOKIE_NAME, sealSession } from "@/lib/session";
 
@@ -15,8 +16,11 @@ const SECRET = "category-test-secret-0123456789abcdef0123456789abcdef";
 const EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5";
 const VOICE_ENGINE_URL = "http://127.0.0.1:8001";
 
-function memberCookie(): string {
-  const token = sealSession(createDemoSession("valleyofthecommons.com"));
+function editorCookie(): string {
+  const token = sealSession({
+    ...createDemoSession("valleyofthecommons.com"),
+    hubRole: "editor",
+  });
   return `${SESSION_COOKIE_NAME}=${token}`;
 }
 
@@ -131,12 +135,12 @@ describe("POST /api/wiki category & space selection", () => {
         {
           title: "Espresso machine cleaning log",
           summary: "Daily cleaning routine for the coffee bar.",
-          categoryId: "cat-local-resources",
-          roomId: "kitchen-coffee",
+          categoryId: "cat-updates",
+          roomId: "commons-hub",
           markdownBody: "Backflush the group head and rinse the steam wand.",
           entryType: "post",
         },
-        memberCookie(),
+        editorCookie(),
       ),
     );
 
@@ -145,10 +149,10 @@ describe("POST /api/wiki category & space selection", () => {
     expect(body.page?.slug).toBe("espresso-machine-cleaning-log");
 
     const row = pageRow("espresso-machine-cleaning-log");
-    expect(row.category_id).toBe("cat-local-resources");
-    expect(row.room_id).toBe("kitchen-coffee");
+    expect(row.category_id).toBe("cat-updates");
+    expect(row.room_id).toBe("commons-hub");
     // Legacy category string is derived from the chosen category's slug.
-    expect(row.category).toBe("local-resources");
+    expect(row.category).toBe("updates");
 
     const classifyCalls = fetchMock.mock.calls.filter((call) =>
       String(call[0]).endsWith("/classify"),
@@ -158,8 +162,8 @@ describe("POST /api/wiki category & space selection", () => {
 
   it("auto-classifies omitted categoryId and roomId and persists the assigned values", async () => {
     const fetchMock = mockClassify(
-      { "kitchen-coffee": 0.74, "main-hall": 0.57 },
-      { "cat-events-gatherings": 0.67, "cat-local-resources": 0.36 },
+      { "commons-hub": 0.74, "hoellental": 0.57 },
+      { "cat-updates": 0.67, "cat-2026-archive": 0.36 },
     );
 
     const response = await wikiPost(
@@ -172,7 +176,7 @@ describe("POST /api/wiki category & space selection", () => {
           entryType: "post",
           autoClassify: true,
         },
-        memberCookie(),
+        editorCookie(),
       ),
     );
 
@@ -183,15 +187,15 @@ describe("POST /api/wiki category & space selection", () => {
     expect(classifyCalls).toHaveLength(2);
 
     const row = pageRow("weekly-community-dinner");
-    expect(row.category_id).toBe("cat-events-gatherings");
-    expect(row.room_id).toBe("kitchen-coffee");
-    expect(row.category).toBe("events-gatherings");
+    expect(row.category_id).toBe("cat-updates");
+    expect(row.room_id).toBe("commons-hub");
+    expect(row.category).toBe("updates");
   });
 
   it("fills only the omitted field when the author chooses one side explicitly", async () => {
     mockClassify(
-      { "kitchen-coffee": 0.74, "main-hall": 0.57 },
-      { "cat-events-gatherings": 0.67, "cat-local-resources": 0.36 },
+      { "commons-hub": 0.74, "hoellental": 0.57 },
+      { "cat-updates": 0.67, "cat-2026-archive": 0.36 },
     );
 
     const response = await wikiPost(
@@ -200,32 +204,50 @@ describe("POST /api/wiki category & space selection", () => {
         {
           title: "Garden solar pump notes",
           summary: "How the solar pump waters the garden beds.",
-          categoryId: "cat-projects-builds",
+          categoryId: "cat-venue-location",
           markdownBody: "Solar panel, pump, and drip irrigation.",
           entryType: "post",
         },
-        memberCookie(),
+        editorCookie(),
       ),
     );
 
     expect(response.status).toBe(201);
     const row = pageRow("garden-solar-pump-notes");
     // Explicit author category is preserved; only the omitted space is auto-filled.
-    expect(row.category_id).toBe("cat-projects-builds");
-    expect(row.category).toBe("projects-builds");
-    expect(row.room_id).toBe("kitchen-coffee");
+    expect(row.category_id).toBe("cat-venue-location");
+    expect(row.category).toBe("venue-location");
+    expect(row.room_id).toBe("commons-hub");
   });
 });
 
 describe("GET /api/wiki category listing", () => {
   it("returns category posts ordered newest-first by created_at DESC", async () => {
+    listCategories();
+    const stamp = new Date("2026-01-01T00:00:00.000Z").toISOString();
+    getDb()
+      .prepare(
+        `INSERT INTO categories
+          (id, name, slug, description, space_id, color, icon, created_at, updated_at)
+         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+      )
+      .run(
+        "cat-test-listing",
+        "Test Listing",
+        "test-listing",
+        "Category used by the listing test.",
+        "#2563eb",
+        "folder",
+        stamp,
+        stamp,
+      );
     const create = (slug: string, title: string) => {
       createWikiPage({
         slug,
         title,
-        category: "events-gatherings",
-        categoryId: "cat-events-gatherings",
-        roomId: "main-hall",
+        category: "test-listing",
+        categoryId: "cat-test-listing",
+        roomId: "commons-hub",
         markdownBody: `${title} body`,
       });
     };
@@ -234,21 +256,21 @@ describe("GET /api/wiki category listing", () => {
     create("middle-post", "Middle post");
 
     const db = getDb();
-    const stamp = (slug: string, iso: string) => {
+    const setStamp = (slug: string, iso: string) => {
       db.prepare("UPDATE wiki_pages SET created_at = ?, updated_at = ? WHERE slug = ?").run(
         iso,
         iso,
         slug,
       );
     };
-    stamp("oldest-post", "2026-01-01T00:00:00.000Z");
-    stamp("newest-post", "2026-03-01T00:00:00.000Z");
-    stamp("middle-post", "2026-02-01T00:00:00.000Z");
+    setStamp("oldest-post", "2026-01-01T00:00:00.000Z");
+    setStamp("newest-post", "2026-03-01T00:00:00.000Z");
+    setStamp("middle-post", "2026-02-01T00:00:00.000Z");
 
     for (const query of [
-      "/api/wiki?categoryId=cat-events-gatherings",
-      "/api/wiki?category_id=cat-events-gatherings",
-      "/api/wiki?category=events-gatherings",
+      "/api/wiki?categoryId=cat-test-listing",
+      "/api/wiki?category_id=cat-test-listing",
+      "/api/wiki?category=test-listing",
     ]) {
       const response = await wikiListGet(makeRequest(query));
       expect(response.status).toBe(200);

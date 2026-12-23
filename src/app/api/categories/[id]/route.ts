@@ -2,12 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 
 import {
   errorJson,
-  getRequestAuth,
+  getUnifiedRequestAuth,
   NO_STORE,
   pickField,
   readJsonObject,
   toTrimmedString,
+  VIEW_ONLY_MESSAGE,
 } from "@/lib/api-helpers";
+import { ensurePgHydrated, flushPgWrites } from "@/lib/pg";
 import {
   actorLabelForSession,
   deleteCategory,
@@ -30,6 +32,7 @@ function parseSpaceId(value: unknown): string | null | undefined {
 }
 
 export async function GET(_request: NextRequest, context: RouteContext) {
+  await ensurePgHydrated();
   const { id } = await context.params;
   const category = getCategory(id);
   if (!category) {
@@ -40,13 +43,14 @@ export async function GET(_request: NextRequest, context: RouteContext) {
 
 /** PATCH /api/categories/[id] — update a curated category (host/admin only). */
 export async function PATCH(request: NextRequest, context: RouteContext) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
-  if (!auth.canManageRooms) {
-    return errorJson(403, "forbidden", "Only hosts and admins can manage categories.");
+  if (!auth.canEdit) {
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
+  await ensurePgHydrated();
 
   const body = await readJsonObject(request);
   if (!body) {
@@ -84,18 +88,20 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   if (!category) {
     return errorJson(404, "not_found", `Category "${id}" was not found.`);
   }
+  await flushPgWrites();
   return NextResponse.json({ category }, { status: 200, headers: NO_STORE });
 }
 
 /** DELETE /api/categories/[id] — delete a category, optionally reassigning posts. */
 export async function DELETE(request: NextRequest, context: RouteContext) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
-  if (!auth.canManageRooms) {
-    return errorJson(403, "forbidden", "Only hosts and admins can manage categories.");
+  if (!auth.canEdit) {
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
+  await ensurePgHydrated();
 
   const { id } = await context.params;
 
@@ -112,6 +118,7 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
   if (!result) {
     return errorJson(404, "not_found", `Category "${id}" was not found.`);
   }
+  await flushPgWrites();
   return NextResponse.json(
     { deleted: true, id: result.id, unlinkedPosts: result.unlinkedPosts },
     { status: 200, headers: NO_STORE },

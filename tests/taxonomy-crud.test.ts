@@ -123,7 +123,7 @@ describe("Category CRUD data layer", () => {
         name: "Garden Projects",
         description: "Planting and irrigation",
         color: "#123456",
-        spaceId: "outdoor-courtyard",
+        spaceId: "outdoor-gym",
       },
       "Avery Host",
     );
@@ -134,7 +134,7 @@ describe("Category CRUD data layer", () => {
     expect(first.slug).toBe("garden-projects");
     expect(second.slug).toBe("garden-projects-2");
     expect(first.color).toBe("#123456");
-    expect(first.spaceId).toBe("outdoor-courtyard");
+    expect(first.spaceId).toBe("outdoor-gym");
     expect(second.color).toBe("#d97706");
 
     const fetched = getCategory(first.id);
@@ -142,7 +142,7 @@ describe("Category CRUD data layer", () => {
       id: first.id,
       name: "Garden Projects",
       description: "Planting and irrigation",
-      spaceId: "outdoor-courtyard",
+      spaceId: "outdoor-gym",
     });
     expect(getCategory("missing-category")).toBeNull();
 
@@ -155,7 +155,7 @@ describe("Category CRUD data layer", () => {
   });
 
   it("updates category fields, regenerates slugs safely on rename, and logs edit_category", () => {
-    const existing = createCategory({ name: "Guides & How-Tos" });
+    const existing = createCategory({ name: "Garden Guides" });
     const category = createCategory({ name: "Solar Notes", description: "Old notes" });
 
     const renamed = updateCategory(
@@ -178,9 +178,9 @@ describe("Category CRUD data layer", () => {
     expect(renamed?.spaceId).toBeNull();
 
     // Renaming onto an existing slug produces a unique slug rather than colliding.
-    const collided = updateCategory(category.id, { name: "Guides & How-Tos" });
+    const collided = updateCategory(category.id, { name: "Garden Guides" });
     expect(collided?.slug).not.toBe(existing.slug);
-    expect(collided?.slug.startsWith("guides-and-how-tos")).toBe(true);
+    expect(collided?.slug.startsWith("garden-guides")).toBe(true);
     expect(listCategories().some((entry) => entry.slug === existing.slug)).toBe(true);
 
     // Updating only the description preserves the existing slug.
@@ -207,7 +207,7 @@ describe("Category CRUD data layer", () => {
     createWikiPage({
       slug: "temp-topic-post",
       title: "Temp topic post",
-      category: "guide",
+      category: "updates",
     });
     const page = getDb()
       .prepare("SELECT id FROM wiki_pages WHERE slug = ?")
@@ -237,7 +237,7 @@ describe("Category CRUD data layer", () => {
   it("reassigns posts to a valid target category and ignores invalid or self targets", () => {
     const source = createCategory({ name: "Source Category" });
     const target = createCategory({ name: "Target Category" });
-    createWikiPage({ slug: "reassign-post", title: "Reassign post", category: "guide" });
+    createWikiPage({ slug: "reassign-post", title: "Reassign post", category: "updates" });
     const page = getDb()
       .prepare("SELECT id FROM wiki_pages WHERE slug = ?")
       .get("reassign-post") as { id: string };
@@ -251,7 +251,7 @@ describe("Category CRUD data layer", () => {
 
     // Invalid target (a non-existent id) falls back to unlinking.
     const second = createCategory({ name: "Second Source" });
-    createWikiPage({ slug: "reassign-invalid", title: "Invalid target", category: "guide" });
+    createWikiPage({ slug: "reassign-invalid", title: "Invalid target", category: "updates" });
     const page2 = getDb()
       .prepare("SELECT id FROM wiki_pages WHERE slug = ?")
       .get("reassign-invalid") as { id: string };
@@ -272,7 +272,7 @@ describe("Category API routes", () => {
     const initial = await categoriesGet();
     expect(initial.status).toBe(200);
     const initialBody = (await initial.json()) as { categories: unknown[] };
-    expect(initialBody.categories.length).toBeGreaterThanOrEqual(5);
+    expect(initialBody.categories).toHaveLength(4);
 
     const createRes = await categoriesPost(
       makeRequest("/api/categories", {
@@ -282,7 +282,7 @@ describe("Category API routes", () => {
           name: "Garden Club",
           description: "Seed swaps",
           color: "#228833",
-          spaceId: "outdoor-courtyard",
+          spaceId: "outdoor-gym",
         },
       }),
     );
@@ -292,7 +292,7 @@ describe("Category API routes", () => {
     };
     expect(createBody.category.name).toBe("Garden Club");
     expect(createBody.category.slug).toBe("garden-club");
-    expect(createBody.category.spaceId).toBe("outdoor-courtyard");
+    expect(createBody.category.spaceId).toBe("outdoor-gym");
 
     const id = createBody.category.id;
 
@@ -359,8 +359,8 @@ describe("Category API routes", () => {
     const sourceA = createCategory({ name: "Source Query" });
     const sourceB = createCategory({ name: "Source Body" });
 
-    createWikiPage({ slug: "query-reassign-post", title: "Query reassign", category: "guide" });
-    createWikiPage({ slug: "body-reassign-post", title: "Body reassign", category: "guide" });
+    createWikiPage({ slug: "query-reassign-post", title: "Query reassign", category: "updates" });
+    createWikiPage({ slug: "body-reassign-post", title: "Body reassign", category: "updates" });
     for (const [slug, categoryId] of [
       ["query-reassign-post", sourceA.id],
       ["body-reassign-post", sourceB.id],
@@ -468,7 +468,7 @@ describe("Space CRUD data layer and API routes", () => {
     createWikiPage({
       slug: "rooftop-post",
       title: "Rooftop post",
-      category: "guide",
+      category: "updates",
       roomId: spaceId,
     });
     expect(pageRoomId("rooftop-post")).toBe(spaceId);
@@ -535,7 +535,7 @@ describe("Space CRUD data layer and API routes", () => {
     createWikiPage({
       slug: "temp-room-post",
       title: "Temp room post",
-      category: "guide",
+      category: "updates",
       roomId: room.id,
     });
 
@@ -563,7 +563,7 @@ describe("Space CRUD data layer and API routes", () => {
     createWikiPage({
       slug: "legacy-room-post",
       title: "Legacy room post",
-      category: "guide",
+      category: "updates",
       roomId: room.id,
     });
 
@@ -617,7 +617,7 @@ describe("RBAC for taxonomy mutations", () => {
     expect(memberPost.status).toBe(403);
     const memberPostBody = (await memberPost.json()) as { error: string; message: string };
     expect(memberPostBody.error).toBe("forbidden");
-    expect(memberPostBody.message).toMatch(/hosts? and admins?/i);
+    expect(memberPostBody.message).toMatch(/view-only|editor/i);
     expect(listCategories().some((entry) => entry.name === "Member Category")).toBe(false);
 
     const viewerPost = await categoriesPost(
@@ -744,7 +744,7 @@ describe("RBAC for taxonomy mutations", () => {
     expect(memberPost.status).toBe(403);
     const memberBody = (await memberPost.json()) as { error: string; message: string };
     expect(memberBody.error).toBe("forbidden");
-    expect(memberBody.message).toMatch(/hosts? and admins?/i);
+    expect(memberBody.message).toMatch(/view-only|editor/i);
 
     const hostPost = await spacesPost(
       makeRequest("/api/spaces", {

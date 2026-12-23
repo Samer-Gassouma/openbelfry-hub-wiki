@@ -4,7 +4,13 @@ import path from "node:path";
 
 import { NextRequest, NextResponse } from "next/server";
 
-import { errorJson, getRequestAuth, NO_STORE } from "@/lib/api-helpers";
+import {
+  errorJson,
+  getUnifiedRequestAuth,
+  NO_STORE,
+  VIEW_ONLY_MESSAGE,
+} from "@/lib/api-helpers";
+import { ensurePgHydrated, flushPgWrites } from "@/lib/pg";
 import { createPostJob, getMediaRoot, serializePostJob } from "@/lib/post-jobs";
 import { enqueueVoicePostJob } from "@/lib/smart-post";
 
@@ -58,6 +64,15 @@ function formString(form: FormData, ...keys: string[]): string | undefined {
 
 /** POST /api/posts/from-voice — upload a voice note and start a background post job. */
 export async function POST(request: NextRequest) {
+  const auth = await getUnifiedRequestAuth(request);
+  if (!auth.session) {
+    return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
+  }
+  if (!auth.canEdit) {
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
+  }
+  await ensurePgHydrated();
+
   const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
   if (!contentType.includes("multipart/form-data")) {
     return errorJson(400, "invalid_form", "Expected multipart/form-data with an audio field.");
@@ -81,7 +96,6 @@ export async function POST(request: NextRequest) {
     return errorJson(413, "audio_too_large", "Audio exceeds the 250 MB limit.");
   }
 
-  const auth = getRequestAuth(request);
   const authorId = auth.session?.pubkey ?? formString(form, "authorId", "author_id") ?? null;
   const roomId = formString(form, "roomId", "room_id") ?? null;
 
@@ -112,6 +126,7 @@ export async function POST(request: NextRequest) {
     authorId,
   });
 
+  await flushPgWrites();
   const response = NextResponse.json(
     { jobId, job: serializePostJob(job) },
     { status: 202, headers: NO_STORE },

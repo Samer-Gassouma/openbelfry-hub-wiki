@@ -2,14 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 
 import {
   errorJson,
-  getRequestAuth,
+  getUnifiedRequestAuth,
   NO_STORE,
   pickField,
   readJsonObject,
   toFiniteNumber,
   toTrimmedString,
+  VIEW_ONLY_MESSAGE,
 } from "@/lib/api-helpers";
 import { deleteRoom, getRoom, updateRoom, type RoomInput } from "@/lib/db";
+import { ensurePgHydrated, flushPgWrites } from "@/lib/pg";
 import { actorLabelForSession, logSpaceAction } from "@/lib/taxonomy";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +21,7 @@ interface RouteContext {
 }
 
 export async function GET(_request: NextRequest, context: RouteContext) {
+  await ensurePgHydrated();
   const { id } = await context.params;
   const room = getRoom(id);
   if (!room) {
@@ -32,13 +35,14 @@ export async function GET(_request: NextRequest, context: RouteContext) {
  * (host/admin only). Supports scan_glb_url, coordinates, name, and description.
  */
 export async function PATCH(request: NextRequest, context: RouteContext) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
   if (!auth.canManageRooms) {
-    return errorJson(403, "forbidden", "Only hosts and admins can manage rooms.");
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
+  await ensurePgHydrated();
 
   const { id } = await context.params;
   const body = await readJsonObject(request);
@@ -85,18 +89,20 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     return errorJson(404, "not_found", `Room "${id}" was not found.`);
   }
 
+  await flushPgWrites();
   return NextResponse.json({ room }, { status: 200, headers: NO_STORE });
 }
 
-/** DELETE /api/rooms/[id] — delete a room and unlink posts/categories (host/admin only). */
+/** DELETE /api/rooms/[id] — delete a room and unlink posts/categories (editor/host/admin). */
 export async function DELETE(request: NextRequest, context: RouteContext) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
   if (!auth.canManageRooms) {
-    return errorJson(403, "forbidden", "Only hosts and admins can manage rooms.");
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
+  await ensurePgHydrated();
 
   const { id } = await context.params;
   const existing = getRoom(id);
@@ -116,6 +122,7 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
     `Deleted space "${existing.name}" (${result.unlinkedPosts} post${result.unlinkedPosts === 1 ? "" : "s"} and ${result.unlinkedCategories} categor${result.unlinkedCategories === 1 ? "y" : "ies"} unlinked).`,
     actorLabelForSession(auth.session),
   );
+  await flushPgWrites();
 
   return NextResponse.json(
     {

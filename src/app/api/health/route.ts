@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 
 import { getDbStats } from "@/lib/db";
+import { fallbackHeaders } from "@/lib/fallback-fetch";
+import { ensurePgHydrated, isPostgresEnabled } from "@/lib/pg";
 import {
   checkQdrantHealth,
   countWikiEntries,
@@ -10,6 +12,7 @@ import {
   reindexAllPagesInQdrant,
   syncAllPagesToQdrant,
 } from "@/lib/qdrant";
+import { isSupabaseConfigured } from "@/lib/supabase/server";
 import { getVoiceEngineUrl } from "@/lib/voice-utils";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +34,7 @@ async function checkVoiceEngineHealth(): Promise<VoiceEngineHealth> {
   try {
     const response = await fetch(`${url}/health`, {
       method: "GET",
+      headers: fallbackHeaders(),
       cache: "no-store",
       signal: AbortSignal.timeout(VOICE_ENGINE_HEALTH_TIMEOUT_MS),
     });
@@ -89,6 +93,12 @@ function markEmbeddingModelChecked(): void {
  * pages into Qdrant when the collection is empty or behind SQLite.
  */
 export async function GET() {
+  try {
+    await ensurePgHydrated();
+  } catch {
+    // Health should still report SQLite/Qdrant status when Postgres is unreachable.
+  }
+
   let sqlite: { ok: boolean; rooms: number; pages: number; revisions: number; path?: string };
   try {
     const stats = getDbStats();
@@ -150,7 +160,17 @@ export async function GET() {
         ...(qdrantError ? { error: qdrantError } : {}),
       },
       voiceEngine: voiceEngineHealth,
-      sttPrimary: process.env.GROQ_API_KEY?.trim() ? "groq" : "whisper-local",
+      sttPrimary: process.env.GROQ_API_KEY?.trim() ? "groq" : "local-voice-engine",
+      postgresEnabled: isPostgresEnabled(),
+      supabaseAuthConfigured: isSupabaseConfigured(),
+      cloudAiConfigured: {
+        groq: Boolean(process.env.GROQ_API_KEY?.trim()),
+        gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      },
+      fallbackConfigured: {
+        voiceEngine: Boolean(process.env.VOICE_ENGINE_URL?.trim()),
+        qdrant: Boolean(process.env.QDRANT_URL?.trim()),
+      },
       embeddingModel: qdrantHealth.embeddingModel,
       timestamp: new Date().toISOString(),
     },

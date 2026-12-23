@@ -4,6 +4,12 @@ import path from "node:path";
 
 import Database from "better-sqlite3";
 
+import {
+  deleteTableRowFromPg,
+  isPostgresEnabled,
+  syncTableRowById,
+  syncTableRowToPg,
+} from "./pg";
 import type { HubRole } from "./types";
 
 type Db = InstanceType<typeof Database>;
@@ -166,12 +172,44 @@ export interface WikiPageFilters {
   parentSlug?: string | null;
 }
 
+const FALLBACK_DATA_DIR = "/tmp/openbelfry-data";
+
+function prepareDataDir(dir: string): boolean {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(path.join(dir, "uploads"), { recursive: true });
+    fs.accessSync(dir, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves the writable data directory. On Vercel (read-only filesystem) or
+ * whenever the configured/default directory is not writable, falls back to
+ * `/tmp/openbelfry-data` so serverless lambdas never crash with EROFS.
+ */
 export function getDataDir(): string {
   const configured = process.env.DATA_DIR?.trim();
-  const dir = configured ? path.resolve(configured) : path.join(process.cwd(), "data");
-  fs.mkdirSync(dir, { recursive: true });
-  fs.mkdirSync(path.join(dir, "uploads"), { recursive: true });
-  return dir;
+  const candidates: string[] = [];
+  if (configured) {
+    candidates.push(path.resolve(configured));
+  } else {
+    candidates.push(path.join(process.cwd(), "data"));
+  }
+  if (process.env.VERCEL === "1") {
+    candidates.unshift(FALLBACK_DATA_DIR);
+  } else {
+    candidates.push(FALLBACK_DATA_DIR);
+  }
+
+  for (const candidate of candidates) {
+    if (prepareDataDir(candidate)) return candidate;
+  }
+  // Last resort: return the fallback path without throwing so callers report a
+  // clearer downstream error.
+  return FALLBACK_DATA_DIR;
 }
 
 export function getUploadsDir(): string {
@@ -312,7 +350,7 @@ function mapPage(row: PageRow): WikiPage {
     pinX: row.pin_x,
     pinY: row.pin_y,
     pinZ: row.pin_z,
-    requiredRole: (["viewer", "member", "host", "admin"].includes(row.required_role)
+    requiredRole: (["viewer", "member", "editor", "host", "admin"].includes(row.required_role)
       ? row.required_role
       : "viewer") as HubRole,
     stewardContact: row.steward_contact,
@@ -347,73 +385,75 @@ function mapRevision(row: RevisionRow): WikiRevision {
 
 const SEED_ROOMS: Room[] = [
   {
-    id: "main-hall",
-    name: "Main Hall & Gathering Space",
+    id: "commons-hub",
+    name: "Commons Hub",
     floor: 0,
     zoneType: "indoor",
-    description: "Open gathering hall for weekly theme sessions, lightning talks, demos, and community meals.",
-    x: -4.5,
+    description:
+      "Commons Hub venue in the valley, with versatile event spaces, a fablab, atelier, and outdoor gym.",
+    x: 0,
     y: 0,
-    z: -3.5,
-    width: 7,
-    depth: 6,
+    z: 0,
+    width: 10,
+    depth: 8,
     color: "#3b82f6",
     scanGlbUrl: null,
   },
   {
-    id: "kitchen-coffee",
-    name: "Community Kitchen & Coffee Bar",
+    id: "fablab",
+    name: "Fablab",
     floor: 0,
     zoneType: "indoor",
-    description: "Shared kitchen, espresso bar, grinder, fridge, and dishwashing station for community meals and coffee.",
-    x: -4.5,
+    description: "Fablab at Commons Hub, one of the venue's facilities alongside its event spaces, atelier, and outdoor gym.",
+    x: -5.5,
     y: 0,
-    z: 3.8,
-    width: 7,
-    depth: 5,
-    color: "#10b981",
-    scanGlbUrl: null,
-  },
-  {
-    id: "quiet-coworking",
-    name: "Quiet Coworking & Call Booths",
-    floor: 1,
-    zoneType: "indoor",
-    description: "Upstairs focus area with monitor desks, bookable call booths, and a reading nook.",
-    x: 4.0,
-    y: 3.4,
-    z: 3.8,
-    width: 6.5,
-    depth: 5,
-    color: "#8b5cf6",
-    scanGlbUrl: null,
-  },
-  {
-    id: "hardware-lab",
-    name: "Convivial Tech & Hardware Workshop",
-    floor: 0,
-    zoneType: "indoor",
-    description: "Soldering benches with fume extraction, 3D printers, test equipment, and tools for open hardware prototyping.",
-    x: 4.0,
-    y: 0,
-    z: -3.5,
-    width: 6.5,
-    depth: 6,
+    z: -4.5,
+    width: 5,
+    depth: 4,
     color: "#f59e0b",
     scanGlbUrl: null,
   },
   {
-    id: "outdoor-courtyard",
-    name: "Courtyard, Trails & Alpine Valley",
+    id: "atelier",
+    name: "Atelier",
+    floor: 0,
+    zoneType: "indoor",
+    description: "Atelier at Commons Hub, one of the venue's facilities alongside its event spaces, fablab, and outdoor gym.",
+    x: 5.5,
+    y: 0,
+    z: -4.5,
+    width: 5,
+    depth: 4,
+    color: "#8b5cf6",
+    scanGlbUrl: null,
+  },
+  {
+    id: "outdoor-gym",
+    name: "Outdoor Gym",
     floor: 0,
     zoneType: "outdoor",
-    description: "Garden courtyard and gateway to alpine trails, rivers, forests, and the surrounding valley.",
-    x: -0.25,
+    description: "Outdoor gym at Commons Hub, one of the venue's facilities alongside its event spaces, fablab, and atelier.",
+    x: 0,
     y: 0,
-    z: 10.2,
-    width: 15,
-    depth: 5,
+    z: 6,
+    width: 8,
+    depth: 4,
     color: "#22c55e",
+    scanGlbUrl: null,
+  },
+  {
+    id: "hoellental",
+    name: "Höllental",
+    floor: 0,
+    zoneType: "outdoor",
+    description:
+      "Höllental, an alpine valley just an hour south of Vienna, surrounded by high peaks, steep cliffs, cold rushing streams, and dense forests; Vienna's international airport is under two hours away by rail.",
+    x: 0,
+    y: 0,
+    z: 13,
+    width: 12,
+    depth: 6,
+    color: "#10b981",
     scanGlbUrl: null,
   },
 ];
@@ -421,736 +461,522 @@ const SEED_ROOMS: Room[] = [
 function seedPages(now: string): WikiPage[] {
   return [
     {
-      id: "page-welcome-to-valley-of-the-commons",
-      slug: "welcome-to-valley-of-the-commons",
-      title: "Welcome to Valley of the Commons",
+      id: "page-valley-of-the-commons-2027",
+      slug: "valley-of-the-commons-2027",
+      title: "Valley of the Commons — Second Edition (2027)",
       summary:
-        "Start here: what Valley of the Commons is, when the Second Edition runs at Commons Hub in Austria, and the nine weekly worlds to explore.",
-      markdownBody: `Valley of the Commons is a nine-week gathering at Commons Hub in Austria. The Second Edition runs from 4 July to 5 September 2027 in an alpine valley surrounded by rocky mountains, lush forests, and pristine rivers.
+        "Second Edition of Valley of the Commons at Commons Hub, Austria | 4 July – 5 September 2027. Nine weeks. Nine worlds to explore.",
+      markdownBody: `# Valley of the Commons — Second Edition (2027)
 
-## What Valley of the Commons is
+**Commons Hub, Austria | 4 July – 5 September 2027**
 
-### A shared gathering in an alpine valley
-Valley of the Commons brings people together at Commons Hub to live, learn, build, and practice commoning for nine weeks. Expect a mix of shared meals, hands-on workshops, deep conversations, outdoor time, and open space to start your own sessions.
+> "The ultimate, hidden truth of the world is that it is something that we make, and could just as easily make differently."
+>
+> — David Graeber
 
-### Nine weeks. Nine worlds to explore
-Each week of the Second Edition opens a different world:
-- **Commoning** — shared stewardship, governance, and everyday practices for living and working together.
-- **Distributed Computing & Convivial Technologies** — resilient, community-owned tools and technology that fits human scale.
-- **AI: Promise & Peril** — honest exploration of what AI enables, what it risks, and how communities can shape it.
-- **Prologue to Protopia** — prototypes, stories, and practices for a better-than-present future.
-- **Intersect** — connections across disciplines, communities, and ways of knowing.
-- **The Happening** — participation, co-creation, and collective experience.
-- **Privacy & Autonomy** — practical digital safety, self-determination, and control over your own data.
-- **More-than-Human** — ecology, rivers, forests, mountains, and the living world we share.
-- **Mutualism & Solidarity Economies** — cooperation, care, and economies built on mutual support.
+## So let's make it differently, together.
 
-## Getting ready
+The second edition of the Valley of the Commons turns our alpine village into an intentional container for collective dreaming and building protopian societies. It is an exercise in placemaking that roots big ideas in the realities of our quietly emptying valley, surrounded by rocky mountains, lush forests, and pristine rivers.
 
-### Planning to join
-Start with Visiting & Preparing for the Valley for practical guidance on preparing for an alpine summer and connecting with hosts before you travel. Check the official Valley of the Commons website and messages from @commons-hosts on Belfry for current dates, registration, and arrival details.
+Thinkers, builders, artists and neighbours come together to shape the world we are reaching towards. This is an invitation to explore novel ideas, tools and institutional forms that inspire us to drive systemic shifts towards mutual flourishing.
 
-### Once you are here
-Sign in with Belfry, read Belfry Accounts, Roles & House Culture, and find your way around the five hub spaces: the Main Hall & Gathering Space, the Community Kitchen & Coffee Bar, Quiet Coworking & Call Booths, the Convivial Tech & Hardware Workshop, and the Courtyard, Trails & Alpine Valley.
+## Nine weeks. Nine worlds to explore.
 
-## Using this wiki
+### 1. Commoning
 
-### Find what you need
-Every published post is readable with a Belfry sign-in. Search by phrase, browse by category, or open a space to see its guide and sub-posts.
+Beyond the market-state duality, we explore a third way: people sharing what they depend on, and looking after it together. This sets the scene for the summer, and for the valley at large.
 
-### Add what you learn
-Members and hosts can create top-level posts and reply with sub-posts (threads). Use ## headings for main sections and ### for subsections, name a steward, and link related posts so the next person can follow the thread.`,
-      category: "guide",
+### 2. Distributed Computing & Convivial Technologies
+
+What if our tools served us, instead of the other way round? We explore technology that is calm, shared and in the hands of the people who use it.
+
+### 3. AI: Promise & Peril
+
+Leaving big tech's AI gold rush aside, we ask the ethical questions underneath: what would it take for AI to serve humanity, and who gets to decide?
+
+### 4. Prologue to Protopia
+
+Before facing the constraints of reality, let us dream big: hyperstition the solarpunk transition 2050 (tell it until it comes true), weave a playable world beyond the valley's physical confines, and speculate on the metaphysical potential behind both.
+
+### 5. Intersect
+
+Colliding protopian aspirations with a dystopian outlook, we set out to plan for the apocalypse, while planting the seeds of rebirth. Reality notwithstanding, this world is ours to make, starting now.
+
+### 6. The Happening
+
+Living life as if we were already free: we dance, we cook, we play, we build, all of it co-created. Hatching from our determination to remake this world, we begin by celebrating it.
+
+### 7. Privacy & Autonomy
+
+Freedoms nobody cares for don't stay freedoms for long. From encrypted tools to self-governed institutions, we explore how to protect the ones we have, and claim the ones we're missing.
+
+### 8. More-than-Human
+
+Widening the view beyond ourselves, to rivers, forests, fungi and other neighbours, we ask: who belongs to the "we" that shapes this valley, and how do we listen to those who don't speak our language?
+
+### 9. Mutualism & Solidarity Economies
+
+Nature runs on cooperation, and so could our economy. We turn a summer of ideas into things that last: cooperative housing, commons-based production and jointly managed funds.`,
+      category: "2027-edition",
       status: "published",
-      entryType: "post",
+      entryType: "wiki",
       parentSlug: null,
-      relatedSlugs: ["visiting-and-getting-here", "belfry-accounts-and-roles"],
+      relatedSlugs: ["commons-hub-and-hoellental", "2026-edition-archive"],
       videoUrl: null,
       audioUrl: null,
-      roomId: "main-hall",
+      roomId: "commons-hub",
       locationMode: "indoor",
       lat: null,
       lng: null,
       altitude: null,
       heading: null,
-      pinX: -4.5,
-      pinY: 0.4,
-      pinZ: -2.2,
-      requiredRole: "viewer",
-      stewardContact: "@commons-hosts",
-      rules: [
-        "Sign in with Belfry before using shared space or equipment.",
-        "Treat every room like a shared library — leave it cleaner than you found it.",
-        "Ping @commons-hosts if something is broken, missing, or unsafe.",
-      ],
-      media: [],
-      highlights: [],
-      videoHighlights: [],
-      authorPubkey: "hub-seed-stewards",
-      authorName: "Valley of the Commons Stewards",
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: "page-visiting-and-getting-here",
-      slug: "visiting-and-getting-here",
-      title: "Visiting & Preparing for the Valley",
-      summary:
-        "Practical preparation for people planning to join the valley: what to expect, what to pack for mountains, rivers, and forests, how arrival orientation works, and how to connect with hosts on Belfry.",
-      markdownBody: `Valley of the Commons takes place at Commons Hub in Austria, in an alpine valley surrounded by rocky mountains, lush forests, and pristine rivers. This guide is for people thinking about coming to the Second Edition (4 July - 5 September 2027), and for anyone preparing to arrive.
-
-## Before you travel
-
-### Confirm your plans
-The Second Edition runs from 4 July to 5 September 2027 at Commons Hub in Austria. Check the official Valley of the Commons website and messages from @commons-hosts on Belfry for registration, travel advice, and arrival details before you book anything.
-
-### What to expect in an alpine village
-Expect mountain weather that can change quickly: warm sunny afternoons, cool evenings, and occasional rain. Village life is quieter and more seasonal than a city. Bring patience, flexibility, and a willingness to share space and meals with others.
-
-### Packing for mountains, rivers, and forests
-For a full list, open the sub-post Packing checklist for an alpine summer at Commons Hub. At a minimum, bring:
-- Layers and a waterproof outer shell.
-- Sturdy shoes for walking and a separate pair of sandals or water shoes for rivers.
-- A refillable water bottle, sun protection, and a warm layer for evenings.
-- Any personal medication you need, plus a small first-aid kit.
-
-## Arriving and orientation
-
-### Arrival orientation
-Arrival orientation introduces the Commons Hub spaces, shared house culture, safety basics, and the weekly rhythm of the nine worlds. Look out for the orientation notice from your hosts and ask at the Main Hall & Gathering Space if you are unsure where to start.
-
-### Connecting with hosts on Belfry
-Sign in to this wiki with Belfry. In Belfry, find the valley group and message @commons-hosts with your arrival questions. Hosts and stewards also post updates here and in community channels, so check your notifications before travelling.
-
-## Supporting each other
-
-### Ask early
-If you have accessibility needs, dietary requirements, or questions about the programme, contact @commons-hosts in advance so the community can help.
-
-### Share what you learn
-After you arrive, add notes, photos, or short voice/video explainers to this wiki. If you find something missing in this guide, start a sub-post on this page so others can benefit.`,
-      category: "guide",
-      status: "published",
-      entryType: "post",
-      parentSlug: null,
-      relatedSlugs: ["welcome-to-valley-of-the-commons", "alpine-trails-rivers-and-outdoor-life"],
-      videoUrl: null,
-      audioUrl: null,
-      roomId: "outdoor-courtyard",
-      locationMode: "outdoor",
-      lat: null,
-      lng: null,
-      altitude: null,
-      heading: null,
-      pinX: -0.25,
-      pinY: 0.2,
-      pinZ: 10.2,
-      requiredRole: "viewer",
-      stewardContact: "@commons-hosts",
-      rules: [
-        "Check the official valley website and Belfry updates before you travel.",
-        "Prepare for changing mountain weather with layers and rain protection.",
-        "Message @commons-hosts early if you have accessibility or dietary needs.",
-      ],
-      media: [],
-      highlights: [],
-      videoHighlights: [],
-      authorPubkey: "hub-seed-stewards",
-      authorName: "Valley of the Commons Stewards",
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: "page-belfry-accounts-and-roles",
-      slug: "belfry-accounts-and-roles",
-      title: "Belfry Accounts, Roles & House Culture",
-      summary:
-        "How Sign in with Belfry works, what viewers, members, and hosts can do, and the commoning and guest etiquette that keeps the hub welcoming.",
-      markdownBody: `Valley of the Commons uses Belfry as the shared identity and account layer for the wiki and hub spaces. This page explains the account roles, how stewardship works, and how to take part in the wiki.
-
-## Signing in with Belfry
-
-### One account for the hub
-Choose "Sign in with Belfry" in the top bar. Your Belfry account identifies you across the wiki, messages, and hub tools without a separate password for each service.
-
-### If you cannot sign in
-Make sure you are using the right Belfry domain, or ask @commons-hosts for help. Local demo accounts may be available in development environments, but real participation uses a real Belfry sign-in.
-
-## Roles
-
-### Viewer
-Anyone signed in with Belfry can read published posts, browse spaces, and use search. Viewers can comment through hosts and attend public sessions.
-
-### Member
-Members can create and edit posts on the wiki, start sub-posts (threads), and use shared rooms and equipment after any required orientation. Check each space guide for its access requirements.
-
-### Host
-Hosts are community stewards who welcome newcomers, look after spaces, moderate the wiki, and coordinate weekly gatherings. Steward contacts are listed on each post (for example @commons-hosts, @kitchen-stewards, @workshop-stewards, @av-stewards, and @outdoor-stewards).
-
-## Commoning and house culture
-
-### Stewardship, not service
-Everyone helps keep shared spaces usable: wipe counters, return tools, reset chairs, and report problems early. Stewards coordinate, but the hub works because everyone participates.
-
-### Guest etiquette
-Guests should stay with the member who invited them, respect shared-space quiet and safety rules, and leave rooms as they found them. Ask @commons-hosts before bringing guests into restricted workshop areas.
-
-### Safety and respect
-Use safety equipment where required, respect others' privacy and boundaries, and raise concerns with a host rather than confronting someone alone. For urgent safety issues, find a host right away.
-
-## Contributing to this wiki
-
-### Creating posts and sub-posts
-Top-level posts cover a space, guide, rule, or project. Use sub-posts (threads) for questions, updates, and detailed notes under an existing post. Link related posts so readers can move between them.
-
-### Writing style
-Write in plain Markdown with ## main sections and ### subsections. Keep summaries short, name the responsible steward, and update rules when the community agrees on a change.`,
-      category: "rule",
-      status: "published",
-      entryType: "post",
-      parentSlug: null,
-      relatedSlugs: ["welcome-to-valley-of-the-commons", "main-hall-and-gatherings"],
-      videoUrl: null,
-      audioUrl: null,
-      roomId: "main-hall",
-      locationMode: "indoor",
-      lat: null,
-      lng: null,
-      altitude: null,
-      heading: null,
-      pinX: -5.8,
-      pinY: 0.4,
-      pinZ: -3.5,
-      requiredRole: "viewer",
-      stewardContact: "@commons-hosts",
-      rules: [
-        "Sign in with Belfry to read and contribute to the wiki.",
-        "Members and hosts may create posts and sub-posts; keep edits constructive.",
-        "Stay with your guests, respect shared spaces, and ask before entering restricted areas.",
-        "Report damage or safety issues to @commons-hosts the same day.",
-      ],
-      media: [],
-      highlights: [],
-      videoHighlights: [],
-      authorPubkey: "hub-seed-stewards",
-      authorName: "Valley of the Commons Stewards",
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: "page-espresso-machine-coffee-bar",
-      slug: "espresso-machine-coffee-bar",
-      title: "Community Kitchen & Coffee Bar",
-      summary:
-        "How to start the shared espresso machine, pull a clean shot, steam milk, backflush, and keep the community kitchen clean and stocked.",
-      markdownBody: `The Community Kitchen & Coffee Bar is where people cook together, make coffee, and talk. It is a shared space, so leave it cleaner than you found it and help the next person start their day easily.
-
-## Espresso machine basics
-
-### Startup
-Check that the water reservoir is filled with fresh water and that the drip tray is empty. Turn the machine on and let it heat until the pressure and temperature indicators are stable, usually around 10 to 15 minutes. Purge the group head briefly before your first shot.
-
-### Pulling a shot
-Weigh about 18 g of ground coffee into the double basket, level the bed, and tamp evenly. Lock the portafilter and start the shot. A useful starting point is roughly 36 g of espresso out in 28 to 32 seconds. Adjust the grind finer if the shot runs fast and tastes sour, or coarser if it chokes and tastes bitter.
-
-### Steaming milk
-Fill a cold pitcher about one third full. Purge the steam wand, then stretch the milk with the tip just under the surface and roll to incorporate foam. Stop around 60 to 65 °C so the milk stays sweet. Wipe the wand with a damp cloth and purge again after use.
-
-### Cleaning and backflushing
-After every shot, knock out the puck, rinse the basket, and wipe the group head. Rinse the steam wand and clean any milk spills immediately. Run a water backflush at the end of the day, and follow @kitchen-stewards' posted routine for detergent backflushing.
-
-## Shared cooking
-
-### Using the kitchen together
-Coordinate around meals and give others space at the stove and sink. Label any food you store with your name and date, and keep shared shelves and the fridge tidy. Ask before using ingredients that belong to someone else.
-
-### Cleaning up
-Wash, dry, and put away dishes after eating. Wipe counters and the table, clear the sink, and sort waste according to the labels by the bins. Take dishes and leftovers out of shared areas before leaving.
-
-## Restocking and upkeep
-
-### Beans, milk, and supplies
-Keep unopened coffee beans sealed and note the roast date when a new bag is opened. Rotate milk and other shared supplies so older items are used first. If something is running low, message @kitchen-stewards so it can be restocked before the next meal.
-
-### Reporting problems
-If the grinder needs recalibrating, the machine leaks, or a refrigerator is not keeping food cold, message @kitchen-stewards and add a note near the equipment. Do not attempt repairs you are not trained for.`,
-      category: "equipment",
-      status: "published",
-      entryType: "post",
-      parentSlug: null,
-      relatedSlugs: ["belfry-accounts-and-roles", "main-hall-and-gatherings"],
-      videoUrl: null,
-      audioUrl: null,
-      roomId: "kitchen-coffee",
-      locationMode: "indoor",
-      lat: null,
-      lng: null,
-      altitude: null,
-      heading: null,
-      pinX: -4.2,
-      pinY: 0.9,
-      pinZ: 4.1,
-      requiredRole: "viewer",
-      stewardContact: "@kitchen-stewards",
-      rules: [
-        "Clean the steam wand, basket, and drip tray after every use.",
-        "Aim for about 18 g in and 36 g out in 28–32 seconds for a double shot.",
-        "Label stored food with your name and date, and rotate shared supplies.",
-        "Wash, dry, and put away dishes immediately after eating.",
-        "Report machine faults or low stock to @kitchen-stewards.",
-      ],
-      media: [],
-      highlights: [],
-      videoHighlights: [],
-      authorPubkey: "hub-seed-stewards",
-      authorName: "Valley of the Commons Stewards",
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: "page-quiet-coworking-call-booths",
-      slug: "quiet-coworking-call-booths",
-      title: "Quiet Coworking & Call Booths",
-      summary:
-        "Deep-work hours, monitor desks, call booths, and shared workspace etiquette for the upstairs focus area.",
-      markdownBody: `Quiet Coworking & Call Booths is the upstairs focus area for writing, coding, remote work, and online meetings. Treat it like a shared library: quiet conversation is welcome, but calls and meetings belong in a booth.
-
-## Deep-work hours
-
-### Respecting focus time
-Mornings and early afternoons are the busiest deep-work blocks. During these hours, keep voices low, use headphones for audio, and take calls to a booth. If a topic needs a longer discussion, move to the courtyard or the Main Hall & Gathering Space.
-
-### Room layout
-The room has hot desks along the window wall, several desks with monitors and docking stations, a small reading nook, and two call booths. Whiteboards are for short sketches; wipe them when you finish.
-
-## Monitor desks
-
-### Using a desk
-Monitors, keyboards, and docks are shared and available on a first-come basis. If you step away for more than about 30 minutes, pack up your things so someone else can use the space. Keep food and uncovered drinks away from desks and charge laptops using the dock or the marked outlets.
-
-### Leaving a desk
-Log out of shared browsers, wipe the desk, and tuck cables away before leaving. Report a broken monitor, dock, or lamp to @commons-hosts so it can be fixed.
-
-## Call booths
-
-### Booking and using booths
-Both booths can be reserved on the shared calendar; scan the code on the door or ask a host for the booking link. Keep sessions to the length of your slot and release unused time early if you finish. Close the door fully, use headphones, and keep your voice at a normal level. The booths reduce noise but are not fully soundproof, so avoid speakerphone.
-
-### After a call
-Switch off the light and fan if you used them, leave the door open, and take any cups or paper with you.
-
-## Shared workspace etiquette
-
-### Quiet and safety
-Use headphones for music and video, silence notifications, and avoid strong-smelling food. Keep walkways and emergency exits clear. If someone is disruptive, ping @commons-hosts instead of confronting them directly.`,
-      category: "space",
-      status: "published",
-      entryType: "post",
-      parentSlug: null,
-      relatedSlugs: ["belfry-accounts-and-roles", "workshops-hardware-and-tools"],
-      videoUrl: null,
-      audioUrl: null,
-      roomId: "quiet-coworking",
-      locationMode: "indoor",
-      lat: null,
-      lng: null,
-      altitude: null,
-      heading: null,
-      pinX: 4.1,
-      pinY: 3.6,
-      pinZ: 4.2,
-      requiredRole: "viewer",
-      stewardContact: "@commons-hosts",
-      rules: [
-        "Take calls and meetings in a call booth or the courtyard, never at a desk.",
-        "Use headphones for all audio and keep phone notifications silent.",
-        "Leave a hot desk after 30 minutes away so others can use it.",
-        "Book call booths on the shared calendar and release unused time.",
-        "No food or uncovered drinks at monitor desks.",
-      ],
-      media: [],
-      highlights: [],
-      videoHighlights: [],
-      authorPubkey: "hub-seed-stewards",
-      authorName: "Valley of the Commons Stewards",
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: "page-workshops-hardware-and-tools",
-      slug: "workshops-hardware-and-tools",
-      title: "Convivial Tech & Hardware Workshop",
-      summary:
-        "Soldering stations, fume extraction, 3D printers, open hardware prototyping, and how to return tools in the Convivial Tech & Hardware Workshop.",
-      markdownBody: `The Convivial Tech & Hardware Workshop is a shared space for repairing, prototyping, and building open hardware. Members who have completed a safety orientation may use the soldering and fabrication tools; ask @workshop-stewards if you need an introduction.
-
-## Soldering stations
-
-### Safety setup
-Put on safety glasses and turn on the fume extractor before heating an iron. Work on the heat-resistant mat, keep drinks off the bench, and clear paper and packaging away from hot tips. Never leave a powered soldering iron unattended.
-
-### Temperature and technique
-Set the station to about 350 °C for leaded solder and 370 °C for lead-free solder, and never exceed 400 °C. Tin the tip before use and again before returning the iron to its stand. Use the correct tip for the job: a medium chisel tip for wires and a fine conical tip for circuit boards.
-
-### Supplies
-Solder, flux, heat-shrink, braid, and spare tips live in the labelled drawers. Return anything you borrow so the next person can find it.
-
-## Fume extraction
-
-### Using the extractor
-Position the hood about 15 cm from the joint and on the side away from your face. Check that the airflow indicator moves before you start. Leave the fan running for a couple of minutes after the last joint.
-
-### Maintenance
-Do not remove or cover filters. If the extractor is noisy or the airflow is weak, stop soldering, move to another station, and tag the equipment for @workshop-stewards.
-
-## 3D printers
-
-### Preparing a print
-Slice with the shared profile unless a steward has approved another material. Book the printer in the shared calendar before starting, and stay for the first layer whenever possible. Remove purge lines and support material from the build plate when you finish.
-
-### Materials and overnight prints
-Use the labelled filament spools and return open spools to the sealed storage box so they stay dry. Overnight prints must be checked in person for the first layer and limited to safe, supported materials; check the posted rules before leaving anything running.
-
-## Open hardware prototyping
-
-### Sharing designs
-Document what you build: schematics, firmware notes, part lists, and photos. Open hardware projects are easier to reproduce when the next person can follow your notes, so link to related posts and add a thread when you post an update.
-
-### Borrowing tools
-Calipers, hex keys, cutters, multimeters, and hot-air tools have marked places on the tool board. Put every tool back when you finish, and report missing or damaged tools to @workshop-stewards.
-
-## Leaving the workshop
-
-### End-of-session checklist
-Switch off the iron and fume extractor, clear the bench, sweep clippings into the bin, and wipe the work surface. Close the tool drawers and make sure the room is ready for the next member.`,
-      category: "equipment",
-      status: "published",
-      entryType: "post",
-      parentSlug: null,
-      relatedSlugs: ["quiet-coworking-call-booths", "main-hall-and-gatherings"],
-      videoUrl: null,
-      audioUrl: null,
-      roomId: "hardware-lab",
-      locationMode: "indoor",
-      lat: null,
-      lng: null,
-      altitude: null,
-      heading: null,
-      pinX: 3.8,
-      pinY: 0.9,
-      pinZ: -3.2,
-      requiredRole: "member",
-      stewardContact: "@workshop-stewards",
-      rules: [
-        "Safety glasses and fume extraction are mandatory at soldering benches.",
-        "Never leave a powered soldering iron unattended; keep the tip under 400 °C.",
-        "Book the 3D printer before slicing and cancel if you cannot make it.",
-        "Return open filament spools to the sealed storage box.",
-        "Return every tool to its marked place on the tool board when finished.",
-      ],
-      media: [],
-      highlights: [],
-      videoHighlights: [],
-      authorPubkey: "hub-seed-stewards",
-      authorName: "Valley of the Commons Stewards",
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: "page-main-hall-and-gatherings",
-      slug: "main-hall-and-gatherings",
-      title: "Main Hall, Talks & Weekly Gatherings",
-      summary:
-        "Hosting weekly theme sessions and lightning talks in the Main Hall, setting up the AV and projector, and resetting the room afterwards.",
-      markdownBody: `The Main Hall & Gathering Space is the largest shared room at Commons Hub. It hosts weekly theme sessions for the nine worlds, lightning talks, demos, community meals, and open gatherings.
-
-## Weekly theme sessions
-
-### Booking a session
-Each week explores one of the nine worlds: Commoning, Distributed Computing & Convivial Technologies, AI: Promise & Peril, Prologue to Protopia, Intersect, The Happening, Privacy & Autonomy, More-than-Human, and Mutualism & Solidarity Economies. Reserve a slot on the shared calendar and tell @av-stewards if you need extra microphones, a projector, or rehearsal time.
-
-### Format
-Start with a clear question or invitation, leave time for discussion, and end with a short shared note for the wiki. Weekly sessions work well when they mix a short presentation with a participatory activity.
-
-## Lightning talks and demos
-
-### Running a slot
-Lightning talks are short, focused talks with a few minutes each and a quick changeover. Introduce each speaker by name and topic, give a one-minute warning, and remind attendees to take longer conversations to the kitchen afterwards.
-
-### Demo tables
-Use the folding tables for demos and keep emergency exits and aisles clear. Put a label beside each demo so people know who to ask.
-
-## AV and projector setup
-
-### Connecting a laptop
-The lectern has HDMI and USB-C inputs plus adapters for common laptop ports. Select the matching input on the wall panel labelled Screen. If the picture does not appear, press the source button once to rescan and check that your laptop is mirroring the display.
-
-### Microphones and sound
-Handheld and lavalier microphones live in the charging dock by the AV rack. Check battery levels before a session, keep mic gain below feedback level, and return every microphone to its dock when finished.
-
-### Powering down
-Switch the projector off with the Screen wall panel so the fan can cool down, then turn off the stage lights. Never cut power at the wall while the projector is running.
-
-## Resetting the room
-
-### Chairs, tables, and cables
-After an event, return chairs to the posted layout, fold demo tables back into the storage area, check under seats for lost property, and coil cables on the marked hooks. Clear the whiteboard and wipe the lectern.
-
-### Final check
-Confirm the projector and stage lights are off, microphones are docked, windows are closed, and the hall is tidy. If something is broken or missing, message @av-stewards the same day.`,
-      category: "space",
-      status: "published",
-      entryType: "post",
-      parentSlug: null,
-      relatedSlugs: ["welcome-to-valley-of-the-commons", "espresso-machine-coffee-bar"],
-      videoUrl: null,
-      audioUrl: null,
-      roomId: "main-hall",
-      locationMode: "indoor",
-      lat: null,
-      lng: null,
-      altitude: null,
-      heading: null,
-      pinX: -4.5,
-      pinY: 0.4,
-      pinZ: -5.2,
-      requiredRole: "member",
-      stewardContact: "@av-stewards",
-      rules: [
-        "Book the Main Hall ahead and tell @av-stewards about extra AV needs.",
-        "Use the Screen wall panel to switch inputs and power the projector down.",
-        "Keep mic gain below feedback level and return mics to the charging dock.",
-        "Reset chairs and tables after events and coil cables on the marked hooks.",
-      ],
-      media: [],
-      highlights: [],
-      videoHighlights: [],
-      authorPubkey: "hub-seed-stewards",
-      authorName: "Valley of the Commons Stewards",
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: "page-alpine-trails-rivers-and-outdoor-life",
-      slug: "alpine-trails-rivers-and-outdoor-life",
-      title: "Alpine Trails, Rivers & Outdoor Courtyard",
-      summary:
-        "Hiking nearby mountain trails, swimming in rivers, forest walks, courtyard hangouts, and neighbour quiet hours in the alpine valley.",
-      markdownBody: `Valley of the Commons sits in an alpine valley surrounded by rocky mountains, lush forests, and pristine rivers. The Outdoor Courtyard connects the hub to that landscape and is a favourite place for meals, conversations, and quiet evenings.
-
-## The courtyard
-
-### Using the outdoor space
-The courtyard is shared with other people in the building and with our neighbours. Keep paths and gateways clear, return chairs and tables where you found them, and take dishes and rubbish inside to the kitchen.
-
-### Weather
-Alpine weather can change quickly. If a storm approaches, move cushions, paper, and electronics inside. Fold parasols in high wind and avoid sheltering under trees during lightning.
-
-## Hiking and mountain trails
-
-### Choosing a route
-Check local trail maps and current conditions before setting out. Tell someone where you are going and when you expect to return. Choose a route that matches your fitness and experience, and turn back early if weather or conditions change.
-
-### Mountain safety
-Carry water, snacks, a rain layer, sun protection, and a charged phone. Wear sturdy shoes with good grip. Stay on marked trails, respect wildlife and grazing animals, and never hike alone in unfamiliar terrain.
-
-## Rivers and forest walks
-
-### River swims
-Only swim where locals and stewards confirm it is safe. Mountain rivers are cold and can rise quickly after rain. Use water shoes on slippery rocks, watch for currents, and never swim alone or after heavy rain.
-
-### Forest walks
-Forests around the valley are working ecosystems and neighbours' land. Stay on trails, take everything back with you, keep dogs under control where permitted, and avoid disturbing wildlife.
-
-## Courtyard hangouts
-
-### Shared meals and evenings
-The courtyard is a great place for shared meals and conversations. Keep music low or unamplified, and move inside after dark when the neighbours' quiet hours begin.
-
-### Neighbour quiet hours
-Quiet hours apply in the courtyard and around the building in the evening and overnight. No amplified music after quiet hours start, keep voices low, close gates gently, and switch off outdoor lights when you head in.
-
-## Respect and safety
-
-### Leave no trace
-Pack out rubbish, keep recycling separate, and report anything broken or unsafe to @outdoor-stewards. In an emergency, alert a host and contact local emergency services.`,
-      category: "activity-outside",
-      status: "published",
-      entryType: "post",
-      parentSlug: null,
-      relatedSlugs: ["visiting-and-getting-here", "espresso-machine-coffee-bar"],
-      videoUrl: null,
-      audioUrl: null,
-      roomId: "outdoor-courtyard",
-      locationMode: "outdoor",
-      lat: null,
-      lng: null,
-      altitude: null,
-      heading: null,
-      pinX: -0.25,
+      pinX: 0,
       pinY: 0,
-      pinZ: 10.2,
+      pinZ: 0,
       requiredRole: "viewer",
-      stewardContact: "@outdoor-stewards",
-      rules: [
-        "Check trail conditions before hiking and tell someone your route.",
-        "Only swim where locals and stewards confirm the river is safe.",
-        "Respect neighbour quiet hours — no amplified music, keep voices low.",
-        "Take dishes and rubbish inside and return furniture where you found it.",
-        "Stay on marked trails and pack out everything you bring.",
-      ],
+      stewardContact: "",
+      rules: [],
       media: [],
       highlights: [],
       videoHighlights: [],
-      authorPubkey: "hub-seed-stewards",
-      authorName: "Valley of the Commons Stewards",
+      authorPubkey: "valleyofcommons-website",
+      authorName: "Valley of the Commons",
       createdAt: now,
       updatedAt: now,
     },
     {
-      id: "page-dialing-in-light-roast-espresso-beans",
-      slug: "dialing-in-light-roast-espresso-beans",
-      title: "Dialing in light-roast espresso beans",
+      id: "page-commons-hub-and-hoellental",
+      slug: "commons-hub-and-hoellental",
+      title: "Commons Hub & Höllental",
       summary:
-        "Grind settings, dose, yield, and timing notes for dialling in the light-roast espresso beans on the coffee bar grinder.",
-      markdownBody: `Light-roast beans are denser and often need a finer grind and a slightly longer extraction than darker roasts. This sub-post collects settings that people on the coffee bar have found useful for the current light-roast beans — reply with your own notes.
+        "Venue: Commons Hub, with versatile event spaces, a fablab, atelier, and outdoor gym. Location: Höllental, just an hour south of Vienna and under two hours from Vienna's international airport by rail.",
+      markdownBody: `# Commons Hub & Höllental
 
-## Starting recipe
+## Venue: Commons Hub
 
-### Dose and yield
-Start with 18 g in and aim for about 36 to 38 g out. Light roasts can take a little more water, so do not worry if the shot runs a few seconds longer than a classic double.
+As an experimental playground for regenerative systems design, the commons hub explores the liberatory potential of emerging technologies and social techniques that facilitate horizontal communities.
 
-### Grind setting
-Begin one or two steps finer than the current marked setting and adjust in small increments. Change only one variable at a time so you can tell what made the difference.
+Drawing on years of experience in managing creative chaos, it provides the stability and freedom to let emerging communities bloom. Its facilities – versatile event spaces, a fablab, atelier, and outdoor gym – are complemented by self-organizing practices, gently guiding creative energy into productive flows.
 
-## Reading the shot
+In short, this village does not start from zero. It sprouts from a living, breathing center of the commons movement that offers an economic engine, a platform for entrepreneurship, and a beacon for metamodern thought and praxis.
 
-### Fast and sour
-If the shot runs under about 25 seconds and tastes sharp or grassy, grind finer. Light roasts can channel easily — stir the grounds with a WDT tool before tamping to level the bed.
+## Location: Höllental
 
-### Slow and bitter
-If the shot chokes past about 38 seconds and tastes dry, back off the grind slightly. Beans that are very fresh also degas and pull erratically; letting them rest a few days helps.
+Just an hour south of Vienna, Höllental closes the gentle Danube basin with a dramatic landscape of high peaks, steep cliffs, and cold rushing streams framed by dense forests. It feels remote, almost untouched, yet remains remarkably accessible: nearly 10 million people live within a three-hour drive, and Vienna's international airport is under two hours away by rail.
 
-## Sharing your results
+Formerly a famed imperial summer retreat and wood-industry hub, the valley spent the last century dormant, its villages slowly decaying.
 
-### Update the log
-Write any successful recipe on the whiteboard beside the grinder or reply here with the dose, yield, time, and taste notes. When the bag is nearly empty, ping @kitchen-stewards so a replacement is ordered before the weekend.`,
-      category: "equipment",
+Recent signs of reversal point to a shift toward outdoor tourism, as hotels renovate and factories close for good. And yet, real estate remains affordable, with many houses and villas still awaiting new purpose.
+
+Adding to its beauty and accessibility, the opportunities on the ground make this valley ideal for building for permanence.`,
+      category: "venue-location",
       status: "published",
-      entryType: "thread",
-      parentSlug: "espresso-machine-coffee-bar",
-      relatedSlugs: ["espresso-machine-coffee-bar"],
+      entryType: "wiki",
+      parentSlug: null,
+      relatedSlugs: ["valley-of-the-commons-2027", "2026-edition-archive"],
       videoUrl: null,
       audioUrl: null,
-      roomId: "kitchen-coffee",
+      roomId: "commons-hub",
       locationMode: "indoor",
       lat: null,
       lng: null,
       altitude: null,
       heading: null,
-      pinX: -4.2,
-      pinY: 0.9,
-      pinZ: 4.1,
+      pinX: 0,
+      pinY: 0,
+      pinZ: 0,
       requiredRole: "viewer",
-      stewardContact: "@kitchen-stewards",
-      rules: [
-        "Change the grind in small steps and log the recipe beside the grinder.",
-        "Leave the coffee bar clean and ready for the next person.",
-      ],
+      stewardContact: "",
+      rules: [],
       media: [],
       highlights: [],
       videoHighlights: [],
-      authorPubkey: "hub-seed-stewards",
-      authorName: "Valley of the Commons Stewards",
+      authorPubkey: "valleyofcommons-website",
+      authorName: "Valley of the Commons",
       createdAt: now,
       updatedAt: now,
     },
     {
-      id: "page-what-to-pack-for-alpine-summer",
-      slug: "what-to-pack-for-alpine-summer",
-      title: "Packing checklist for an alpine summer at Commons Hub",
+      id: "page-2026-edition-archive",
+      slug: "2026-edition-archive",
+      title: "2026 Edition Archive",
       summary:
-        "A practical packing checklist for an alpine summer at Commons Hub, covering mountain weather, rivers, trails, shared workspaces, and everyday comfort.",
-      markdownBody: `The valley has rocky mountains, lush forests, and pristine rivers, and the summer weather can shift quickly from warm sunshine to cool rain. Use this checklist to pack comfortably for the Second Edition (4 July - 5 September 2027) without overpacking.
+        "Archive of the 2026 edition of Valley of the Commons (24 August – 20 September 2026): four immersive modules, collaborators, and community partners.",
+      markdownBody: `# Valley of the Commons — 2026 Edition Archive
 
-## Mountains and weather
+Archive: the 2026 edition of Valley of the Commons (24 August – 20 September 2026). See the 2027 edition.
 
-### Layers and rain gear
-- Breathable base layers and warm mid-layers.
-- A waterproof jacket with a hood and a small packable umbrella.
-- Warm socks and a beanie or light hat for cool evenings.
-- Sun hat, sunglasses, and high-factor sunscreen.
+A 4-week immersive pop-up community in the valley — where regenerative living, local economics, and deep human connection are practiced, not just preached.
 
-### Footwear
-- Broken-in walking or hiking shoes with good grip.
-- Sandals or water shoes for rivers and the courtyard.
-- Comfy indoor shoes or slippers for shared spaces.
+The 2026 edition has ended. Join the newsletter to hear about future events.
 
-## Rivers and trails
+## Pop-Up Event to Seed the Valley
 
-### Day walks and swims
-- A refillable water bottle and a small daypack.
-- Quick-dry towel and swimwear.
-- A dry bag or waterproof pouch for your phone and valuables.
-- Basic first-aid items, including blister plasters.
+4 Weeks · 4 Themed Modules | 24 August 2026 – 20 September 2026 | On-Site Accommodation Included
 
-## Work and shared spaces
+## Four immersive modules
 
-### Tools and tech
-- Laptop and charger, plus headphones for quiet coworking and call booths.
-- Adapters for shared monitors and projectors if you plan to present.
-- Notebook or reusable note-taking setup.
-- Any specialist tools or components for workshops, packed safely.
+Each module builds on the last, taking you from theory to practice across the four pillars of a thriving commons.
 
-### For the kitchen and community
-- An apron or clothes you do not mind getting messy.
-- A favourite recipe or snack to share.
-- Reusable cup or bottle with your name on it.
+### FOUNDATIONS — Module 01: Return of the Commons (Aug 24 – Aug 30)
 
-## Comfort and community
+To set the scene, we open with a five-day intensive led by Michel Bauwens and Adam Arvidsson — two of the most insightful and engaging contemporary thinkers on the commons. Expect a wide-ranging journey through history, economics, and social theory, peppered with anecdotes, examples, and hard-won insight. The week moves from grand narrative to grounded orientation: where commoning comes from, why it is resurfacing now, and what it asks of the people who practice it. Through lectures, guided discussion, and long conversations over shared meals, we build a common vocabulary for the weeks ahead — peer production, generative ownership, the partner state, post-capitalist transition. By Saturday you won't just have heard the theory; you'll have argued with it, tested it against your own work, and begun to read the valley itself as a live experiment in the ideas. This is the conceptual ground every later module builds on.
 
-### Everyday essentials
-- Personal medications and toiletries.
-- Earplugs or an eye mask if you are sensitive to noise or light.
-- A small laundry bag and a few clothes pegs.
-- A book or instrument for quiet evenings.
+### ECONOMICS — Module 02: Local Production & Value Accounting (Aug 31 – Sep 6)
 
-### Nice to have
-- A reusable shopping bag.
-- A small power strip for shared desk areas.
-- Photos, stickers, or small things from home to share your culture.
+In the second week we shift from macro-narrative to mechanism: how a village economy could actually function day to day. Through theory sessions and hands-on workshops, participants explore how a global knowledge commons and local production capacity can together sustain a resilient local economy. We dig into cosmo-local manufacturing — design global, produce local — and prototype it in the on-site fablab and atelier. Participants map real material flows, experiment with open-source machines, and confront the hard question every commons economy must answer: how do you account for value that markets ignore? We work through contributory accounting, mutual credit, and complementary currencies not as abstractions but as tools you operate by hand. Expect to leave with a working intuition for designing an economic layer that rewards care, maintenance, and contribution rather than extraction — and a first draft of a ledger for the valley's own emerging economy.
 
-## Before you close the bag
+### DESIGN & LIVING — Module 03: Future Living (Sep 7 – Sep 13)
 
-### Check the forecast and limits
-Check the weather forecast for the valley close to departure, and check the official Valley of the Commons website or messages from @commons-hosts for any updates on what to bring or what is provided on site.`,
-      category: "guide",
+Week three turns toward how we might actually live together — architecturally, legally, ecologically, and socially. We explore cooperative housing concepts, survey the valley's unused buildings, and read the land itself as a site for long-term habitation. Working alongside architects and land-as-commons practitioners, we walk the Höllental site and inventory what is already here: dormant villas, factory shells, water, forest, slope, and light. We sketch retrofit and co-housing scenarios, examine commons-compatible legal wrappers for holding land in trust, and weigh the ecological limits and potentials of the place. The week pairs design-studio energy with fieldwork boots — measuring, drawing, and arguing about thresholds, shared space, and privacy. The outcome is a set of concrete, sited proposals for permanent living in the valley, grounded enough to take to owners, planners, and future residents.
+
+### GOVERNANCE — Module 04: Governance & Funding Models (Sep 14 – Sep 20)
+
+The final week brings everything into the domain of stewardship: how we organize, decide, invest, and protect what we build together. We explore participatory governance frameworks, cooperative legal structures, and long-term investment models. Building on the economy of week two and the design proposals of week three, we move from sketches to a governable structure. We compare sociocratic and assembly-based decision-making, draft cooperative and foundation forms suited to multi-stakeholder stewardship, and design mechanisms for holding shared assets in trust across generations. We also confront funding head-on: blended capital, patient and recoverable finance, community ownership, and the trade-offs each carries for autonomy. The week — and the four weeks — closes by assembling the threads into one coherent proposal for the Valley of the Commons: a place, an economy, a way of living, and a way of deciding, ready to outlast the pop-up that seeded it.
+
+## The Return of the Commons
+
+Across Europe and beyond, digital workers, post-corporate professionals, and remote-friendly entrepreneurs seek grounded, cooperative ways of living, beyond the isolation of the metropolis and the fragility of atomized nomadism.
+
+This turn toward intentional communities is a structural process enabled by remote work, motivated by a longing for connection and nature, and driven by the need to hedge against rising volatility from climate shocks, fragile supply chains, precarious employment, and social or environmental degradation.
+
+As corporate capitalism fails harder and harder, the urgent need for socio-technical systems, resilient enough to endure the coming decades, becomes apparent. The concepts are here, but we need real places, shared practices, and long-term structures to anchor them in daily life. This is why we build the Valley of the Commons.
+
+### Venue: Commons Hub
+
+As an experimental playground for regenerative systems design, the commons hub explores the liberatory potential of emerging technologies and social techniques that facilitate horizontal communities.
+
+Drawing on years of experience in managing creative chaos, it provides the stability and freedom to let emerging communities bloom. Its facilities – versatile event spaces, a fablab, atelier, and outdoor gym – are complemented by self-organizing practices, gently guiding creative energy into productive flows.
+
+In short, this village does not start from zero. It sprouts from a living, breathing center of the commons movement that offers an economic engine, a platform for entrepreneurship, and a beacon for metamodern thought and praxis.
+
+### Location: Höllental
+
+Just an hour south of Vienna, Höllental closes the gentle Danube basin with a dramatic landscape of high peaks, steep cliffs, and cold rushing streams framed by dense forests. It feels remote, almost untouched, yet remains remarkably accessible: nearly 10 million people live within a three-hour drive, and Vienna's international airport is under two hours away by rail.
+
+Formerly a famed imperial summer retreat and wood-industry hub, the valley spent the last century dormant, its villages slowly decaying.
+
+Recent signs of reversal point to a shift toward outdoor tourism, as hotels renovate and factories close for good. And yet, real estate remains affordable, with many houses and villas still awaiting new purpose.
+
+Adding to its beauty and accessibility, the opportunities on the ground make this valley ideal for building for permanence.
+
+## Collaborators
+
+### Adam Arvidsson
+
+Adam Arvidsson is Professor of Sociology of Cultural and Communicative Processes at the Università Federico II di Napoli. His research explores emerging forms of cooperation enabled by digital media and their economic and political potential, with a particular focus on the evolving relationship between capitalism and the commons.
+
+### Charlie Fisher
+
+Charlie works on the practical demonstrations for new affordable housing and commons-based landholding approaches. As a researcher, founder, and project advisor, he ran an architecture practice for a decade, ran the Civic Tech studio at Dark Matter Labs, was a key advisor on large scale new housing developments in England, and was a co-founder of Oasa, a Swiss token-issuer for networked land projects.
+
+### Clara Gromaches
+
+Clara Gromaches is an architect working on housing and land as commons. Her work combines fieldwork and emerging digital technologies to create experimental financial and governance mechanisms that protect and accelerate community-led models of collective ownership and stewardship through Komma.
+
+### Daniel Figueiredo
+
+Daniel manages hospitality at the Commons Hub with a unique blend of practicality, intelligence, and charm. His exceptional problem-solving skills and calm approach to tackling tough situations ground our community on a daily basis, and his positive energy lights our way as we transform our valley.
+
+### Emil Fritsch
+
+Emil, Co-Founder of the Commons Hub, comes from a civil engineering background and has worked in computer vision, started a green tech company, and built validator nodes for the hub. He entered IT during the 2017 neural network chess engine revolution. In 2020, he saw Hirschwangerhof's potential and organized its first event—a 3-week hackathon and retreat—paving the way for the Commons Hub.
+
+### Felix Fritsch
+
+Felix Fritsch, Co-Founder of the Commons Hub and Crypto Commons Association, combines expertise in political and economic theory with a passion for community organizing. Completed his PhD on The Emergence of the Crypto Commons.
+
+### Jeff Emmett
+
+Jeff is an engineer of the commons, spreading hyphae of new tooling underground in order to compost extractive systems into cooperative infrastructure. Currently tending the digital mycelium beneath the Valley.
+
+### Koss
+
+Koss is the Lead Gardener at Invisible Garden and runs Ecosystem & Community Growth at Swarm. With a mixed background across the arts, grassroots activism, policy/gov relations, Koss is generally curious about our expansion as a multi-planetary civilization and a long time supporter of the Commons Hub.
+
+### Lorenzo Patuzzo
+
+Lorenzo Patuzzo is a Creative Technologist and a Social Entrepreneur. He is part of AKASHA Foundation and Founder of AKASHA Hub, Hubs Network and Green City Lab, promoting collaboration, decentralization and open source philosophy, and facilitating local collaborative projects for social good and for the environment. He has been working in different sectors varying from industrial design, cinema, architecture and distributed global digital infrastructures since 2013. He is now focusing on a network of collaborative R+D places for society improvement as a path towards a coherent and self-managed society.
+
+### Michel Bauwens
+
+Michel Bauwens, founder of p2pfoundation & FairCoop, is a Belgian political theorist, writer, and conference speaker on the subjects of technology, culture and business innovation.
+
+### Nena Jain
+
+Nena brings experience working at the Regen Foundation and ongoing stewardship of the Ecological Institutions research body with River Computer. Her work focuses on systems thinking, operational protocols, and building coherence across distributed, multi-stakeholder environments.
+
+### Rashmi Abbigeri
+
+Rashmi Abbigeri is a research engineer at MetaGov working on grant analytics through Open Grants. Her work emphasizes the development of AI-ready datasets, a critical factor for the sustainable scaling of beneficial AI systems across different sectors.
+
+### Stefan Schütz
+
+Stefan is a collaborative economy practitioner and former chairman of Chiemgauer Regiogeld, Germany's oldest regional currency project. After 20 years in the project, he is now building a fab lab to explore local production in practice.
+
+### Una Wang
+
+Una Wang researches machine agency, decentralized governance, and cyber-physical systems in the built environment as a Civil Engineering PhD candidate at ETH Zurich. Her work bridges blockchain technology, autonomous systems, and regenerative systems, exploring how these technologies can transform ownership and governance in physical infrastructure. She led research projects no1s1, co-founded DaoSuisse and Zuitzerland, and advises startups on blockchain integration and decentralized infrastructure.
+
+### Veronica
+
+Veronica keeps organizing pop-up cities despite continuously declaring she is not an event organizer, and previously organized ZuVillage Georgia in 2024 and Zuitzerland in 2025. Her background and passions span education technology, artificial intelligence, decentralized technologies, individual and collective optimization, and truth seeking.
+
+## Community Partners
+
+- Hubs Network
+- Invisible Garden
+- Understories
+- P2P Foundation
+- Crypto Commons Association
+- Collaborative Finance
+- Akasha Hub
+- dOrg
+- FarmLab
+- MycoStack
+- Polis Labs
+- zkNetwork`,
+      category: "2026-archive",
       status: "published",
-      entryType: "thread",
-      parentSlug: "visiting-and-getting-here",
-      relatedSlugs: ["visiting-and-getting-here"],
+      entryType: "wiki",
+      parentSlug: null,
+      relatedSlugs: ["commons-hub-and-hoellental", "the-valley-is-starting-to-take-shape"],
       videoUrl: null,
       audioUrl: null,
-      roomId: "outdoor-courtyard",
+      roomId: "hoellental",
       locationMode: "outdoor",
       lat: null,
       lng: null,
       altitude: null,
       heading: null,
-      pinX: -0.25,
-      pinY: 0.2,
-      pinZ: 10.2,
+      pinX: 0,
+      pinY: 0,
+      pinZ: 13,
       requiredRole: "viewer",
-      stewardContact: "@commons-hosts",
-      rules: [
-        "Check the forecast before departure and pack layers for changing mountain weather.",
-        "Bring sturdy shoes for trails and separate footwear for rivers.",
-      ],
+      stewardContact: "",
+      rules: [],
       media: [],
       highlights: [],
       videoHighlights: [],
-      authorPubkey: "hub-seed-stewards",
-      authorName: "Valley of the Commons Stewards",
+      authorPubkey: "valleyofcommons-website",
+      authorName: "Valley of the Commons",
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "page-the-valley-is-starting-to-take-shape",
+      slug: "the-valley-is-starting-to-take-shape",
+      title: "The Valley Is Starting to Take Shape",
+      summary:
+        "May 6, 2026 update: people, partners, local allies, and possible buildings — the Valley is no longer only conceptual. Plus a whole summer of events leading up to August. Early bird closes 15 May.",
+      markdownBody: `# The Valley Is Starting to Take Shape
+
+**May 6, 2026 · Valley of the Commons**
+
+People, partners, local allies, and possible buildings — the Valley is no longer only conceptual. Plus a whole summer of events leading up to August. Early bird closes 15 May.
+
+Three years ago, the idea behind Valley of the Commons was a vague dream: we wondered, how could the commons hub become the seed of something larger — a living, place-based experiment for commons, technology, culture, and new forms of shared life?
+
+**Commoners of the World, unite!**
+
+Late last year, inspired by the growing world of pop-up villages, that dream slowly turned into a more concrete proposal: to organize a four-week pop-up village as a first step toward permanence.
+
+Now, the layers are starting to appear.
+
+People. Partners. Local allies. Possible buildings. Pre-events. Research questions. Workshop infrastructure. The first outlines of what could happen after the pop-up itself.
+
+More than 20 people are already committed or involved across the team, collaborators, and participants. Our excitement is no longer only conceptual — this thing is starting to feel real.
+
+> **Early bird tickets, 40% off the standard price, are available until 15 May, 23:59 CEST.**
+
+Before the deadline closes, here is a wider update on what is taking shape.
+
+## Many hands make light work
+
+The first visioning around Valley of the Commons was carried out by Felix, Koss, Veronica, and later Rashmi. Over the last few months, three more people have joined, each contributing essential skills.
+
+**Nena** is taking on project management, helping us hold the growing complexity of the event. She brings the structure that keeps our productive chaos from consuming us.
+
+**Jeff** joins as our automation wizard, casting admin spells and supporting our digital marketing campaign with strategy and foresight.
+
+**Stefan** is contributing to the cosmo-local production thread, while bridging to German-speaking intentional community and collaborative economy networks.
+
+## Polis Labs and the listening layer
+
+We are also happy to welcome Polis Labs among our community partners.
+
+Polis Labs works on the human layer of decentralized communities: how groups coordinate, govern themselves, resolve conflict, and build structures that can endure.
+
+During Valley, they will help us add a listening and research layer through focus groups and surveys with participants and locals — exploring who is gathering, what people are looking for, what blocks longer-term commitment, and how governance or coordination mechanisms are actually experienced once people live and work together.
+
+If Valley is about translating decentralized communities into place-based life, we should study what happens between people when they try.
+
+## Hubs Network is showing up for real
+
+Hubs Network is supporting Valley of the Commons as our first sponsor. But the relationship has already gone far beyond logo support.
+
+This spring, three members of their core team joined Hack the Hub. Their founder, Lorenzo, stayed for a full month and helped transform our workshop from chaotic storage into functioning infrastructure. They brought time, tools, money, and care — exactly the kind of support that matters most in a place like this.
+
+The workshop is turning from storage chaos into an actual shared infrastructure.
+
+As a member of Hubs Network, commons hub is also becoming part of a wider ecosystem of hubs: places experimenting with community-based learning, shared infrastructure, and civic resilience. Slowly, we are weaving ourselves into a broader landscape of transition infrastructure.
+
+## Local allies in the valley
+
+One of the most encouraging developments has been local.
+
+We increasingly find people in the valley who are curious about the international, creative energy gathering around the commons hub — not as something alien to the village and its way of life, but as something adding to it, growing with it.
+
+The Verschönerungsverein Hirschwang ("beautification society") has welcomed our initiative and offered to host a session on local history, prevalent dynamics, and future perspectives during Valley of the Commons.
+
+Various neighbors have started coming by more regularly, with some bearing gifts, some wanting to use our tools, and others just being curious about what exactly is happening in their old inn, where many have spent more nights than they can remember.
+
+The pollination is starting to work in both directions. We are not only operating in the village. Slowly, we are becoming part of it.
+
+## Buildings make permanence less abstract
+
+The long-term question is also becoming more concrete. Over the last few months, we have found a number of potential sites to establish the first co-livings:
+
+- **A nearby house next to commons hub** has recently been put on sale, with three flats, three studios, and further development potential.
+- **A historic mansion within walking distance** has opened a promising conversation with values-aligned owners who are looking to carry on their communal living vision.
+- **In a nearby alpine village, a former hotel** with ample rooms and common spaces invites bigger dreams of a digital nomad base — repurposing existing alpine hospitality infrastructure for new forms of work, life, and community.
+
+While all but certain, these case studies showcase potential, each suiting different types of collective living. They turn "permanence" from a nice word into actual possibilities and challenges: walls, roofs, renovation needs, owners, price tags, funding sources, friendships, lifestyles, and governance.
+
+A core group in our community is already beginning to explore whether one of these paths could become a first communal home. The question is no longer only: *"Could this valley hold a village?"* Instead, we ask: *"Who is ready to help make one real?"*
+
+## The whole summer ahead
+
+Valley will not suddenly begin in August. We have a whole summer of events ahead, each refining a different set of themes, relationships, and practices that feed the bigger vision:
+
+- **WorldPlay** / 06–14 June / hyperstitious play, narrative, and worldbuilding
+- **Collaborative Finance** / 21–28 June / cooperative and regenerative finance
+- **AI Summer Camp** / 03–12 July, TBA / AI strengthening human communities
+- **Crypto Commons Gathering** / 16–22 August / imagining a postcapitalist future
+
+So if you can't wait for Valley, come out and play already. The road there is getting crowded in the best way.
+
+## Where to meet us next
+
+If you are at ETH Prague this week, come visit us at our community booth.
+
+We will also host a **Cosmolocal Roads X Space on 13 May** featuring Michel Bauwens and other popup village organizers in conversation about the Valley, cosmo-local production, and the road from temporary gatherings to more permanent places.
+
+## Join before early bird closes
+
+Valley of the Commons runs from **24 August to 20 September 2026** at the commons hub in Reichenau an der Rax, Lower Austria.
+
+Early bird tickets are available until **15 May, 23:59 CEST**.
+
+If our vision speaks to you, now is the moment to step into it.`,
+      category: "updates",
+      status: "published",
+      entryType: "wiki",
+      parentSlug: null,
+      relatedSlugs: ["2026-edition-archive", "sponsorships-2026"],
+      videoUrl: null,
+      audioUrl: null,
+      roomId: "hoellental",
+      locationMode: "outdoor",
+      lat: null,
+      lng: null,
+      altitude: null,
+      heading: null,
+      pinX: 0,
+      pinY: 0,
+      pinZ: 13,
+      requiredRole: "viewer",
+      stewardContact: "",
+      rules: [],
+      media: [],
+      highlights: [],
+      videoHighlights: [],
+      authorPubkey: "valleyofcommons-website",
+      authorName: "Valley of the Commons",
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "page-sponsorships-2026",
+      slug: "sponsorships-2026",
+      title: "Sponsorships (2026 Edition)",
+      summary:
+        "Sponsorship tiers for the 2026 edition: Friend of the Commons, Symbiont Supporter, Spore Partner, and Mycelium Partner. Every tier is customizable.",
+      markdownBody: `# Sponsorship Tiers
+
+**Aug 24 – Sep 20, 2026 · Höllental, Austrian Alps**
+
+Support the commons and gain visibility with a community of practitioners, researchers, and builders shaping life beyond extractive systems.
+
+## Friend of the Commons — €1,000
+
+Unlimited spots
+
+- Ticket Voucher: €250
+- Visibility: Name on sponsor list
+- Public Gratitude: Social media recognition
+
+## Symbiont Supporter — €2,500
+
+10 spots
+
+- Ticket Voucher: €625
+- Visibility: Small logo on website
+- Public Gratitude: Social media recognition
+- Stage Access: 25 min exclusive session (no competing sessions)
+
+## Spore Partner — €5,000
+
+5 spots
+
+- Ticket Voucher: €1,250
+- Visibility: Mid-sized logo on website & signage
+- Public Gratitude: Social media recognition + naming in opening & closing ceremony
+- Stage Access: 45 min exclusive session
+- Video Assets: Short clip for your socials
+
+## Mycelium Partner — €10,000
+
+3 spots
+
+- Ticket Voucher: €2,500
+- Visibility: Central logo on website & signage
+- Public Gratitude: Social media recognition + naming in opening & closing ceremony
+- Stage Access: 2× 45 min exclusive session
+- Video Assets: Extended feature
+- Branded Handouts: Cosmo-local gimmicks* produced in our fablab
+
+\* Customized to your specific needs
+
+## Interested in sponsoring?
+
+We'd love to discuss how we can work together. Every tier is customizable.
+
+team@valleyofthecommons.com`,
+      category: "updates",
+      status: "published",
+      entryType: "wiki",
+      parentSlug: null,
+      relatedSlugs: ["2026-edition-archive", "the-valley-is-starting-to-take-shape"],
+      videoUrl: null,
+      audioUrl: null,
+      roomId: "commons-hub",
+      locationMode: "indoor",
+      lat: null,
+      lng: null,
+      altitude: null,
+      heading: null,
+      pinX: 0,
+      pinY: 0,
+      pinZ: 0,
+      requiredRole: "viewer",
+      stewardContact: "",
+      rules: [],
+      media: [],
+      highlights: [],
+      videoHighlights: [],
+      authorPubkey: "valleyofcommons-website",
+      authorName: "Valley of the Commons",
       createdAt: now,
       updatedAt: now,
     },
@@ -1417,6 +1243,7 @@ export function createRoom(input: RoomInput): Room {
     )
     .run(room);
 
+  syncTableRowById(getDb(), "rooms", room.id);
   return room;
 }
 
@@ -1449,6 +1276,7 @@ export function updateRoom(id: string, patch: Partial<RoomInput>): Room | null {
     )
     .run(next);
 
+  syncTableRowById(getDb(), "rooms", next.id);
   return next;
 }
 
@@ -1464,6 +1292,8 @@ export interface DeleteRoomResult {
  */
 export function deleteRoom(id: string): DeleteRoomResult {
   const db = getDb();
+  const affectedPageIds: string[] = [];
+  const affectedCategoryIds: string[] = [];
   const remove = db.transaction((): DeleteRoomResult => {
     const existing = db.prepare("SELECT id FROM rooms WHERE id = ?").get(id) as
       | { id: string }
@@ -1472,12 +1302,20 @@ export function deleteRoom(id: string): DeleteRoomResult {
       return { deleted: false, unlinkedPosts: 0, unlinkedCategories: 0 };
     }
 
+    const pageRows = db
+      .prepare("SELECT id FROM wiki_pages WHERE room_id = ?")
+      .all(id) as Array<{ id: string }>;
+    affectedPageIds.push(...pageRows.map((row) => row.id));
     const posts = db.prepare("UPDATE wiki_pages SET room_id = NULL WHERE room_id = ?").run(id);
     let unlinkedCategories = 0;
     const hasCategories = db
       .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'categories'")
       .get() as { 1: number } | undefined;
     if (hasCategories) {
+      const categoryRows = db
+        .prepare("SELECT id FROM categories WHERE space_id = ?")
+        .all(id) as Array<{ id: string }>;
+      affectedCategoryIds.push(...categoryRows.map((row) => row.id));
       const categories = db
         .prepare("UPDATE categories SET space_id = NULL WHERE space_id = ?")
         .run(id);
@@ -1491,7 +1329,17 @@ export function deleteRoom(id: string): DeleteRoomResult {
       unlinkedCategories,
     };
   });
-  return remove();
+  const result = remove();
+  if (result.deleted && isPostgresEnabled()) {
+    deleteTableRowFromPg("rooms", id);
+    for (const pageId of affectedPageIds) {
+      syncTableRowById(db, "wiki_pages", pageId);
+    }
+    for (const categoryId of affectedCategoryIds) {
+      syncTableRowById(db, "categories", categoryId);
+    }
+  }
+  return result;
 }
 
 /** Idempotently adds the curator-owned `category_id` column when first needed. */
@@ -1507,6 +1355,7 @@ export function setWikiPageCategoryId(pageId: string, categoryId: string | null)
   const db = getDb();
   ensureWikiPageCategoryIdColumn(db);
   db.prepare("UPDATE wiki_pages SET category_id = ? WHERE id = ?").run(categoryId, pageId);
+  syncTableRowById(db, "wiki_pages", pageId);
 }
 
 // ---------------------------------------------------------------------------
@@ -1650,6 +1499,11 @@ export function createWikiPage(input: WikiPageInput): WikiPage {
   if (input.categoryId !== undefined) {
     setWikiPageCategoryId(page.id, input.categoryId?.trim() || null);
   }
+  syncTableRowById(db, "wiki_pages", page.id);
+  const latestRevision = db
+    .prepare("SELECT * FROM wiki_revisions WHERE page_id = ? ORDER BY id DESC LIMIT 1")
+    .get(page.id) as Record<string, unknown> | undefined;
+  syncTableRowToPg("wiki_revisions", latestRevision);
   return page;
 }
 
@@ -1753,6 +1607,11 @@ export function updateWikiPage(slug: string, patch: WikiPagePatch): WikiPage | n
   if (patch.categoryId !== undefined) {
     setWikiPageCategoryId(next.id, patch.categoryId?.trim() || null);
   }
+  syncTableRowById(db, "wiki_pages", next.id);
+  const latestRevision = db
+    .prepare("SELECT * FROM wiki_revisions WHERE page_id = ? ORDER BY id DESC LIMIT 1")
+    .get(next.id) as Record<string, unknown> | undefined;
+  syncTableRowToPg("wiki_revisions", latestRevision);
 
   return next;
 }

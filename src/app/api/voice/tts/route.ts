@@ -1,7 +1,8 @@
 import { NextRequest } from "next/server";
 
 import { errorJson, readJsonObject } from "@/lib/api-helpers";
-import { getVoiceEngineUrl, stripMarkdownForSpeech } from "@/lib/voice-utils";
+import { fallbackHeaders, fetchFallbackVoice } from "@/lib/fallback-fetch";
+import { stripMarkdownForSpeech } from "@/lib/voice-utils";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -49,11 +50,10 @@ export async function POST(request: NextRequest) {
       request.signal,
       AbortSignal.timeout(VOICE_ENGINE_TIMEOUT_MS),
     ]);
-    const response = await fetch(`${getVoiceEngineUrl()}/tts`, {
+    const response = await fetchFallbackVoice("/tts", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: fallbackHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(pitch !== 0 ? { text: cleaned, pitch } : { text: cleaned }),
-      cache: "no-store",
       signal,
     });
     if (!response.ok) {

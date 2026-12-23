@@ -4,13 +4,18 @@ import { getActiveSession } from "./active-session";
 import {
   canEditWiki,
   canManageRooms,
+  canManageUsers,
   getSessionRole,
   isHubRole,
   type HubRole,
 } from "./rbac";
 import type { BelfrySession } from "./types";
+import { getUnifiedSession } from "./unified-auth";
 
 export const NO_STORE = { "Cache-Control": "no-store" };
+
+export const VIEW_ONLY_MESSAGE =
+  "View-only access. An admin must grant editor permissions.";
 
 export function errorJson(status: number, error: string, message: string): NextResponse {
   return NextResponse.json({ error, message }, { status, headers: NO_STORE });
@@ -21,8 +26,10 @@ export interface RequestAuth {
   role: HubRole;
   canEdit: boolean;
   canManageRooms: boolean;
+  canManageUsers: boolean;
 }
 
+/** Synchronous cookie-only auth (kept for backwards compatibility). */
 export function getRequestAuth(request: NextRequest): RequestAuth {
   const session = getActiveSession(request.cookies);
   const role = getSessionRole(session);
@@ -31,6 +38,20 @@ export function getRequestAuth(request: NextRequest): RequestAuth {
     role,
     canEdit: Boolean(session) && canEditWiki(role),
     canManageRooms: Boolean(session) && canManageRooms(role),
+    canManageUsers: Boolean(session) && canManageUsers(role),
+  };
+}
+
+/** Dual-auth (Supabase Auth + Belfry OIDC/demo) request authentication. */
+export async function getUnifiedRequestAuth(request: NextRequest): Promise<RequestAuth> {
+  const session = await getUnifiedSession(request);
+  const role = getSessionRole(session);
+  return {
+    session,
+    role,
+    canEdit: Boolean(session) && canEditWiki(role),
+    canManageRooms: Boolean(session) && canManageRooms(role),
+    canManageUsers: Boolean(session) && canManageUsers(role),
   };
 }
 

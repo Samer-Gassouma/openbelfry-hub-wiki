@@ -30,16 +30,18 @@ import { SESSION_COOKIE_NAME, sealSession } from "@/lib/session";
 const BASE = "http://localhost:3000";
 const SECRET = "smart-post-test-secret-0123456789abcdef0123456789abcdef";
 
-type Role = "member" | "host" | "admin";
+type Role = "member" | "editor" | "host" | "admin";
 
 function cookieFor(role: Role): string {
   const base = createDemoSession("valleyofthecommons.com");
   const session =
-    role === "host"
-      ? { ...base, steward: true }
-      : role === "admin"
-        ? { ...base, email: "dev@belfry.local" }
-        : base;
+    role === "editor"
+      ? { ...base, hubRole: "editor" as const }
+      : role === "host"
+        ? { ...base, steward: true }
+        : role === "admin"
+          ? { ...base, email: "dev@belfry.local" }
+          : base;
   return `${SESSION_COOKIE_NAME}=${sealSession(session)}`;
 }
 
@@ -51,6 +53,16 @@ function makeRequest(
   init: ConstructorParameters<typeof NextRequest>[1] = {},
 ): NextRequest {
   return new NextRequest(new URL(pathname, BASE), init);
+}
+
+/** Builds a request carrying a signed editor session cookie. */
+function makeEditorRequest(
+  pathname: string,
+  init: ConstructorParameters<typeof NextRequest>[1] = {},
+): NextRequest {
+  const headers = new Headers(init?.headers);
+  headers.set("cookie", cookieFor("editor"));
+  return makeRequest(pathname, { ...init, headers });
 }
 
 function makeVideo(durationSeconds: number, withAudio: boolean): Buffer | null {
@@ -122,7 +134,7 @@ async function pollJob(
   let lastJob: Record<string, unknown> | null = null;
   while (Date.now() < deadline) {
     const response = await jobGet(
-      makeRequest(`/api/posts/jobs/${id}`, { headers: { cookie: cookieFor("member") } }),
+      makeRequest(`/api/posts/jobs/${id}`, { headers: { cookie: cookieFor("editor") } }),
       {
         params: Promise.resolve({ id }),
       },
@@ -391,7 +403,7 @@ describe("POST /api/posts/assist", () => {
     );
 
     const response = await assistPost(
-      makeRequest("/api/posts/assist", {
+      makeEditorRequest("/api/posts/assist", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -456,7 +468,7 @@ describe("POST /api/posts/assist", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const response = await assistPost(
-      makeRequest("/api/posts/assist", {
+      makeEditorRequest("/api/posts/assist", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ content: "A note about cleaning the espresso machine." }),
@@ -486,7 +498,7 @@ describe("POST /api/posts/assist", () => {
 
   it("validates the request body", async () => {
     const missing = await assistPost(
-      makeRequest("/api/posts/assist", {
+      makeEditorRequest("/api/posts/assist", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ title: "No content" }),
@@ -496,7 +508,7 @@ describe("POST /api/posts/assist", () => {
     expect(missing.headers.get("cache-control")).toBe("no-store");
 
     const malformed = await assistPost(
-      makeRequest("/api/posts/assist", {
+      makeEditorRequest("/api/posts/assist", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: "not-json",
@@ -520,7 +532,7 @@ describe("voice post jobs", () => {
     form.append("roomId", "kitchen-coffee");
 
     const response = await fromVoicePost(
-      makeRequest("/api/posts/from-voice", { method: "POST", body: form }),
+      makeEditorRequest("/api/posts/from-voice", { method: "POST", body: form }),
     );
     expect(response.status).toBe(202);
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -561,7 +573,7 @@ describe("voice post jobs", () => {
     expect(result.related_posts.length).toBeLessThanOrEqual(5);
     expect(fetchMock).toHaveBeenCalled();
 
-    const member = cookieFor("member");
+    const member = cookieFor("editor");
     const listResponse = await jobsListGet(
       makeRequest("/api/posts/jobs", { headers: { cookie: member } }),
     );
@@ -637,7 +649,7 @@ describe("voice post jobs", () => {
 
   it("validates multipart upload input", async () => {
     const noForm = await fromVoicePost(
-      makeRequest("/api/posts/from-voice", {
+      makeEditorRequest("/api/posts/from-voice", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ audio: "nope" }),
@@ -648,7 +660,7 @@ describe("voice post jobs", () => {
     const missingForm = new FormData();
     missingForm.append("note", "no audio");
     const missing = await fromVoicePost(
-      makeRequest("/api/posts/from-voice", { method: "POST", body: missingForm }),
+      makeEditorRequest("/api/posts/from-voice", { method: "POST", body: missingForm }),
     );
     expect(missing.status).toBe(400);
     expect((await missing.json()).error).toBe("missing_audio");
@@ -656,7 +668,7 @@ describe("voice post jobs", () => {
     const emptyForm = new FormData();
     emptyForm.append("audio", new File([], "empty.webm", { type: "audio/webm" }));
     const empty = await fromVoicePost(
-      makeRequest("/api/posts/from-voice", { method: "POST", body: emptyForm }),
+      makeEditorRequest("/api/posts/from-voice", { method: "POST", body: emptyForm }),
     );
     expect(empty.status).toBe(400);
     expect((await empty.json()).error).toBe("empty_audio");
@@ -672,7 +684,7 @@ describe("voice post jobs", () => {
     const form = new FormData();
     form.append("audio", new File([new Uint8Array([9, 8, 7])], "note.webm", { type: "audio/webm" }));
     const response = await fromVoicePost(
-      makeRequest("/api/posts/from-voice", { method: "POST", body: form }),
+      makeEditorRequest("/api/posts/from-voice", { method: "POST", body: form }),
     );
     expect(response.status).toBe(202);
     const { jobId } = (await response.json()) as { jobId: string };
@@ -697,7 +709,7 @@ describe("video post jobs", () => {
     form.append("roomId", "kitchen-coffee");
 
     const response = await fromVideoPost(
-      makeRequest("/api/posts/from-video", { method: "POST", body: form }),
+      makeEditorRequest("/api/posts/from-video", { method: "POST", body: form }),
     );
     expect(response.status).toBe(202);
     const created = (await response.json()) as { jobId: string; job: Record<string, unknown> };
@@ -830,7 +842,7 @@ describe("video post jobs", () => {
       new File([new Uint8Array(sampleVideo!)], "pump.mp4", { type: "video/mp4" }),
     );
     const response = await fromVideoPost(
-      makeRequest("/api/posts/from-video", { method: "POST", body: form }),
+      makeEditorRequest("/api/posts/from-video", { method: "POST", body: form }),
     );
     expect(response.status).toBe(202);
     const { jobId } = (await response.json()) as { jobId: string };
@@ -911,7 +923,7 @@ describe("video post jobs", () => {
       new File([new Uint8Array(sampleVideo!)], "pump.mp4", { type: "video/mp4" }),
     );
     const response = await fromVideoPost(
-      makeRequest("/api/posts/from-video", { method: "POST", body: form }),
+      makeEditorRequest("/api/posts/from-video", { method: "POST", body: form }),
     );
     expect(response.status).toBe(202);
     const { jobId } = (await response.json()) as { jobId: string };
@@ -949,7 +961,7 @@ describe("video post jobs", () => {
       new File([new Uint8Array(silentVideo!)], "silent.mp4", { type: "video/mp4" }),
     );
     const response = await fromVideoPost(
-      makeRequest("/api/posts/from-video", { method: "POST", body: form }),
+      makeEditorRequest("/api/posts/from-video", { method: "POST", body: form }),
     );
     expect(response.status).toBe(202);
     const { jobId } = (await response.json()) as { jobId: string };
@@ -977,7 +989,7 @@ describe("video post jobs", () => {
       }),
     );
     const response = await fromVideoPost(
-      makeRequest("/api/posts/from-video", { method: "POST", body: form }),
+      makeEditorRequest("/api/posts/from-video", { method: "POST", body: form }),
     );
     expect(response.status).toBe(202);
     const { jobId } = (await response.json()) as { jobId: string };
@@ -989,7 +1001,7 @@ describe("video post jobs", () => {
   it("validates multipart upload input", async () => {
     const missingForm = new FormData();
     const missing = await fromVideoPost(
-      makeRequest("/api/posts/from-video", { method: "POST", body: missingForm }),
+      makeEditorRequest("/api/posts/from-video", { method: "POST", body: missingForm }),
     );
     expect(missing.status).toBe(400);
     expect((await missing.json()).error).toBe("missing_video");
@@ -997,7 +1009,7 @@ describe("video post jobs", () => {
     const emptyForm = new FormData();
     emptyForm.append("video", new File([], "empty.mp4", { type: "video/mp4" }));
     const empty = await fromVideoPost(
-      makeRequest("/api/posts/from-video", { method: "POST", body: emptyForm }),
+      makeEditorRequest("/api/posts/from-video", { method: "POST", body: emptyForm }),
     );
     expect(empty.status).toBe(400);
     expect((await empty.json()).error).toBe("empty_video");
@@ -1013,7 +1025,12 @@ describe("RBAC for post job routes", () => {
     const memberList = await jobsListGet(
       makeRequest("/api/posts/jobs", { headers: { cookie: cookieFor("member") } }),
     );
-    expect(memberList.status).toBe(200);
+    expect(memberList.status).toBe(403);
+
+    const editorList = await jobsListGet(
+      makeRequest("/api/posts/jobs", { headers: { cookie: cookieFor("editor") } }),
+    );
+    expect(editorList.status).toBe(200);
 
     const unauthGet = await jobGet(
       makeRequest("/api/posts/jobs/missing"),

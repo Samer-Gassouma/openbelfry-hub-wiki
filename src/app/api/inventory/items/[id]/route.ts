@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 
 import {
   errorJson,
-  getRequestAuth,
+  getUnifiedRequestAuth,
   NO_STORE,
   pickField,
   readJsonObject,
   toFiniteNumber,
   toTrimmedString,
+  VIEW_ONLY_MESSAGE,
 } from "@/lib/api-helpers";
 import {
   deleteInventoryItem,
@@ -17,6 +18,7 @@ import {
   updateInventoryItem,
   type InventoryItemPatch,
 } from "@/lib/inventory";
+import { ensurePgHydrated, flushPgWrites } from "@/lib/pg";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -35,6 +37,7 @@ function nullableString(value: unknown): string | null | undefined {
 
 /** GET /api/inventory/items/[id] — read one inventory item (public). */
 export async function GET(_request: NextRequest, context: RouteContext) {
+  await ensurePgHydrated();
   const { id } = await context.params;
   const item = getInventoryItemById(id);
   if (!item) {
@@ -48,10 +51,14 @@ export async function GET(_request: NextRequest, context: RouteContext) {
  * signed-in visitor may update ONLY the item's `status` field.
  */
 export async function PATCH(request: NextRequest, context: RouteContext) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
+  if (!auth.canEdit) {
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
+  }
+  await ensurePgHydrated();
 
   const body = await readJsonObject(request);
   if (!body) {
@@ -59,29 +66,6 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   }
 
   const { id } = await context.params;
-
-  if (!auth.canManageRooms) {
-    const nonStatusKeys = Object.keys(body).filter((key) => key !== "status");
-    if (nonStatusKeys.length > 0) {
-      return errorJson(
-        403,
-        "forbidden",
-        "Members can only update an item's status; ask a host or admin to edit other fields.",
-      );
-    }
-    if (!isInventoryStatus(body.status)) {
-      return errorJson(
-        400,
-        "invalid_status",
-        'Status must be "available", "in_use", or "maintenance".',
-      );
-    }
-    const updated = updateInventoryItem(id, { status: body.status });
-    if (!updated) {
-      return errorJson(404, "not_found", `Inventory item "${id}" was not found.`);
-    }
-    return NextResponse.json({ item: updated }, { status: 200, headers: NO_STORE });
-  }
 
   const patch: InventoryItemPatch = {};
 
@@ -171,23 +155,26 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   if (!item) {
     return errorJson(404, "not_found", `Inventory item "${id}" was not found.`);
   }
+  await flushPgWrites();
   return NextResponse.json({ item }, { status: 200, headers: NO_STORE });
 }
 
-/** DELETE /api/inventory/items/[id] — delete an inventory item (host/admin only). */
+/** DELETE /api/inventory/items/[id] — delete an inventory item (editor/host/admin). */
 export async function DELETE(request: NextRequest, context: RouteContext) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
-  if (!auth.canManageRooms) {
-    return errorJson(403, "forbidden", "Only hosts and admins can manage inventory.");
+  if (!auth.canEdit) {
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
+  await ensurePgHydrated();
 
   const { id } = await context.params;
   const deleted = deleteInventoryItem(id);
   if (!deleted) {
     return errorJson(404, "not_found", `Inventory item "${id}" was not found.`);
   }
+  await flushPgWrites();
   return NextResponse.json({ deleted: true, id }, { status: 200, headers: NO_STORE });
 }

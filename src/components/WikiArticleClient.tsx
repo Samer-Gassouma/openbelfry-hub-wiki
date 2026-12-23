@@ -205,11 +205,11 @@ export function WikiArticleClient({
         style={{ scaleX: progressScale }}
         className="fixed inset-x-0 top-14 z-40 h-0.5 origin-left bg-primary"
       />
-      <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-10 xl:flex-row">
-        <article className="min-w-0 max-w-[760px] flex-1">
+      <div className="mx-auto flex w-full min-w-0 max-w-[1120px] flex-col gap-8 xl:flex-row xl:gap-10">
+        <article className="min-w-0 w-full max-w-[760px] flex-1 overflow-x-hidden break-words">
           <nav
             aria-label="Breadcrumb"
-            className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground"
+            className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 text-sm text-muted-foreground"
           >
             <Link
               href="/"
@@ -261,13 +261,13 @@ export function WikiArticleClient({
             </Link>
           ) : null}
 
-          <header className="mt-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="font-serif-display text-3xl leading-tight sm:text-4xl">
+          <header className="mt-4 min-w-0">
+            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+              <h1 className="min-w-0 font-serif-display text-2xl leading-tight break-words sm:text-3xl lg:text-4xl">
                 {page.title}
               </h1>
               {page.status !== "published" ? (
-                <Badge variant="secondary" className="capitalize">
+                <Badge variant="secondary" className="w-fit shrink-0 capitalize">
                   {page.status}
                 </Badge>
               ) : null}
@@ -275,8 +275,8 @@ export function WikiArticleClient({
                 <Button
                   asChild
                   size="sm"
-                  variant="ghost"
-                  className="ml-auto h-8 px-2 text-muted-foreground hover:text-heading"
+                  variant="outline"
+                  className="min-h-[40px] w-full text-muted-foreground hover:text-heading sm:ml-auto sm:min-h-0 sm:w-auto sm:border-transparent sm:bg-transparent sm:hover:bg-secondary"
                 >
                   <Link href={`/wiki/${page.slug}/edit`}>
                     <PenLine aria-hidden="true" />
@@ -286,7 +286,7 @@ export function WikiArticleClient({
               ) : null}
             </div>
             {page.summary ? (
-              <p className="mt-2.5 text-base leading-relaxed text-muted-foreground">
+              <p className="mt-2.5 text-base leading-relaxed break-words text-muted-foreground">
                 {page.summary}
               </p>
             ) : null}
@@ -296,7 +296,7 @@ export function WikiArticleClient({
             />
           </header>
 
-          <div className="mt-6 space-y-6">
+          <div className="mt-6 min-w-0 space-y-6">
             {page.videoUrl ? (
               <VideoHighlightPlayer
                 videoUrl={page.videoUrl}
@@ -307,7 +307,9 @@ export function WikiArticleClient({
             {page.audioUrl ? <VoiceNotePlayer audioUrl={page.audioUrl} /> : null}
 
             {page.markdownBody.trim() ? (
-              <Markdown source={page.markdownBody} />
+              <div className="min-w-0 max-w-full overflow-x-hidden">
+                <Markdown source={page.markdownBody} className="max-w-none break-words" />
+              </div>
             ) : (
               <p className="text-sm text-muted-foreground">
                 No body content has been written for this post yet.
@@ -419,24 +421,24 @@ export function WikiArticleClient({
               </div>
 
               {canEdit ? (
-                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-sidebar px-3 py-2.5">
+                <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-border bg-sidebar px-3 py-2.5">
                   <span className="mr-1 inline-flex items-center gap-1.5 text-sm font-medium text-heading">
                     <Plus className="size-4 text-primary" aria-hidden="true" />
                     Add sub-post
                   </span>
-                  <Button asChild size="sm" variant="outline">
+                  <Button asChild size="sm" variant="outline" className="min-h-[40px] flex-1 sm:min-h-0 sm:flex-none">
                     <Link href={`/create?parent=${page.slug}&mode=type`}>
                       <PenLine aria-hidden="true" />
                       Type
                     </Link>
                   </Button>
-                  <Button asChild size="sm" variant="outline">
+                  <Button asChild size="sm" variant="outline" className="min-h-[40px] flex-1 sm:min-h-0 sm:flex-none">
                     <Link href={`/create?parent=${page.slug}&mode=voice`}>
                       <Mic aria-hidden="true" />
                       Voice
                     </Link>
                   </Button>
-                  <Button asChild size="sm" variant="outline">
+                  <Button asChild size="sm" variant="outline" className="min-h-[40px] flex-1 sm:min-h-0 sm:flex-none">
                     <Link href={`/create?parent=${page.slug}&mode=video`}>
                       <Video aria-hidden="true" />
                       Video
@@ -456,7 +458,7 @@ export function WikiArticleClient({
           </div>
         </article>
 
-        <aside className="w-full shrink-0 space-y-5 xl:sticky xl:top-20 xl:w-[260px] xl:self-start">
+        <aside className="w-full min-w-0 max-w-full shrink-0 space-y-5 xl:sticky xl:top-20 xl:w-[260px] xl:self-start">
           <section
             aria-label="Post details"
             className="overflow-hidden rounded-xl border border-border bg-card text-sm"
@@ -558,7 +560,7 @@ export function WikiArticleClient({
                       className="group block rounded-lg px-2 py-1.5 no-underline transition-colors hover:bg-secondary/60"
                     >
                       <span className="flex items-start gap-1.5">
-                        <span className="min-w-0 flex-1 text-sm font-medium leading-snug text-heading group-hover:text-primary">
+                        <span className="min-w-0 flex-1 text-sm font-medium leading-snug break-words text-heading group-hover:text-primary">
                           {related.title}
                         </span>
                       </span>

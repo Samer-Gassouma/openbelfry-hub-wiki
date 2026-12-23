@@ -1,12 +1,21 @@
 import { createHash } from "node:crypto";
 
 import { listWikiPages, type WikiPage } from "./db";
+import {
+  fallbackHeaders,
+  fetchFallbackVoice,
+  isRateLimitOrQuotaError,
+} from "./fallback-fetch";
 
 export const EMBEDDING_DIMENSION = 768;
 export const WIKI_COLLECTION = "wiki_entries";
 export const ANCHOR_COLLECTION = "hub_anchors";
 
-export type EmbeddingModel = "gemini-embedding-001" | "text-embedding-004" | "local";
+export type EmbeddingModel =
+  | "gemini-embedding-001"
+  | "text-embedding-004"
+  | "local-voice-engine"
+  | "local";
 
 const DEFAULT_QDRANT_URL = "http://127.0.0.1:6333";
 const DEFAULT_TIMEOUT_MS = 4_000;
@@ -64,10 +73,12 @@ async function qdrantFetch(
   const url = `${getQdrantUrl()}${path}`;
   return fetch(url, {
     ...init,
-    headers: {
+    headers: fallbackHeaders({
       "Content-Type": "application/json",
-      ...(init.headers ?? {}),
-    },
+      ...(init.headers
+        ? Object.fromEntries(new Headers(init.headers).entries())
+        : {}),
+    }),
     cache: "no-store",
     signal: AbortSignal.timeout(timeoutMs),
   });
@@ -155,6 +166,12 @@ async function requestGeminiEmbedding(
       },
     );
     if (!response.ok) {
+      const body = await response.text().catch(() => "");
+      if (isRateLimitOrQuotaError(response.status, body)) {
+        console.warn(
+          `[qdrant] Gemini embedding rate-limited/quota error (HTTP ${response.status}); falling back to local embeddings.`,
+        );
+      }
       return { status: response.status, values: null };
     }
     const payload = (await response.json()) as {
@@ -191,10 +208,50 @@ async function geminiEmbedding(
   return null;
 }
 
+function adaptVectorLength(values: number[]): number[] | null {
+  if (values.length === 0 || !values.every((value) => Number.isFinite(value))) return null;
+  if (values.length === EMBEDDING_DIMENSION) return values;
+  // Local voice-engine models may emit a different dimension; pad/truncate and
+  // L2-normalize so Qdrant (768-dim cosine) stays compatible.
+  const out = new Array<number>(EMBEDDING_DIMENSION).fill(0);
+  const count = Math.min(values.length, EMBEDDING_DIMENSION);
+  for (let i = 0; i < count; i += 1) out[i] = values[i];
+  let normSq = 0;
+  for (const value of out) normSq += value * value;
+  const norm = Math.sqrt(normSq);
+  return norm > 0 ? out.map((value) => value / norm) : null;
+}
+
+/** Calls the local voice engine /embed endpoint with the fallback token header. */
+async function voiceEngineEmbedding(text: string): Promise<number[] | null> {
+  try {
+    const response = await fetchFallbackVoice("/embed", {
+      method: "POST",
+      headers: fallbackHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ texts: [text] }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as { embeddings?: unknown };
+    const first = Array.isArray(payload.embeddings)
+      ? (payload.embeddings[0] as unknown)
+      : null;
+    if (!Array.isArray(first)) return null;
+    const numbers = first.filter(
+      (value): value is number => typeof value === "number" && Number.isFinite(value),
+    );
+    if (numbers.length !== first.length) return null;
+    return adaptVectorLength(numbers);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Embeds text into a 768-dim vector. Uses Gemini gemini-embedding-001 (falling
- * back to text-embedding-004 on 404) when GEMINI_API_KEY is set, and cleanly
- * falls back to a deterministic local hash embedding on missing/invalid keys.
+ * back to text-embedding-004 on 404) when GEMINI_API_KEY is set; on rate
+ * limits/quota/errors falls back to VOICE_ENGINE_URL/embed, then to a
+ * deterministic local hash embedding.
  */
 export async function embedText(text: string): Promise<number[]> {
   const { values } = await embedTextWithModel(text);
@@ -211,6 +268,17 @@ async function embedTextWithModel(
     if (remote) {
       activeEmbeddingModel = remote.model;
       return { values: remote.values, model: remote.model };
+    }
+    const voiceValues = await voiceEngineEmbedding(text);
+    if (voiceValues) {
+      activeEmbeddingModel = "local-voice-engine";
+      return { values: voiceValues, model: "local-voice-engine" };
+    }
+  } else if (process.env.VOICE_ENGINE_URL?.trim()) {
+    const voiceValues = await voiceEngineEmbedding(text);
+    if (voiceValues) {
+      activeEmbeddingModel = "local-voice-engine";
+      return { values: voiceValues, model: "local-voice-engine" };
     }
   }
   activeEmbeddingModel = "local";
@@ -310,6 +378,14 @@ export async function syncAllPagesToQdrant(): Promise<number> {
  */
 export async function reindexAllPagesInQdrant(): Promise<number> {
   await ensureQdrantCollections();
+  const clearResponse = await qdrantFetch(`/collections/${WIKI_COLLECTION}/points/delete?wait=true`, {
+    method: "POST",
+    body: JSON.stringify({ filter: {} }),
+  });
+  if (!clearResponse.ok) {
+    const body = await clearResponse.text().catch(() => "");
+    throw new Error(`Qdrant clear failed: HTTP ${clearResponse.status} ${body}`);
+  }
   const pages = listWikiPages();
   if (pages.length === 0) return 0;
 

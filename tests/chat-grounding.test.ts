@@ -56,28 +56,27 @@ function makePage(overrides: Partial<WikiPage> & Pick<WikiPage, "slug" | "title"
   };
 }
 
-const espressoPage = makePage({
-  slug: "espresso-machine-coffee-bar",
-  title: "Community Kitchen & Coffee Bar",
+const venuePage = makePage({
+  slug: "commons-hub-and-hoellental",
+  title: "Commons Hub & Höllental",
   summary:
-    "How to start the shared espresso machine, pull a clean shot, steam milk, backflush, and keep the community kitchen clean and stocked.",
+    "Venue: Commons Hub, with versatile event spaces, a fablab, atelier, and outdoor gym. Location: Höllental, just an hour south of Vienna.",
   markdownBody:
-    "Espresso machine basics: weigh about 18 g of ground coffee, level the bed, tamp evenly, and aim for roughly 36 g of espresso out in 28 to 32 seconds.",
-  category: "equipment",
-  rules: ["Clean the steam wand, basket, and drip tray after every use."],
+    "Its facilities – versatile event spaces, a fablab, atelier, and outdoor gym – are complemented by self-organizing practices. Höllental closes the gentle Danube basin with high peaks, steep cliffs, and cold rushing streams framed by dense forests.",
+  category: "venue-location",
 });
 
-const coworkingPage = makePage({
-  slug: "quiet-coworking-call-booths",
-  title: "Quiet Coworking & Call Booths",
+const archivePage = makePage({
+  slug: "2026-edition-archive",
+  title: "2026 Edition Archive",
   summary:
-    "Deep-work hours, monitor desks, call booths, and shared workspace etiquette for the upstairs focus area.",
-  markdownBody: "Keep voices low, use headphones for audio, and take calls in a call booth.",
-  category: "space",
-  rules: ["Take calls and meetings in a call booth or the courtyard, never at a desk."],
+    "Archive of the 2026 edition (24 August – 20 September 2026): four immersive modules, collaborators, and community partners.",
+  markdownBody:
+    "Module 01: Return of the Commons is a five-day intensive led by Michel Bauwens and Adam Arvidsson.",
+  category: "2026-archive",
 });
 
-const accessiblePages = [espressoPage, coworkingPage];
+const accessiblePages = [venuePage, archivePage];
 const websiteText = getWebsiteKnowledgeText();
 
 describe("sanitizeHistory", () => {
@@ -144,17 +143,17 @@ describe("sanitizeHistory", () => {
 
 describe("buildRetrievalQuery", () => {
   const followUpHistory: ChatHistoryItem[] = [
-    { role: "user", content: "Tell me about the Community Kitchen & Coffee Bar." },
+    { role: "user", content: "Tell me about the Commons Hub & Höllental." },
     {
       role: "assistant",
       content:
-        "The Community Kitchen & Coffee Bar is where members share espresso, tea, and cooking space.",
+        "Commons Hub & Höllental describes versatile event spaces, a fablab, atelier, and outdoor gym.",
     },
   ];
 
   it("returns a standalone long question unchanged even when history exists", () => {
     const question =
-      "Can you explain how the shared espresso machine and the community kitchen coffee bar are normally operated day to day?";
+      "Can you explain how the shared Commons Hub facilities and the Höllental location are normally described day to day?";
     expect(buildRetrievalQuery(question, followUpHistory)).toBe(question);
   });
 
@@ -165,8 +164,8 @@ describe("buildRetrievalQuery", () => {
   it("enriches a pronoun-heavy follow-up with the recent user question and assistant snippet", () => {
     const result = buildRetrievalQuery("Where is it held?", followUpHistory);
     expect(result).toContain("Where is it held?");
-    expect(result).toContain("Tell me about the Community Kitchen & Coffee Bar.");
-    expect(result).toContain("The Community Kitchen & Coffee Bar is where members share");
+    expect(result).toContain("Tell me about the Commons Hub & Höllental.");
+    expect(result).toContain("Commons Hub & Höllental describes versatile event spaces");
   });
 
   it("enriches a short follow-up below 80 characters with history", () => {
@@ -217,10 +216,10 @@ describe("buildRetrievalQuery", () => {
 
 describe("buildGroundedSystemPrompt", () => {
   it("embeds website facts, wiki slugs, refusal text, and strict JSON instructions", () => {
-    const prompt = buildGroundedSystemPrompt(websiteText, [espressoPage]);
+    const prompt = buildGroundedSystemPrompt(websiteText, [venuePage]);
     expect(prompt).toContain(WEBSITE_SOURCE.url);
     expect(prompt).toContain("4 July – 5 September 2027");
-    expect(prompt).toContain("espresso-machine-coffee-bar");
+    expect(prompt).toContain("commons-hub-and-hoellental");
     expect(prompt).toContain(REFUSAL_MESSAGE);
     expect(prompt).toContain("citedWebsite");
     expect(prompt).toContain("citedSlugs");
@@ -229,7 +228,7 @@ describe("buildGroundedSystemPrompt", () => {
   });
 
   it("adds natural spoken-English instructions in voice mode while keeping strict grounding", () => {
-    const prompt = buildGroundedSystemPrompt(websiteText, [espressoPage], "voice");
+    const prompt = buildGroundedSystemPrompt(websiteText, [venuePage], "voice");
     expect(prompt).toContain("VOICE MODE INSTRUCTIONS");
     expect(prompt).toContain("1-3 crisp");
     expect(prompt).toContain("markdown bullets");
@@ -240,7 +239,7 @@ describe("buildGroundedSystemPrompt", () => {
     expect(prompt).toContain("strict JSON");
     expect(prompt).toContain("citedWebsite");
     expect(prompt).toContain("citedSlugs");
-    expect(prompt).toContain("espresso-machine-coffee-bar");
+    expect(prompt).toContain("commons-hub-and-hoellental");
     expect(prompt).toContain(WEBSITE_SOURCE.url);
     expect(prompt).toContain("4 July – 5 September 2027");
   });
@@ -250,19 +249,19 @@ describe("parseAndValidateChatResponse", () => {
   it("resolves a valid grounded wiki response to a wiki source", () => {
     const raw = JSON.stringify({
       answer:
-        "Weigh about 18 g of ground coffee and aim for roughly 36 g of espresso out in 28 to 32 seconds.",
+        "Commons Hub has versatile event spaces, a fablab, atelier, and outdoor gym.",
       grounded: true,
-      citedSlugs: ["espresso-machine-coffee-bar"],
+      citedSlugs: ["commons-hub-and-hoellental"],
       citedWebsite: false,
     });
     const result = parseAndValidateChatResponse(raw, accessiblePages);
     expect(result.grounded).toBe(true);
-    expect(result.answer).toContain("18 g");
+    expect(result.answer).toContain("fablab");
     expect(result.sources).toEqual([
       {
-        title: "Community Kitchen & Coffee Bar",
-        url: "/wiki/espresso-machine-coffee-bar",
-        slug: "espresso-machine-coffee-bar",
+        title: "Commons Hub & Höllental",
+        url: "/wiki/commons-hub-and-hoellental",
+        slug: "commons-hub-and-hoellental",
         kind: "wiki",
       },
     ]);
@@ -271,9 +270,9 @@ describe("parseAndValidateChatResponse", () => {
   it("extracts JSON inside markdown code fences and dedupes cited slugs", () => {
     const raw = `\`\`\`json
 ${JSON.stringify({
-  answer: "Keep voices low, use headphones, and take calls in a booth.",
+  answer: "Module 01: Return of the Commons is led by Michel Bauwens and Adam Arvidsson.",
   grounded: true,
-  citedSlugs: ["quiet-coworking-call-booths", "quiet-coworking-call-booths"],
+  citedSlugs: ["2026-edition-archive", "2026-edition-archive"],
   citedWebsite: false,
 })}
 \`\`\``;
@@ -281,8 +280,8 @@ ${JSON.stringify({
     expect(result.grounded).toBe(true);
     expect(result.sources).toHaveLength(1);
     expect(result.sources[0]).toMatchObject({
-      slug: "quiet-coworking-call-booths",
-      url: "/wiki/quiet-coworking-call-booths",
+      slug: "2026-edition-archive",
+      url: "/wiki/2026-edition-archive",
       kind: "wiki",
     });
   });
@@ -309,18 +308,18 @@ ${JSON.stringify({
   it("includes both wiki and website sources when both are cited", () => {
     const raw = JSON.stringify({
       answer:
-        "The Second Edition runs from 4 July to 5 September 2027, and the espresso machine is in the Community Kitchen & Coffee Bar.",
+        "The Second Edition runs from 4 July to 5 September 2027, and Commons Hub has versatile event spaces, a fablab, atelier, and outdoor gym.",
       grounded: true,
-      citedSlugs: ["espresso-machine-coffee-bar"],
+      citedSlugs: ["commons-hub-and-hoellental"],
       citedWebsite: true,
     });
     const result = parseAndValidateChatResponse(raw, accessiblePages);
     expect(result.grounded).toBe(true);
     expect(result.sources).toEqual([
       {
-        title: "Community Kitchen & Coffee Bar",
-        url: "/wiki/espresso-machine-coffee-bar",
-        slug: "espresso-machine-coffee-bar",
+        title: "Commons Hub & Höllental",
+        url: "/wiki/commons-hub-and-hoellental",
+        slug: "commons-hub-and-hoellental",
         kind: "wiki",
       },
       {
@@ -333,7 +332,7 @@ ${JSON.stringify({
 
   it("strips hallucinated or inaccessible slugs and forces refusal when no valid source remains", () => {
     const raw = JSON.stringify({
-      answer: "Hidden schedule: midnight behind the kitchen.",
+      answer: "Hidden schedule: midnight behind the venue.",
       grounded: true,
       citedSlugs: ["hallucinated-slug", "inaccessible-admin-page"],
       citedWebsite: false,
@@ -344,22 +343,22 @@ ${JSON.stringify({
 
   it("drops hallucinated slugs while keeping valid cited pages", () => {
     const raw = JSON.stringify({
-      answer: "Use the shared espresso machine as described on the coffee bar page.",
+      answer: "Use the Commons Hub facilities as described on the venue page.",
       grounded: true,
-      citedSlugs: ["hallucinated-slug", "espresso-machine-coffee-bar"],
+      citedSlugs: ["hallucinated-slug", "commons-hub-and-hoellental"],
       citedWebsite: false,
     });
     const result = parseAndValidateChatResponse(raw, accessiblePages);
     expect(result.grounded).toBe(true);
     expect(result.sources).toHaveLength(1);
-    expect(result.sources[0]?.slug).toBe("espresso-machine-coffee-bar");
+    expect(result.sources[0]?.slug).toBe("commons-hub-and-hoellental");
   });
 
   it("enforces strict refusal when Gemini explicitly sets grounded: false", () => {
     const raw = JSON.stringify({
       answer: "The stock market closed higher today.",
       grounded: false,
-      citedSlugs: ["espresso-machine-coffee-bar"],
+      citedSlugs: ["commons-hub-and-hoellental"],
       citedWebsite: true,
     });
     const result = parseAndValidateChatResponse(raw, accessiblePages);
@@ -370,7 +369,7 @@ ${JSON.stringify({
     const raw = JSON.stringify({
       answer: "   ",
       grounded: true,
-      citedSlugs: ["espresso-machine-coffee-bar"],
+      citedSlugs: ["commons-hub-and-hoellental"],
       citedWebsite: true,
     });
     expect(parseAndValidateChatResponse(raw, accessiblePages)).toEqual({
@@ -402,31 +401,29 @@ ${JSON.stringify({
 describe("buildFallbackChatResponse", () => {
   it("answers an in-scope wiki question with a grounded summary and wiki source", () => {
     const result = buildFallbackChatResponse(
-      "How do I use the espresso machine?",
+      "What facilities are at Commons Hub?",
       websiteText,
       accessiblePages,
     );
     expect(result.grounded).toBe(true);
     expect(result.answer).not.toBe(REFUSAL_MESSAGE);
-    expect(result.answer).toContain("Community Kitchen & Coffee Bar");
+    expect(result.answer).toContain("Commons Hub & Höllental");
     expect(result.sources).toContainEqual({
-      title: "Community Kitchen & Coffee Bar",
-      url: "/wiki/espresso-machine-coffee-bar",
-      slug: "espresso-machine-coffee-bar",
+      title: "Commons Hub & Höllental",
+      url: "/wiki/commons-hub-and-hoellental",
+      slug: "commons-hub-and-hoellental",
       kind: "wiki",
     });
   });
 
-  it("answers the quiet coworking rules question", () => {
+  it("answers the 2026 archive question", () => {
     const result = buildFallbackChatResponse(
-      "What are the quiet coworking rules?",
+      "Who leads the Return module with Michel Bauwens?",
       websiteText,
       accessiblePages,
     );
     expect(result.grounded).toBe(true);
-    expect(result.sources.some((source) => source.slug === "quiet-coworking-call-booths")).toBe(
-      true,
-    );
+    expect(result.sources.some((source) => source.slug === "2026-edition-archive")).toBe(true);
   });
 
   it("answers an in-scope website question with the website source", () => {
@@ -456,9 +453,9 @@ describe("buildFallbackChatResponse", () => {
 
   it("refuses when the answer would require a page that was not accessible", () => {
     const result = buildFallbackChatResponse(
-      "What are the quiet coworking rules?",
+      "Who leads the Return module with Michel Bauwens?",
       websiteText,
-      [espressoPage],
+      [venuePage],
     );
     expect(result).toEqual({ answer: REFUSAL_MESSAGE, grounded: false, sources: [] });
   });
@@ -548,7 +545,7 @@ describe("POST /api/chat fallback integration", () => {
     const request = new NextRequest(new URL("/api/chat", "http://localhost:3000"), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message: "What are the quiet coworking rules?" }),
+      body: JSON.stringify({ message: "What facilities are at Commons Hub?" }),
     });
     const response = await chatPost(request);
     expect(response.status).toBe(200);
@@ -556,10 +553,10 @@ describe("POST /api/chat fallback integration", () => {
     const body = await response.json();
     expect(body.mode).toBe("fallback");
     expect(body.grounded).toBe(true);
-    expect(body.answer).toContain("Quiet Coworking");
+    expect(body.answer).toContain("Commons Hub & Höllental");
     expect(body.sources).toContainEqual(
       expect.objectContaining({
-        slug: "quiet-coworking-call-booths",
+        slug: "commons-hub-and-hoellental",
         kind: "wiki",
       }),
     );
@@ -663,7 +660,7 @@ describe("POST /api/chat Groq primary and fallback", () => {
           groqInit = init;
           return groundedGroqResponse(
             "Keep voices low and take calls in a call booth.",
-            "quiet-coworking-call-booths",
+            "commons-hub-and-hoellental",
           );
         }
         throw new Error("qdrant offline");
@@ -674,7 +671,7 @@ describe("POST /api/chat Groq primary and fallback", () => {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        message: "What are the quiet coworking rules?",
+        message: "What facilities are at Commons Hub?",
         mode: "voice",
       }),
     });
@@ -686,7 +683,7 @@ describe("POST /api/chat Groq primary and fallback", () => {
     expect(body.grounded).toBe(true);
     expect(body.answer).toContain("Keep voices low");
     expect(body.sources).toContainEqual(
-      expect.objectContaining({ slug: "quiet-coworking-call-booths", kind: "wiki" }),
+      expect.objectContaining({ slug: "commons-hub-and-hoellental", kind: "wiki" }),
     );
     expect(JSON.stringify(body)).not.toContain("test-groq-chat-key");
 
@@ -707,7 +704,7 @@ describe("POST /api/chat Groq primary and fallback", () => {
     expect(payload.messages[0]?.content).toContain("VOICE MODE INSTRUCTIONS");
     expect(payload.messages[payload.messages.length - 1]).toEqual({
       role: "user",
-      content: "What are the quiet coworking rules?",
+      content: "What facilities are at Commons Hub?",
     });
   });
 
@@ -730,7 +727,7 @@ describe("POST /api/chat Groq primary and fallback", () => {
           expect(new Headers(init?.headers).get("x-goog-api-key")).toBe("test-gemini-key");
           return groundedGeminiResponse(
             "Keep voices low and use a call booth for calls.",
-            "quiet-coworking-call-booths",
+            "commons-hub-and-hoellental",
           );
         }
         throw new Error("qdrant offline");
@@ -740,7 +737,7 @@ describe("POST /api/chat Groq primary and fallback", () => {
     const request = new NextRequest(new URL("/api/chat", "http://localhost:3000"), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message: "What are the quiet coworking rules?" }),
+      body: JSON.stringify({ message: "What facilities are at Commons Hub?" }),
     });
     const response = await chatPost(request);
     expect(response.status).toBe(200);
@@ -775,13 +772,13 @@ describe("POST /api/chat Groq primary and fallback", () => {
     const request = new NextRequest(new URL("/api/chat", "http://localhost:3000"), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message: "What are the quiet coworking rules?" }),
+      body: JSON.stringify({ message: "What facilities are at Commons Hub?" }),
     });
     const response = await chatPost(request);
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.mode).toBe("fallback");
     expect(body.grounded).toBe(true);
-    expect(body.answer).toContain("Quiet Coworking");
+    expect(body.answer).toContain("Commons Hub & Höllental");
   });
 });

@@ -4,8 +4,14 @@ import path from "node:path";
 
 import { NextRequest, NextResponse } from "next/server";
 
-import { errorJson, getRequestAuth, NO_STORE } from "@/lib/api-helpers";
+import {
+  errorJson,
+  getUnifiedRequestAuth,
+  NO_STORE,
+  VIEW_ONLY_MESSAGE,
+} from "@/lib/api-helpers";
 import { getUploadsDir } from "@/lib/db";
+import { flushPgWrites } from "@/lib/pg";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -101,12 +107,12 @@ function isAllowedFile(file: File, ext: string): boolean {
 
 /** POST /api/uploads — save an image, video, or .glb file (member+ only). */
 export async function POST(request: NextRequest) {
-  const auth = getRequestAuth(request);
+  const auth = await getUnifiedRequestAuth(request);
   if (!auth.session) {
     return errorJson(401, "unauthenticated", "Sign in with Belfry to continue.");
   }
   if (!auth.canEdit) {
-    return errorJson(403, "forbidden", "Only members, hosts, and admins can upload files.");
+    return errorJson(403, "forbidden", VIEW_ONLY_MESSAGE);
   }
 
   let form: FormData;
@@ -171,6 +177,7 @@ export async function POST(request: NextRequest) {
   };
   const mimeType = file.type || EXT_TO_MIME[ext] || "application/octet-stream";
 
+  await flushPgWrites();
   return NextResponse.json(
     {
       url: `/api/uploads/${filename}`,

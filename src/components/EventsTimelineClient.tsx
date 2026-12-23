@@ -159,7 +159,7 @@ function EventCard({ event, index }: { event: TimelineEvent; index: number }) {
         delay: Math.min(index, 8) * 0.035,
         ease: [0.16, 1, 0.3, 1],
       }}
-      className="relative flex gap-3 sm:gap-4"
+      className="relative flex min-w-0 max-w-full gap-2 sm:gap-4"
     >
       <div className="relative z-10 flex w-8 shrink-0 justify-center pt-5">
         <span className={markerClass} aria-hidden="true" />
@@ -285,10 +285,10 @@ export function EventsTimelineClient({
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="mx-auto max-w-[960px]">
+      <div className="mx-auto w-full min-w-0 max-w-[960px] overflow-x-hidden">
         <section
           aria-label="Events timeline overview"
-          className="relative overflow-hidden rounded-2xl border border-primary/15 bg-linear-to-br from-[#fff8df] via-[#fffaf0] to-[#f8edd4] p-6 shadow-sm dark:border-sage/25 dark:from-[#13231d] dark:via-[#10201a] dark:to-[#0d1915] sm:p-8"
+          className="relative w-full max-w-full overflow-hidden rounded-2xl border border-primary/15 bg-linear-to-br from-[#fff8df] via-[#fffaf0] to-[#f8edd4] p-4 shadow-sm sm:p-8 dark:border-sage/25 dark:from-[#13231d] dark:via-[#10201a] dark:to-[#0d1915]"
         >
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/20 bg-card/70 px-3 py-1 text-xs font-medium text-primary dark:border-sage/30 dark:text-foreground">
@@ -319,7 +319,7 @@ export function EventsTimelineClient({
             </span>
           </div>
 
-          <h1 className="mt-4 font-serif-display text-3xl leading-tight sm:text-4xl">
+          <h1 className="mt-4 font-serif-display text-2xl leading-tight break-words sm:text-4xl">
             Events Timeline
           </h1>
           <p className="mt-3 max-w-2xl text-base leading-relaxed text-muted-foreground">
@@ -350,7 +350,7 @@ export function EventsTimelineClient({
           <div
             role="tablist"
             aria-label="Filter timeline events"
-            className="flex flex-wrap items-center gap-2"
+            className="no-scrollbar flex max-w-full flex-nowrap items-center gap-2 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0"
           >
             {FILTERS.map((item) => {
               const active = filter === item.key;
@@ -368,7 +368,7 @@ export function EventsTimelineClient({
                   aria-selected={active}
                   onClick={() => setFilter(item.key)}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                    "inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 sm:min-h-0",
                     active
                       ? "border-transparent bg-primary text-primary-foreground shadow-sm"
                       : "border-border bg-card text-muted-foreground hover:bg-muted/60 hover:text-heading",
@@ -430,7 +430,7 @@ export function EventsTimelineClient({
             </button>
           </div>
         ) : (
-          <div className="relative mt-6">
+          <div className="relative mt-6 min-w-0">
             <div
               className="pointer-events-none absolute bottom-4 left-4 top-4 w-px -translate-x-1/2 bg-linear-to-b from-primary/30 via-border to-terracotta/30"
               aria-hidden="true"
