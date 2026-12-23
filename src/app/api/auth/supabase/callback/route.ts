@@ -19,7 +19,7 @@ function sanitizeNextPath(raw: string | null): string {
 }
 
 function errorRedirect(origin: string, code: string): NextResponse {
-  const url = new URL("/", origin);
+  const url = new URL("/login", origin);
   url.searchParams.set("error", code);
   const response = NextResponse.redirect(url, 303);
   response.headers.set("Cache-Control", "no-store");
@@ -77,6 +77,11 @@ export async function GET(request: NextRequest) {
   try {
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
     if (error || !data.user) {
+      console.error("[auth/supabase/callback] exchangeCodeForSession failed:", {
+        message: error?.message ?? (data.user ? "missing user" : "unknown error"),
+        code: error?.code,
+        status: error?.status,
+      });
       return errorRedirect(origin, "supabase_callback_failed");
     }
     const user = data.user;
@@ -100,7 +105,11 @@ export async function GET(request: NextRequest) {
       defaultRole: "member",
     });
     return redirectResponse;
-  } catch {
+  } catch (error) {
+    console.error(
+      "[auth/supabase/callback] callback failed:",
+      error instanceof Error ? error.message : String(error),
+    );
     return errorRedirect(origin, "supabase_callback_failed");
   }
 }

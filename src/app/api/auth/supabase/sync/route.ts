@@ -73,7 +73,11 @@ export async function POST(request: NextRequest) {
       { ok: true, user: dbUser, role: dbUser.role },
       { status: 200, headers: NO_STORE },
     );
-  } catch {
+  } catch (error) {
+    console.error(
+      "[auth/supabase/sync] sync failed:",
+      error instanceof Error ? error.message : String(error),
+    );
     return NextResponse.json(
       { error: "sync_failed", message: "Could not sync the Supabase Auth session." },
       { status: 500, headers: NO_STORE },

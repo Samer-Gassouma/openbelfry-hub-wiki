@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { NextRequest } from "next/server";
+import { Client } from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PATCH as adminUserPatch } from "@/app/api/admin/users/[id]/route";
@@ -10,6 +11,7 @@ import { GET as adminUsersGet } from "@/app/api/admin/users/route";
 import { POST as wikiPost } from "@/app/api/wiki/route";
 import { closeDb } from "@/lib/db";
 import { createDemoSession } from "@/lib/demo-data";
+import { buildPgPoolConfig } from "@/lib/pg";
 import { SESSION_COOKIE_NAME, sealSession } from "@/lib/session";
 import type { HubRole } from "@/lib/types";
 import {
@@ -101,6 +103,33 @@ afterEach(() => {
   if (dir && dir.includes("hub-wiki-dualauth-")) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe("buildPgPoolConfig", () => {
+  it("strips sslmode=require so pg rejects no certificates", () => {
+    const config = buildPgPoolConfig(
+      "postgresql://user:pass@aws-0-eu-central-1.pooler.supabase.com:6543/postgres?sslmode=require",
+    );
+    expect(config.connectionString).toBe(
+      "postgresql://user:pass@aws-0-eu-central-1.pooler.supabase.com:6543/postgres",
+    );
+    expect(config.connectionString).not.toContain("sslmode");
+    expect(config.ssl).toEqual({ rejectUnauthorized: false });
+    expect(config.max).toBe(5);
+
+    const client = new Client(config);
+    expect(client.ssl).not.toBe(false);
+    expect(client.ssl).toMatchObject({ rejectUnauthorized: false });
+  });
+
+  it("sets ssl: false when sslmode=disable", () => {
+    const config = buildPgPoolConfig(
+      "postgresql://user:pass@localhost:5432/postgres?sslmode=disable",
+    );
+    expect(config.ssl).toBe(false);
+    expect(config.connectionString).not.toContain("sslmode");
+    expect(new Client(config).ssl).toBe(false);
+  });
 });
 
 describe("ADMIN_EMAILS login promotion", () => {

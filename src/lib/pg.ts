@@ -1,4 +1,4 @@
-import { Pool, type PoolClient } from "pg";
+import { Pool, type PoolClient, type PoolConfig } from "pg";
 
 /**
  * Supabase Postgres persistence layer.
@@ -87,6 +87,45 @@ export function isPostgresEnabled(): boolean {
   return Boolean(process.env.DATABASE_URL?.trim());
 }
 
+/**
+ * Builds pg Pool options from a connection URL.
+ *
+ * pg-connection-string parses `?sslmode=require` into `ssl: {}` (which means
+ * `rejectUnauthorized: true`), overriding our explicit ssl option and causing
+ * "self-signed certificate in certificate chain" against Supabase's pooler.
+ * Strip `sslmode` so our SSL settings take effect (except for explicit disable).
+ */
+export function buildPgPoolConfig(url: string): PoolConfig {
+  const baseOptions = {
+    max: 5,
+    idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 3_000,
+  };
+  try {
+    const parsed = new URL(url);
+    const sslmode = parsed.searchParams.get("sslmode")?.toLowerCase();
+    parsed.searchParams.delete("sslmode");
+    if (sslmode === "disable") {
+      return {
+        connectionString: parsed.toString(),
+        ssl: false,
+        ...baseOptions,
+      };
+    }
+    return {
+      connectionString: parsed.toString(),
+      ssl: { rejectUnauthorized: false },
+      ...baseOptions,
+    };
+  } catch {
+    return {
+      connectionString: url,
+      ssl: { rejectUnauthorized: false },
+      ...baseOptions,
+    };
+  }
+}
+
 /** Returns the shared pg Pool singleton, or null when DATABASE_URL is unset. */
 export function getPgPool(): Pool | null {
   const url = process.env.DATABASE_URL?.trim();
@@ -98,13 +137,7 @@ export function getPgPool(): Pool | null {
   if (g.__openbelfryPgPool) {
     void g.__openbelfryPgPool.end().catch(() => undefined);
   }
-  const pool = new Pool({
-    connectionString: url,
-    ssl: { rejectUnauthorized: false },
-    max: 5,
-    idleTimeoutMillis: 10_000,
-    connectionTimeoutMillis: 3_000,
-  });
+  const pool = new Pool(buildPgPoolConfig(url));
   pool.on("error", (error) => {
     console.warn("[pg] idle client error:", error.message);
   });

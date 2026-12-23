@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
 import {
   ArrowLeft,
@@ -59,6 +59,38 @@ function friendlyAuthError(message: string): string {
     return "An account with this email already exists. Try signing in instead.";
   }
   return message;
+}
+
+function loginErrorNotice(code: string): Notice {
+  switch (code) {
+    case "supabase_callback_failed":
+      return {
+        tone: "error",
+        message:
+          "We couldn’t complete your Supabase sign-in. Please try again.",
+      };
+    case "access_denied":
+      return {
+        tone: "error",
+        message: "Sign-in was cancelled or denied. Please try again.",
+      };
+    case "invalid_request":
+      return {
+        tone: "error",
+        message: "The sign-in request was incomplete or invalid. Please try again.",
+      };
+    case "supabase_not_configured":
+      return {
+        tone: "error",
+        message:
+          "Supabase sign-in isn’t configured in this environment. Use Belfry sign-in below.",
+      };
+    default:
+      return {
+        tone: "error",
+        message: "Sign-in failed. Please try again.",
+      };
+  }
 }
 
 function GoogleMark({ className }: { className?: string }) {
@@ -128,6 +160,8 @@ function NoticeBox({ notice }: { notice: Notice }) {
  */
 export function LoginClient() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const errorCode = searchParams.get("error");
   const supabaseRef = useRef<ReturnType<typeof createBrowserClient> | null>(
     null,
   );
@@ -136,7 +170,9 @@ export function LoginClient() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState<BusyAction>(null);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(() =>
+    errorCode ? loginErrorNotice(errorCode) : null,
+  );
 
   /** Lazily creates the browser client, returning null when env is missing. */
   function getSupabaseClient() {
