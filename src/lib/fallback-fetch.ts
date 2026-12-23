@@ -21,17 +21,15 @@ export function isRateLimitOrQuotaError(status: number, bodyText?: string): bool
  * FALLBACK_API_TOKEN is configured. Extra headers are preserved.
  */
 export function fallbackHeaders(extra?: HeadersInit): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (extra) {
-    const normalized = new Headers(extra);
-    normalized.forEach((value, key) => {
-      headers[key] = value;
-    });
-  }
+  const normalized = new Headers(extra);
   const token = process.env.FALLBACK_API_TOKEN?.trim();
   if (token) {
-    headers["X-Fallback-Token"] = token;
+    normalized.set("x-fallback-token", token);
   }
+  const headers: Record<string, string> = {};
+  normalized.forEach((value, key) => {
+    headers[key] = value;
+  });
   return headers;
 }
 
