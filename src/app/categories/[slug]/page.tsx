@@ -5,6 +5,7 @@ import { CategoryFeedClient, type FeedCategory } from "@/components/CategoryFeed
 import { WikiShell } from "@/components/WikiShell";
 import { countThreadsByParentSlug, listRooms, listWikiPages } from "@/lib/db";
 import { listCategories } from "@/lib/curator";
+import { ensurePgHydrated } from "@/lib/pg";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,7 @@ function findCategoryBySlug(slug: string): FeedCategory | null {
 }
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
+  await ensurePgHydrated();
   const { slug } = await params;
   const category = findCategoryBySlug(slug);
   if (!category) return { title: "Category not found" };
@@ -40,6 +42,7 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
 }
 
 export default async function CategoryFeedPage({ params }: { params: Params }) {
+  await ensurePgHydrated();
   const { slug } = await params;
   const category = findCategoryBySlug(slug);
   if (!category) notFound();

@@ -10,6 +10,7 @@ import {
   listThreadsByParentSlug,
   listWikiPages,
 } from "@/lib/db";
+import { ensurePgHydrated } from "@/lib/pg";
 import { findRelatedPages } from "@/lib/related";
 import { buildRelatedPages } from "@/lib/relatedPages";
 
@@ -18,6 +19,7 @@ export const dynamic = "force-dynamic";
 type Params = Promise<{ slug: string }>;
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
+  await ensurePgHydrated();
   const { slug } = await params;
   const page = getWikiPageBySlug(slug);
   if (!page) return { title: "Page not found" };
@@ -28,6 +30,7 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
 }
 
 export default async function WikiDetailPage({ params }: { params: Params }) {
+  await ensurePgHydrated();
   const { slug } = await params;
   const page = getWikiPageBySlug(slug);
   if (!page) notFound();
