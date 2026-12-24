@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { SmartPostComposer, type ComposerTab } from "@/components/SmartPostComposer";
 import { WikiShell } from "@/components/WikiShell";
 import { listRooms, listWikiPages } from "@/lib/db";
+import { ensurePgHydrated } from "@/lib/pg";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +36,7 @@ export default async function CreatePage({
   const parentRaw = firstParam(params.parent)?.trim();
   const modeRaw = firstParam(params.mode)?.trim();
 
+  await ensurePgHydrated();
   const rooms = listRooms();
   const pages = listWikiPages({ status: "published" });
 

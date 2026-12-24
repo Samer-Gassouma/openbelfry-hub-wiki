@@ -6,6 +6,7 @@ import { DashboardClient } from "@/components/DashboardClient";
 import { WikiShell } from "@/components/WikiShell";
 import { getActiveSession } from "@/lib/active-session";
 import { listRooms, listWikiPages } from "@/lib/db";
+import { ensurePgHydrated } from "@/lib/pg";
 import { SESSION_COOKIE_NAME } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +25,7 @@ export default async function DashboardPage() {
     redirect(hasSessionCookie ? "/?error=session_expired" : "/?error=login_required");
   }
 
+  await ensurePgHydrated();
   const rooms = listRooms();
   const pages = listWikiPages({ status: "published" });
 

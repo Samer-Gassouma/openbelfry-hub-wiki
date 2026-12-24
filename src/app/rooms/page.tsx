@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { RoomsManagerClient } from "@/components/RoomsManagerClient";
 import { WikiShell } from "@/components/WikiShell";
 import { listRooms, listWikiPages } from "@/lib/db";
+import { ensurePgHydrated } from "@/lib/pg";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +12,8 @@ export const metadata: Metadata = {
   description: "Rooms and outdoor zones across Valley of the Commons at Commons Hub, Austria.",
 };
 
-export default function RoomsPage() {
+export default async function RoomsPage() {
+  await ensurePgHydrated();
   const rooms = listRooms();
   const pages = listWikiPages({ status: "published" });
 
